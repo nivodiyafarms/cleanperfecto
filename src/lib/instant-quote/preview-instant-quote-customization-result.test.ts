@@ -36,6 +36,8 @@ describe("mapToCustomizationPreviewResult", () => {
       prepaidPackageTotal: null,
       effectivePricePerVisit: null,
       firstCleaningOfferApplied: false,
+      firstCleaningOfferPercent: null,
+      firstCleaningDiscountAmount: null,
       regularDisplayRangeLower: null,
       regularDisplayRangeUpper: null,
       minimumServiceFloorApplied: false,

@@ -52,6 +52,8 @@ export interface QuoteRequestForBookingRow {
   cleaningType: "standard" | "deep" | "move" | null;
   /** The full CalculationInput/CalculationResult captured at quote time — the base for every recomputed booking option below. Never mutated; a booking freezes its own separate snapshot. */
   pricingSnapshot: { input: CalculationInput; result: CalculationResult } | null;
+  /** Server-stored quote_requests.created_at — fallback offer clock when snapshot asOf/calculatedAt are unusable. */
+  createdAt: string | null;
   emailNormalized: string | null;
   phoneNormalized: string | null;
   serviceAddressIdentity: string | null;
@@ -62,7 +64,12 @@ export interface QuoteRequestForBookingRow {
   referralCode?: string | null;
 }
 
-export type NotBookableReason = "not_found" | "manual_review" | "customer_identity_conflict";
+export type NotBookableReason =
+  | "not_found"
+  | "manual_review"
+  | "customer_identity_conflict"
+  | "offer_refresh_required"
+  | "invalid_offer_clock";
 
 /** The active consent_versions row shape the booking page/client needs — never the full repository record. */
 export interface ConsentVersionSummary {
@@ -80,6 +87,8 @@ export interface BookableQuote {
   baseInput: CalculationInput;
   /** The frozen CalculationResult captured at quote time — strictly additive (existing callers read only baseInput). Needed by createAgreedQuoteBookingCheckout, which takes an agreed-quote's price verbatim rather than recomputing it via calculateEstimate. */
   pricingSnapshotResult: CalculationResult;
+  /** quote_requests.created_at — offer-clock fallback only. */
+  createdAt: string | null;
   emailNormalized: string | null;
   phoneNormalized: string | null;
   serviceAddressIdentity: string | null;
@@ -125,6 +134,12 @@ export interface NormalBookingSelectionInput {
   consentAccepted: boolean;
   /** The consent_versions.id actually rendered to the customer alongside the checkbox — validated server-side against the current active version, never trusted blindly. See acceptConsentClickwrap. */
   presentedConsentVersionId: string;
+  /**
+   * Required when checkout produces a revised estimate (customized scope,
+   * eligibility change, insufficient snapshot, or frequency change). Unchanged
+   * quotes that reuse the validated saved snapshot do not need this flag.
+   */
+  revisedEstimateAccepted?: boolean;
   /** Optional. Validated server-side. Empty means no referral on this submission. */
   referralCode?: string;
 }
@@ -137,6 +152,8 @@ export interface PrepaidBookingSelectionInput {
   /** Required clickwrap acceptance — same semantics as NormalBookingSelectionInput, worded for the prepaid payment model. */
   consentAccepted: boolean;
   presentedConsentVersionId: string;
+  /** Prepaid packages are always a revised estimate vs the one-visit quote — must be accepted before checkout. */
+  revisedEstimateAccepted?: boolean;
   referralCode?: string;
 }
 

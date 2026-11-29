@@ -15,5 +15,8 @@ export const metadata: Metadata = {
 export default async function QuotePage({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
   const params = await searchParams;
   const ref = typeof params.ref === "string" ? params.ref : "";
-  return <QuoteWizard nowIso={new Date().toISOString()} initialReferralCode={ref} />;
+  // Server clock only — never a query-parameter override. Hydrates the
+  // offer badge; the client advances after mount.
+  const nowIso = new Date().toISOString();
+  return <QuoteWizard nowIso={nowIso} initialReferralCode={ref} />;
 }

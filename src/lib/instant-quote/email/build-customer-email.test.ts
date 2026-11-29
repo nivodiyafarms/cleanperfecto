@@ -37,6 +37,8 @@ function okResult(overrides: Partial<OkResult> = {}): OkResult {
     prepaidPackageTotal: null,
     effectivePricePerVisit: null,
     firstCleaningOfferApplied: true,
+    firstCleaningOfferPercent: 25,
+    firstCleaningDiscountAmount: 32.25,
     regularRange: null,
     manualReviewRequired: false,
     manualReviewReasons: [],
@@ -68,12 +70,18 @@ describe("buildInstantQuoteCustomerEmail — automatic estimate", () => {
     expect(text).toContain("Frequency: One-time");
   });
 
-  it("includes first-cleaning offer wording without a specific percentage, when applied", () => {
+  it("includes the saved first-cleaning percent and discount amount when applied", () => {
     const { text } = buildInstantQuoteCustomerEmail(
-      buildInstantQuoteEmailDetails(rawInput(), okResult({ firstCleaningOfferApplied: true }))
+      buildInstantQuoteEmailDetails(
+        rawInput(),
+        okResult({
+          firstCleaningOfferApplied: true,
+          firstCleaningOfferPercent: 25,
+          firstCleaningDiscountAmount: 32.25,
+        })
+      )
     );
-    expect(text).toContain("Your eligible first-cleaning special has been included in this estimate.");
-    expect(text).not.toMatch(/\d+%/);
+    expect(text).toContain("First-cleaning offer saved: 25% off ($32.25 discount applied to eligible cleaning charges).");
   });
 
   it("omits the first-cleaning offer line when not applied", () => {

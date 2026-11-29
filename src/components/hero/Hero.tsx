@@ -1,5 +1,7 @@
+import { connection } from "next/server";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
 import { HOMEPAGE_BANNER_HEADLINE, REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
@@ -69,7 +71,14 @@ const BENEFITS: { icon: ReactNode; title: string; supporting: string }[] = [
   },
 ];
 
-export default function Hero() {
+export default async function Hero() {
+  // Request-time clock so offer copy is accurate at each midnight without
+  // waiting on an ISR window. Seed only — never from query params.
+  await connection();
+  const nowIso = new Date().toISOString();
+  const offer = getActiveFirstCleaningOffer(new Date(nowIso));
+  const isDecember = offer?.offerType === "december";
+
   return (
     <section
       id="hero"
@@ -79,7 +88,11 @@ export default function Hero() {
 
       <div className="relative mx-auto w-full max-w-7xl">
         <div className="max-w-xl text-left">
-          <FirstCleaningOfferBadge nowIso={new Date().toISOString()} />
+          <FirstCleaningOfferBadge nowIso={nowIso} />
+
+          {isDecember && (
+            <p className="mt-2 text-xs text-white/75">Book during December 2026 · New customers</p>
+          )}
 
           <p className="mt-3 text-sm text-white/85">
             <Link href={REWARDS_PAGE_HREF} className="underline-offset-2 hover:underline">
@@ -107,7 +120,11 @@ export default function Hero() {
           <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:mt-8">
             <Link
               href="/quote"
-              className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground transition-colors hover:bg-secondary lg:py-4"
+              className={
+                isDecember
+                  ? "inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground shadow-[0_0_0_1px_rgba(255,255,255,0.2)] ring-2 ring-primary/40 transition-colors hover:bg-secondary lg:py-4"
+                  : "inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground transition-colors hover:bg-secondary lg:py-4"
+              }
             >
               Get My Cleaning Quote
             </Link>

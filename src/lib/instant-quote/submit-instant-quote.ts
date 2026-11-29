@@ -22,7 +22,7 @@ import { validateInstantQuoteInput } from "./validate-input";
  * data store) so it's required, not optional; `asOf` is a deterministic
  * clock override that exists purely for tests — production callers omit it
  * and the server's real current time (`new Date()`) is used, which is what
- * getActiveFirstCleaningOffer bases the 30%/25% decision on. Neither field
+ * getActiveFirstCleaningOffer bases the 30%/25%/20%/none decision on. Neither field
  * is ever read from rawPublicInput — that type has no `asOf` and no
  * `entryChannel` field at all, so there is nothing for a malicious payload
  * to smuggle in even if it tried (see the security/trust tests).
@@ -48,6 +48,10 @@ export type SubmitInstantQuoteResult =
       effectivePricePerVisit: number | null;
       /** Audit/display information: whether THIS quote's own calculation applied the first-cleaning discount — never an eligibility source of truth on its own (see calculate-estimate.ts). */
       firstCleaningOfferApplied: boolean;
+      /** Non-null only when firstCleaningOfferApplied is true. */
+      firstCleaningOfferPercent: number | null;
+      /** Non-null only when firstCleaningOfferApplied is true — dollar amount on eligible cleaning charges. */
+      firstCleaningDiscountAmount: number | null;
       /** Non-null only when firstCleaningOfferApplied is true — the same trusted engine's answer to "what would this cost without the first-cleaning special". Presentation only; see estimate-with-comparison.ts. */
       regularRange: EstimateRange | null;
       manualReviewRequired: boolean;
@@ -199,6 +203,12 @@ export async function submitInstantQuote(
       prepaidPackageTotal: calculationResult.prepaidPackageTotal,
       effectivePricePerVisit: calculationResult.effectivePricePerVisit,
       firstCleaningOfferApplied: calculationResult.discountProgram === "first_cleaning",
+      firstCleaningOfferPercent:
+        calculationResult.discountProgram === "first_cleaning"
+          ? calculationResult.activeFirstCleaningOfferPercent
+          : null,
+      firstCleaningDiscountAmount:
+        calculationResult.discountProgram === "first_cleaning" ? calculationResult.firstCleaningDiscount : null,
       regularRange,
       manualReviewRequired: calculationResult.manualReviewRequired || identityConflict,
       manualReviewReasons: row.manual_review_reasons,

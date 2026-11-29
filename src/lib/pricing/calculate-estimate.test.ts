@@ -259,6 +259,40 @@ describe("first-cleaning offer integration", () => {
     expect(result.firstCleaningDiscount).toBeCloseTo(129 * 0.25);
   });
 
+  it("applies 20% to all cleaning types during the december offer window", () => {
+    const asOf = new Date("2026-12-15T12:00:00-06:00");
+    for (const cleaningType of ["standard", "deep", "move"] as const) {
+      const result = calculateEstimate(
+        baseInput({
+          cleaningType,
+          sizeTier: "1br_1ba",
+          condition: "light",
+          firstCleaningEligible: true,
+          asOf,
+        }),
+        TEST_OVERRIDES
+      );
+      expect(result.activeFirstCleaningOfferPercent).toBe(20);
+      expect(result.discountProgram).toBe("first_cleaning");
+    }
+  });
+
+  it("applies no first-cleaning offer at/after January 1, 2027 even for an eligible customer", () => {
+    const result = calculateEstimate(
+      baseInput({
+        cleaningType: "deep",
+        sizeTier: "1br_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2027-01-01T00:00:00-06:00"),
+      }),
+      TEST_OVERRIDES
+    );
+    expect(result.activeFirstCleaningOfferPercent).toBeNull();
+    expect(result.firstCleaningDiscount).toBe(0);
+    expect(result.discountProgram).toBe("none");
+  });
+
   it("applies no discount for an ineligible customer even during an active offer window", () => {
     const result = calculateEstimate(
       baseInput({

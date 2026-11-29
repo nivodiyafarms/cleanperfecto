@@ -190,6 +190,7 @@ describe("D. frequency and first-cleaning discounts are unchanged", () => {
   it.each([
     { asOf: new Date("2026-08-15T12:00:00-05:00"), expectedPercent: 30 },
     { asOf: new Date("2026-09-05T00:00:00-05:00"), expectedPercent: 25 },
+    { asOf: new Date("2026-12-15T12:00:00-06:00"), expectedPercent: 20 },
   ])("first-cleaning offer is still exactly $expectedPercent% and is unaffected by the package multiplier", ({ asOf, expectedPercent }) => {
     const result = calculateEstimate(
       baseInput({ frequency: "one_time", isPrepaidPackage: false, visitCount: 1, firstCleaningEligible: true, asOf }),

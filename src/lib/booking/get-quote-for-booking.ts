@@ -37,6 +37,7 @@ export async function getQuoteForBooking(quoteId: string, repo: BookingRepositor
       cleaningType: row.cleaningType,
       baseInput: row.pricingSnapshot.input,
       pricingSnapshotResult: row.pricingSnapshot.result,
+      createdAt: row.createdAt,
       emailNormalized: row.emailNormalized,
       phoneNormalized: row.phoneNormalized,
       serviceAddressIdentity: row.serviceAddressIdentity,

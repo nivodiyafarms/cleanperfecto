@@ -15,12 +15,10 @@ import ServiceArea from "@/components/sections/ServiceArea";
 import QuoteSection from "@/components/sections/QuoteSection";
 import SiteFooter from "@/components/footer/SiteFooter";
 
-// The first-cleaning offer badge transitions from 30% to 25% automatically
-// based on server time (src/lib/offers/first-cleaning-offer.ts). Real
-// visitors get this instantly client-side, but without periodic
-// regeneration a statically-cached page would keep serving build-time
-// offer copy to non-JS clients/crawlers past the deadline.
-export const revalidate = 3600;
+// Offer copy is request-time via Hero's connection() + server nowIso.
+// No long ISR window around Dec 1 / Jan 1 midnights. Residual lag: only
+// the brief client tick after hydration if the visitor's clock differs
+// from the server by a second or two.
 
 export default function Home() {
   return (

@@ -88,6 +88,8 @@ describe("referral copy", () => {
     const wizard = readFileSync("src/components/quote-wizard/StepTwoContact.tsx", "utf8");
 
     expect(home).toContain("<Hero />");
+    expect(home).not.toContain("offer_time_override");
+    expect(home).not.toContain("resolveOfferTime");
     expect(home).not.toContain("ReferralOffer");
     expect(hero).toContain("HOMEPAGE_BANNER_HEADLINE");
     expect(hero).toContain("REWARDS_PAGE_HREF");

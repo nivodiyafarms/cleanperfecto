@@ -29,6 +29,10 @@ export interface InstantQuoteEstimateDisplay {
   prepaidPackageTotal: number | null;
   effectivePricePerVisit: number | null;
   firstCleaningOfferApplied: boolean;
+  /** Non-null only when firstCleaningOfferApplied is true — the saved percent from this estimate. */
+  firstCleaningOfferPercent: number | null;
+  /** Non-null only when firstCleaningOfferApplied is true — the dollar discount applied to eligible cleaning charges. */
+  firstCleaningDiscountAmount: number | null;
   /**
    * Non-null only when firstCleaningOfferApplied is true — the same
    * trusted engine's answer to "what would this cost without the

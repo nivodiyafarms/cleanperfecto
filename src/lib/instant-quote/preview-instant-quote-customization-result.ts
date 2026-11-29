@@ -70,6 +70,8 @@ export function mapToCustomizationPreviewResult(
     prepaidPackageTotal: result.prepaidPackageTotal,
     effectivePricePerVisit: result.effectivePricePerVisit,
     firstCleaningOfferApplied,
+    firstCleaningOfferPercent: firstCleaningOfferApplied ? result.activeFirstCleaningOfferPercent : null,
+    firstCleaningDiscountAmount: firstCleaningOfferApplied ? result.firstCleaningDiscount : null,
     regularDisplayRangeLower: firstCleaningOfferApplied ? (regularRange?.lower ?? null) : null,
     regularDisplayRangeUpper: firstCleaningOfferApplied ? (regularRange?.upper ?? null) : null,
     minimumServiceFloorApplied: result.minimumServiceTotalApplied,

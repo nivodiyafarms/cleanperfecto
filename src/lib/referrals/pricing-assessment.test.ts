@@ -323,7 +323,8 @@ describe("referral migration isolation", () => {
   });
 
   it("apply script guards on the exact prior migration version", () => {
-    const sql = readFileSync("docs/apply-referral-production-sql-editor.sql", "utf8");
+    // Normalize CRLF so this assertion is stable on Windows checkouts.
+    const sql = readFileSync("docs/apply-referral-production-sql-editor.sql", "utf8").replace(/\r\n/g, "\n");
     expect(sql).toContain("v_latest is distinct from '20261031200000'");
     expect(sql).toContain("end\n$guard$;");
   });

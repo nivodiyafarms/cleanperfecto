@@ -31,6 +31,18 @@ export interface BuildBookingPricingOptionsParams {
   outdoorSelection?: OutdoorSelection;
   quantifiedAddOns?: QuantifiedAddOnSelection[];
   asOf: Date;
+  /**
+   * Locked offer percent from resolveQuoteOfferAsOf. When provided (including
+   * explicit null), drives calculateEstimate via lockedFirstCleaningOfferPercent
+   * instead of fabricating a canonical mid-phase asOf.
+   */
+  lockedFirstCleaningOfferPercent?: number | null;
+  /**
+   * When the displayed selection still matches the saved quote frequency and
+   * scope, overlay the validated server-saved result for that frequency so the
+   * booking page shows the original dollars (Gap 1).
+   */
+  savedSnapshotResult?: CalculationResult | null;
 }
 
 /**
@@ -43,8 +55,23 @@ export interface BuildBookingPricingOptionsParams {
  * caching or per-tab round trip is needed.
  */
 export function buildBookingPricingOptions(params: BuildBookingPricingOptionsParams): BookingPricingOptions {
-  const { baseInput, firstCleaningEligible, addOnIds, specialRooms, movePackageLevel, outdoorSelection, quantifiedAddOns, asOf } =
-    params;
+  const {
+    baseInput,
+    firstCleaningEligible,
+    addOnIds,
+    specialRooms,
+    movePackageLevel,
+    outdoorSelection,
+    quantifiedAddOns,
+    asOf,
+    lockedFirstCleaningOfferPercent,
+    savedSnapshotResult,
+  } = params;
+
+  const locked =
+    lockedFirstCleaningOfferPercent !== undefined
+      ? { lockedFirstCleaningOfferPercent }
+      : {};
 
   const normal = {} as Record<FrequencyId, CalculationResult>;
   for (const frequency of NORMAL_FREQUENCIES) {
@@ -61,7 +88,27 @@ export function buildBookingPricingOptions(params: BuildBookingPricingOptionsPar
       visitAddOns: undefined,
       firstCleaningEligible,
       asOf,
+      ...locked,
     });
+  }
+
+  // Overlay validated saved dollars for the original quote frequency when the
+  // displayed customization still matches that saved scope.
+  if (
+    savedSnapshotResult &&
+    savedSnapshotResult.estimateType === "instant-range" &&
+    baseInput.frequency &&
+    NORMAL_FREQUENCIES.includes(baseInput.frequency)
+  ) {
+    const selectionMatchesQuote =
+      JSON.stringify([...(addOnIds ?? [])].sort()) === JSON.stringify([...(baseInput.addOnIds ?? [])].sort()) &&
+      JSON.stringify([...(specialRooms ?? [])].sort()) ===
+        JSON.stringify([...(baseInput.specialRooms ?? [])].sort()) &&
+      JSON.stringify(outdoorSelection ?? null) === JSON.stringify(baseInput.outdoorSelection ?? null) &&
+      JSON.stringify(quantifiedAddOns ?? []) === JSON.stringify(baseInput.quantifiedAddOns ?? []);
+    if (selectionMatchesQuote) {
+      normal[baseInput.frequency] = savedSnapshotResult;
+    }
   }
 
   // "Future" recurring pricing — the ongoing per-visit price after the
@@ -85,6 +132,7 @@ export function buildBookingPricingOptions(params: BuildBookingPricingOptionsPar
       visitAddOns: undefined,
       firstCleaningEligible: false,
       asOf,
+      lockedFirstCleaningOfferPercent: null,
     });
   }
 
@@ -99,6 +147,7 @@ export function buildBookingPricingOptions(params: BuildBookingPricingOptionsPar
       visitAddOns: undefined,
       firstCleaningEligible,
       asOf,
+      ...locked,
     });
   }
 

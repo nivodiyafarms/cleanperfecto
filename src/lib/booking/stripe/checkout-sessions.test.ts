@@ -51,6 +51,26 @@ describe("createSetupCheckoutSession", () => {
     expect(capturedParams).not.toHaveProperty("amount_total");
     expect(capturedParams).not.toHaveProperty("payment_intent_data");
   });
+
+  it("passes expires_at when provided (December offer +30 minutes)", async () => {
+    let capturedParams: Record<string, unknown> = {};
+    const stripe = fakeStripe(async (params) => {
+      capturedParams = params as Record<string, unknown>;
+      return { id: "cs_test_setup", url: "https://checkout.stripe.com/test" };
+    });
+    const expiresAt = Math.floor(Date.now() / 1000) + 30 * 60;
+
+    await createSetupCheckoutSession(stripe, {
+      stripeCustomerId: "cus_123",
+      bookingOrderId: "booking_1",
+      successUrl: "https://example.com/success",
+      cancelUrl: "https://example.com/cancel",
+      idempotencyKey: "key-expires",
+      expiresAtUnix: expiresAt,
+    });
+
+    expect(capturedParams.expires_at).toBe(expiresAt);
+  });
 });
 
 describe("createPrepaidCardCheckoutSession", () => {
@@ -85,6 +105,28 @@ describe("createPrepaidCardCheckoutSession", () => {
     // Stripe Tax owns the tax amount entirely.
     expect(capturedParams).not.toHaveProperty("tax_rates");
     expect(JSON.stringify(capturedParams)).not.toMatch(/tax_rate|"percentage"/i);
+  });
+
+  it("passes expires_at when provided for December prepaid sessions", async () => {
+    let capturedParams: Record<string, unknown> = {};
+    const stripe = fakeStripe(async (params) => {
+      capturedParams = params as Record<string, unknown>;
+      return { id: "cs_test_payment", url: "https://checkout.stripe.com/test" };
+    });
+    const expiresAt = Math.floor(Date.now() / 1000) + 30 * 60;
+
+    await createPrepaidCardCheckoutSession(stripe, {
+      stripeCustomerId: "cus_123",
+      bookingOrderId: "booking_1",
+      packageSubtotal: 700.01,
+      productName: "Weekly 6-Cleaning Prepaid Package",
+      successUrl: "https://example.com/success",
+      cancelUrl: "https://example.com/cancel",
+      idempotencyKey: "key-expires",
+      expiresAtUnix: expiresAt,
+    });
+
+    expect(capturedParams.expires_at).toBe(expiresAt);
   });
 });
 
