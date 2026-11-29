@@ -41,6 +41,8 @@ function okResult(overrides: Partial<OkResult> = {}): OkResult {
     prepaidPackageTotal: null,
     effectivePricePerVisit: null,
     firstCleaningOfferApplied: true,
+    firstCleaningOfferPercent: 25,
+    firstCleaningDiscountAmount: 32.25,
     regularRange: null,
     manualReviewRequired: false,
     manualReviewReasons: [],

@@ -112,7 +112,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
       const { data, error } = await supabase
         .from("quote_requests")
         .select(
-          "id,customer_id,estimate_type,cleaning_type,pricing_snapshot,email_normalized,phone_normalized,service_address_identity,service_address_line1,service_address_line2,service_city,service_state,referral_code"
+          "id,customer_id,estimate_type,cleaning_type,pricing_snapshot,created_at,email_normalized,phone_normalized,service_address_identity,service_address_line1,service_address_line2,service_city,service_state,referral_code"
         )
         .eq("id", id)
         .maybeSingle();
@@ -128,6 +128,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
         estimateType: data.estimate_type,
         cleaningType: data.cleaning_type,
         pricingSnapshot: data.pricing_snapshot,
+        createdAt: (data.created_at as string | null) ?? null,
         emailNormalized: data.email_normalized,
         phoneNormalized: data.phone_normalized,
         serviceAddressIdentity: data.service_address_identity,

@@ -26,13 +26,12 @@ type SubmitError = { stage: "validation"; errors: string[] } | { stage: "failed"
 const GENERIC_ERROR_MESSAGE = `We couldn't calculate your estimate right now. Please try again or contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`;
 
 interface QuoteWizardProps {
+  /** Server-rendered instant (ISO) for the offer badge — never from query params. */
+  nowIso: string;
   initialReferralCode?: string;
 }
 
-export default function QuoteWizard({ initialReferralCode = "" }: QuoteWizardProps) {
-  // Seed from the server/client clock at render time only — never from
-  // request query params. Same pattern as Hero.tsx.
-  const nowIso = new Date().toISOString();
+export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteWizardProps) {
   const [phase, setPhase] = useState<WizardPhase>("step1");
   const [formState, setFormState] = useState<WizardFormState>({
     ...DEFAULT_WIZARD_FORM_STATE,
@@ -200,7 +199,11 @@ export default function QuoteWizard({ initialReferralCode = "" }: QuoteWizardPro
     return (
       <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
         <EstimateResult result={result} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
-          <CustomizeSection formState={formState} onSelectionChange={setSelection} />
+          <CustomizeSection
+            formState={formState}
+            quoteId={result.success ? result.quoteId : undefined}
+            onSelectionChange={setSelection}
+          />
         </EstimateResult>
       </div>
     );

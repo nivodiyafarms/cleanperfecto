@@ -48,6 +48,10 @@ export type SubmitInstantQuoteResult =
       effectivePricePerVisit: number | null;
       /** Audit/display information: whether THIS quote's own calculation applied the first-cleaning discount — never an eligibility source of truth on its own (see calculate-estimate.ts). */
       firstCleaningOfferApplied: boolean;
+      /** Non-null only when firstCleaningOfferApplied is true. */
+      firstCleaningOfferPercent: number | null;
+      /** Non-null only when firstCleaningOfferApplied is true — dollar amount on eligible cleaning charges. */
+      firstCleaningDiscountAmount: number | null;
       /** Non-null only when firstCleaningOfferApplied is true — the same trusted engine's answer to "what would this cost without the first-cleaning special". Presentation only; see estimate-with-comparison.ts. */
       regularRange: EstimateRange | null;
       manualReviewRequired: boolean;
@@ -199,6 +203,12 @@ export async function submitInstantQuote(
       prepaidPackageTotal: calculationResult.prepaidPackageTotal,
       effectivePricePerVisit: calculationResult.effectivePricePerVisit,
       firstCleaningOfferApplied: calculationResult.discountProgram === "first_cleaning",
+      firstCleaningOfferPercent:
+        calculationResult.discountProgram === "first_cleaning"
+          ? calculationResult.activeFirstCleaningOfferPercent
+          : null,
+      firstCleaningDiscountAmount:
+        calculationResult.discountProgram === "first_cleaning" ? calculationResult.firstCleaningDiscount : null,
       regularRange,
       manualReviewRequired: calculationResult.manualReviewRequired || identityConflict,
       manualReviewReasons: row.manual_review_reasons,

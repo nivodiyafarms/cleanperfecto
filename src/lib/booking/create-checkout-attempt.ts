@@ -21,6 +21,11 @@ export interface GetOrCreateCheckoutSessionUrlParams {
   achSavingsAmount?: number | null;
   /** Receives a freshly generated idempotency key for exactly this one Stripe create-call. */
   createSession: (idempotencyKey: string) => Promise<Stripe.Checkout.Session>;
+  /**
+   * Optional gate before reusing an already-open Stripe session (e.g. December
+   * offer deadline crossed at midnight). Throw to abort without charging.
+   */
+  assertStillBookable?: () => void;
 }
 
 /**
@@ -33,6 +38,10 @@ export interface GetOrCreateCheckoutSessionUrlParams {
  * retried without ever creating a second booking order.
  */
 export async function getOrCreateCheckoutSessionUrl(params: GetOrCreateCheckoutSessionUrlParams): Promise<string> {
+  // Always re-check offer/booking gates before reuse or create — a session
+  // started before a midnight deadline must not be handed back after it.
+  params.assertStillBookable?.();
+
   const active = await params.repo.findActivePaymentAttempt(params.bookingOrderId);
   if (active) {
     const liveSession = await params.stripe.checkout.sessions.retrieve(active.stripeCheckoutSessionId);

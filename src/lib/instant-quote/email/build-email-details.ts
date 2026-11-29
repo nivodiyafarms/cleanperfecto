@@ -46,6 +46,8 @@ export interface InstantQuoteEmailDetails {
   prepaidPackageTotal: number | null;
   effectivePricePerVisit: number | null;
   firstCleaningOfferApplied: boolean;
+  firstCleaningOfferPercent: number | null;
+  firstCleaningDiscountAmount: number | null;
   identityConflict: boolean;
   manualReviewRequired: boolean;
   manualReviewReasons: InstantQuoteManualReviewReasonCode[];
@@ -88,6 +90,8 @@ export function buildInstantQuoteEmailDetails(
     prepaidPackageTotal: result.prepaidPackageTotal,
     effectivePricePerVisit: result.effectivePricePerVisit,
     firstCleaningOfferApplied: result.firstCleaningOfferApplied,
+    firstCleaningOfferPercent: result.firstCleaningOfferPercent,
+    firstCleaningDiscountAmount: result.firstCleaningDiscountAmount,
     identityConflict: result.identityConflict,
     manualReviewRequired: result.manualReviewRequired,
     manualReviewReasons: result.manualReviewReasons,

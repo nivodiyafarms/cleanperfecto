@@ -52,6 +52,8 @@ export interface QuoteRequestForBookingRow {
   cleaningType: "standard" | "deep" | "move" | null;
   /** The full CalculationInput/CalculationResult captured at quote time — the base for every recomputed booking option below. Never mutated; a booking freezes its own separate snapshot. */
   pricingSnapshot: { input: CalculationInput; result: CalculationResult } | null;
+  /** Server-stored quote_requests.created_at — fallback offer clock when snapshot asOf/calculatedAt are unusable. */
+  createdAt: string | null;
   emailNormalized: string | null;
   phoneNormalized: string | null;
   serviceAddressIdentity: string | null;
@@ -62,7 +64,12 @@ export interface QuoteRequestForBookingRow {
   referralCode?: string | null;
 }
 
-export type NotBookableReason = "not_found" | "manual_review" | "customer_identity_conflict";
+export type NotBookableReason =
+  | "not_found"
+  | "manual_review"
+  | "customer_identity_conflict"
+  | "offer_refresh_required"
+  | "invalid_offer_clock";
 
 /** The active consent_versions row shape the booking page/client needs — never the full repository record. */
 export interface ConsentVersionSummary {
@@ -80,6 +87,8 @@ export interface BookableQuote {
   baseInput: CalculationInput;
   /** The frozen CalculationResult captured at quote time — strictly additive (existing callers read only baseInput). Needed by createAgreedQuoteBookingCheckout, which takes an agreed-quote's price verbatim rather than recomputing it via calculateEstimate. */
   pricingSnapshotResult: CalculationResult;
+  /** quote_requests.created_at — offer-clock fallback only. */
+  createdAt: string | null;
   emailNormalized: string | null;
   phoneNormalized: string | null;
   serviceAddressIdentity: string | null;

@@ -22,17 +22,24 @@ export const metadata: Metadata = {
 };
 
 function NotBookableMessage({ reason }: { reason: string }) {
+  const isOfferRefresh =
+    reason === "offer_refresh_required" || reason === "invalid_offer_clock";
+  const heading = isOfferRefresh ? "Please request a refreshed quote" : "Booking not available yet";
   const message =
     reason === "not_found"
       ? "We couldn't find that quote."
       : reason === "manual_review"
         ? "This quote needs a quick manual review before it can be booked instantly."
-        : "We need to confirm a few details before this quote can be booked online.";
+        : reason === "offer_refresh_required"
+          ? "This promotional offer is no longer available for booking. Request a refreshed quote to see current pricing and accept it before payment — we will never surprise-charge a different amount."
+          : reason === "invalid_offer_clock"
+            ? "We couldn't verify this quote's original offer terms. Please request a refreshed quote."
+            : "We need to confirm a few details before this quote can be booked online.";
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
       <GlassPanel className="p-8 text-center">
-        <h1 className="text-xl font-semibold text-foreground">Booking not available yet</h1>
+        <h1 className="text-xl font-semibold text-foreground">{heading}</h1>
         <p className="mt-3 text-muted">{message}</p>
         <p className="mt-3 text-muted">
           Please contact CleanPerfecto at{" "}
@@ -45,7 +52,7 @@ function NotBookableMessage({ reason }: { reason: string }) {
           href="/quote"
           className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
         >
-          Start a new quote
+          {isOfferRefresh ? "Request a refreshed quote" : "Start a new quote"}
         </Link>
       </GlassPanel>
     </div>
@@ -80,9 +87,25 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     repo
   );
 
-  // Freeze offer evaluation to the quote's issue-time asOf from
-  // pricing_snapshot.input — never wall-clock now — so displayed options
-  // match what checkout will charge.
+  // Resolve the locked offer from the saved snapshot. November 25% (and
+  // launch 30% when the snapshot actually stored it) keep their terms;
+  // December 20% also requires the booking wall clock to be before Jan 1 CT.
+  const offerResolved = resolveQuoteOfferAsOf(quote.baseInput, {
+    snapshotResult: quote.pricingSnapshotResult,
+    quoteCreatedAt: quote.createdAt,
+  });
+  if (!offerResolved.ok) {
+    return (
+      <NotBookableMessage
+        reason={
+          offerResolved.reason === "december_booking_deadline_passed"
+            ? "offer_refresh_required"
+            : "invalid_offer_clock"
+        }
+      />
+    );
+  }
+
   const options = buildBookingPricingOptions({
     baseInput: quote.baseInput,
     firstCleaningEligible: eligibility.eligible,
@@ -91,7 +114,7 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     movePackageLevel,
     outdoorSelection,
     quantifiedAddOns,
-    asOf: resolveQuoteOfferAsOf(quote.baseInput),
+    asOf: offerResolved.asOf,
   });
   const achPackageOptions = buildAchPackageOptions(options.packages);
 

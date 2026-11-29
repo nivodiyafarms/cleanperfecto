@@ -225,6 +225,8 @@ export default function BookingPaymentClient({
       // A successful call redirects server-side and never returns here.
       if (result.stage === "validation") {
         setNormalErrors(result.errors);
+      } else if (result.stage === "offer_refresh_required") {
+        setNormalErrors([result.message]);
       } else if (result.stage === "consent_changed") {
         setNormalErrors(handleConsentVersionChanged(result.currentVersion, setNormalConsentChecked));
       } else {
@@ -267,6 +269,8 @@ export default function BookingPaymentClient({
         setPackageError(
           `This package needs a quick manual review. Please contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`
         );
+      } else if (result.stage === "offer_refresh_required") {
+        setPackageError(result.message);
       } else if (result.stage === "consent_changed") {
         setPackageError(handleConsentVersionChanged(result.currentVersion, setPackageConsentChecked)[0]);
       } else if (result.stage === "validation") {

@@ -26,6 +26,13 @@ import { createSupabaseBookingRepository } from "./supabase-booking-repository";
 import type { ConsentVersionSummary, NotBookableReason, PrepaidBookingSelectionInput } from "./types";
 import { validatePrepaidBookingSelection } from "./validate-prepaid-booking-selection";
 
+class OfferRefreshRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfferRefreshRequiredError";
+  }
+}
+
 const PREPAID_VISIT_COUNT = 6;
 
 const GENERIC_ERROR_MESSAGE = `We couldn't start your package purchase right now. Please try again or contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`;
@@ -36,6 +43,7 @@ export type CreatePrepaidPackageCheckoutResult =
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "not_bookable"; reason: NotBookableReason }
   | { ok: false; stage: "manual_review_required" }
+  | { ok: false; stage: "offer_refresh_required"; message: string }
   | { ok: false; stage: "consent_changed"; currentVersion: ConsentVersionSummary }
   | { ok: false; stage: "failed"; message: string };
 // ok:true is never returned — success ends in redirect().
@@ -69,10 +77,17 @@ export async function createPrepaidPackageCheckout(
     // checked before any state mutation below.
     assertCanCreateStripeCharge();
 
-    // Wall-clock for audit timestamps only. Offer/pricing asOf is the
-    // quote's frozen issue time from pricing_snapshot.input — never now.
+    // Same locked-offer resolution as normal checkout (package pricing does
+    // not stack first-cleaning, but invalid/expired offer clocks still block).
     const bookedAt = new Date();
-    const offerAsOf = resolveQuoteOfferAsOf(quote.baseInput);
+    const offerResolved = resolveQuoteOfferAsOf(quote.baseInput, {
+      snapshotResult: quote.pricingSnapshotResult,
+      quoteCreatedAt: quote.createdAt,
+      bookingNow: bookedAt,
+    });
+    if (!offerResolved.ok) {
+      return { ok: false, stage: "offer_refresh_required", message: offerResolved.message };
+    }
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -91,7 +106,7 @@ export async function createPrepaidPackageCheckout(
       addOnIds: [],
       visitAddOns: undefined,
       firstCleaningEligible: eligibility.eligible,
-      asOf: offerAsOf,
+      asOf: offerResolved.asOf,
     };
     const result = calculateEstimate(calculationInput);
 
@@ -235,10 +250,23 @@ export async function createPrepaidPackageCheckout(
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
             }),
+      assertStillBookable: () => {
+        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+          snapshotResult: quote.pricingSnapshotResult,
+          quoteCreatedAt: quote.createdAt,
+          bookingNow: new Date(),
+        });
+        if (!again.ok) {
+          throw new OfferRefreshRequiredError(again.message);
+        }
+      },
     });
 
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
   } catch (error) {
+    if (error instanceof OfferRefreshRequiredError) {
+      return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };
     }

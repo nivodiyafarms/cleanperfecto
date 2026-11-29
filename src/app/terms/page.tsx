@@ -78,12 +78,18 @@ export default function TermsPage() {
           address).
         </p>
         <p>
-          Offer applies to eligible quotes issued during the promotion. Previously issued quotes retain their stated terms. The percentage depends on the quote issue date (not the
-          cleaning date). First-cleaning offers do not stack with prepaid-package pricing — they are separate discount programs. Referral rewards are a separate program and may apply
-          alongside first-cleaning offers where stated.
+          Previously issued quotes retain their original stated terms. Never silently replace a valid earlier quote with a later promotion. First-cleaning offers do not stack with
+          prepaid-package pricing — they are separate discount programs. Referral rewards are a separate program and may apply alongside first-cleaning offers where stated. Discount
+          applies to eligible cleaning charges and excludes add-ons.
         </p>
-        <p>Through November 30, 2026: up to 25% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.</p>
-        <p>December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.</p>
+        <p>
+          Through November 30, 2026: up to 25% off your first cleaning for eligible quotes issued during that period. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.
+          Those quotes keep their stated terms if booked later, including after November 30, as long as the customer remains eligible.
+        </p>
+        <p>
+          December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types. For new customers completing an
+          eligible booking during December 2026, Central Time. The cleaning may take place later, subject to availability. Cannot combine with other offers.
+        </p>
         <p>Starting January 1, 2027: no first-cleaning offer. Regular recurring savings remain available where they apply.</p>
       </LegalSection>
 

@@ -198,3 +198,30 @@ export function formatCountdown(parts: CountdownParts): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${parts.days}d ${pad(parts.hours)}h ${pad(parts.minutes)}m ${pad(parts.seconds)}s remaining`;
 }
+
+/** Customer-facing cleaning types the engine can discount automatically. */
+export const FIRST_CLEANING_ELIGIBLE_SERVICE_LABELS = [
+  "Standard",
+  "Deep",
+  "Move-In/Move-Out",
+] as const;
+
+export const DECEMBER_BOOKING_DEADLINE_COPY =
+  "Complete your booking by Dec 31, 2026, 11:59 PM Central to receive this offer.";
+
+export const DECEMBER_OFFER_HEADLINE =
+  "A Christmas gift from us: save up to 20% on your first cleaning.";
+
+export const DECEMBER_OFFER_SUPPORTING = "Book during December 2026.";
+
+export const DECEMBER_OFFER_QUALIFICATION =
+  "New customers. $99 minimum service total. Discount applies to eligible cleaning charges; excludes add-ons. See terms.";
+
+export const DECEMBER_TERMS_BOOKING_WINDOW =
+  "For new customers completing an eligible booking during December 2026, Central Time. The cleaning may take place later, subject to availability. Cannot combine with other offers.";
+
+/** Format a saved discount line for confirmations / emails — never a live generic offer. */
+export function formatSavedFirstCleaningDiscountLine(percent: number, discountAmount: number): string {
+  const amount = discountAmount.toFixed(2);
+  return `First-cleaning offer saved: ${percent}% off ($${amount} discount applied to eligible cleaning charges).`;
+}

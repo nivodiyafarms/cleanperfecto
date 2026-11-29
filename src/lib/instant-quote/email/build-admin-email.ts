@@ -78,6 +78,12 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     `Customer-facing range: ${details.range ? `$${details.range.lower} - $${details.range.upper}` : "N/A (manual review)"}`,
     `Authoritative calculated total: ${formatMoney(details.calculatedTotal)}`,
     `First-cleaning offer applied: ${details.firstCleaningOfferApplied ? "Yes" : "No"}`,
+    ...(details.firstCleaningOfferApplied && details.firstCleaningOfferPercent != null
+      ? [
+          `First-cleaning offer percent: ${details.firstCleaningOfferPercent}%`,
+          `First-cleaning discount amount: ${formatMoney(details.firstCleaningDiscountAmount ?? 0)}`,
+        ]
+      : []),
     `Starting-at pricing: ${details.hasStartingAtPricing ? "Yes" : "No"}`,
     ...(details.prepaidPackageTotal !== null
       ? [`Prepaid package total: ${formatMoney(details.prepaidPackageTotal)}`]
@@ -132,6 +138,12 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     `<li><strong>Customer-facing range:</strong> ${details.range ? `$${details.range.lower} - $${details.range.upper}` : "N/A (manual review)"}</li>`,
     `<li><strong>Authoritative calculated total:</strong> ${formatMoney(details.calculatedTotal)}</li>`,
     `<li><strong>First-cleaning offer applied:</strong> ${details.firstCleaningOfferApplied ? "Yes" : "No"}</li>`,
+    ...(details.firstCleaningOfferApplied && details.firstCleaningOfferPercent != null
+      ? [
+          `<li><strong>First-cleaning offer percent:</strong> ${details.firstCleaningOfferPercent}%</li>`,
+          `<li><strong>First-cleaning discount amount:</strong> ${formatMoney(details.firstCleaningDiscountAmount ?? 0)}</li>`,
+        ]
+      : []),
     `<li><strong>Starting-at pricing:</strong> ${details.hasStartingAtPricing ? "Yes" : "No"}</li>`,
     ...(details.prepaidPackageTotal !== null
       ? [`<li><strong>Prepaid package total:</strong> ${formatMoney(details.prepaidPackageTotal)}</li>`]

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { NORMAL_FREQUENCY_LABELS, PREPAID_FREQUENCY_LABELS } from "@/lib/booking/labels";
 import type { PrepaidFrequency } from "@/lib/booking/types";
+import { formatSavedFirstCleaningDiscountLine } from "@/lib/offers/first-cleaning-offer";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import GlassPanel from "@/components/ui/GlassPanel";
 
@@ -75,12 +76,24 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
     }
   }
 
+  const snapshotResult = bookingOrder.pricingSnapshot?.result;
+  const savedOfferLine =
+    snapshotResult?.discountProgram === "first_cleaning" &&
+    typeof snapshotResult.activeFirstCleaningOfferPercent === "number" &&
+    typeof snapshotResult.firstCleaningDiscount === "number"
+      ? formatSavedFirstCleaningDiscountLine(
+          snapshotResult.activeFirstCleaningOfferPercent,
+          snapshotResult.firstCleaningDiscount
+        )
+      : null;
+
   return (
     <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
       <GlassPanel className="p-8 text-center">
         <p className="text-sm font-medium text-muted">CleanPerfecto</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">{heading}</h1>
         <p className="mt-4 text-muted">{body}</p>
+        {savedOfferLine && <p className="mt-3 text-sm text-muted">{savedOfferLine}</p>}
         <p className="mt-6 text-sm text-muted">
           Questions? Contact CleanPerfecto at{" "}
           <a href={SITE_CONTACT.phoneHref} className="font-medium text-secondary underline underline-offset-2">

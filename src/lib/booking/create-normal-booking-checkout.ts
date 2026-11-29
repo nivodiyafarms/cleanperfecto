@@ -15,7 +15,10 @@ import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-sc
 import { CANCELLATION_POLICY_VERSION, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
-import { resolveQuoteOfferAsOf } from "./resolve-quote-offer-as-of";
+import {
+  decemberOfferCheckoutExpiresAtUnix,
+  resolveQuoteOfferAsOf,
+} from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { createSetupCheckoutSession } from "./stripe/checkout-sessions";
 import { getStripeClient } from "./stripe/client";
@@ -36,9 +39,17 @@ const GENERIC_ERROR_MESSAGE = `We couldn't start your booking right now. Please 
 /** Customer-safe — never repeats internal configuration jargon (PAYMENT_MODE) to the customer. */
 const PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE = `Online booking is temporarily unavailable. Please contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay} to schedule.`;
 
+class OfferRefreshRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfferRefreshRequiredError";
+  }
+}
+
 export type CreateNormalBookingCheckoutResult =
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "not_bookable"; reason: NotBookableReason }
+  | { ok: false; stage: "offer_refresh_required"; message: string }
   | { ok: false; stage: "consent_changed"; currentVersion: ConsentVersionSummary }
   | { ok: false; stage: "failed"; message: string };
 // ok:true is never returned — success ends in redirect(), which throws
@@ -80,11 +91,18 @@ export async function createNormalBookingCheckout(
     // PAYMENT_MODE never leaves a half-created booking order behind.
     assertCanCreateStripeSetup();
 
-    // Wall-clock for audit timestamps only. Offer/pricing asOf is the
-    // quote's frozen issue time from pricing_snapshot.input — never now —
-    // so a November 25% quote keeps 25% if booked in December.
+    // Wall-clock for audit timestamps + December booking-deadline enforcement.
+    // Offer percent is locked from the saved snapshot (November 25% / launch
+    // 30% when stored keep their terms; December 20% cannot outlive Jan 1 CT).
     const bookedAt = new Date();
-    const offerAsOf = resolveQuoteOfferAsOf(quote.baseInput);
+    const offerResolved = resolveQuoteOfferAsOf(quote.baseInput, {
+      snapshotResult: quote.pricingSnapshotResult,
+      quoteCreatedAt: quote.createdAt,
+      bookingNow: bookedAt,
+    });
+    if (!offerResolved.ok) {
+      return { ok: false, stage: "offer_refresh_required", message: offerResolved.message };
+    }
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -107,7 +125,7 @@ export async function createNormalBookingCheckout(
       quantifiedAddOns,
       visitAddOns: undefined,
       firstCleaningEligible: eligibility.eligible,
-      asOf: offerAsOf,
+      asOf: offerResolved.asOf,
     };
     const result = calculateEstimate(calculationInput);
 
@@ -211,6 +229,10 @@ export async function createNormalBookingCheckout(
     );
 
     const siteUrl = getSiteUrl();
+    const decemberExpiresAt =
+      offerResolved.lockedOfferPercent === 20
+        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
+        : null;
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
@@ -225,7 +247,20 @@ export async function createNormalBookingCheckout(
           successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
           cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
           idempotencyKey,
+          expiresAtUnix: decemberExpiresAt,
         }),
+      // Re-check December deadline before reusing an open session that may
+      // have been created before midnight and is being resumed after.
+      assertStillBookable: () => {
+        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+          snapshotResult: quote.pricingSnapshotResult,
+          quoteCreatedAt: quote.createdAt,
+          bookingNow: new Date(),
+        });
+        if (!again.ok) {
+          throw new OfferRefreshRequiredError(again.message);
+        }
+      },
     });
 
     // Idempotent — a no-op if a prior attempt already made this
@@ -233,6 +268,9 @@ export async function createNormalBookingCheckout(
     // attempt's session in that case).
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
   } catch (error) {
+    if (error instanceof OfferRefreshRequiredError) {
+      return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };
     }

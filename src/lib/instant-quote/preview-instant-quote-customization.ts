@@ -1,5 +1,8 @@
 "use server";
 
+import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
+import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
+import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
 import { buildCalculationInput } from "./build-calculation-input";
 import { calculateEstimateWithComparison } from "./estimate-with-comparison";
 import { checkFirstCleaningEligibility } from "./first-cleaning-eligibility";
@@ -16,6 +19,15 @@ import { validateInstantQuoteInput } from "./validate-input";
 
 const GENERIC_ERROR_MESSAGE = "We couldn't update your estimate right now. Please try again.";
 
+export interface PreviewInstantQuoteCustomizationOptions {
+  /**
+   * When set, preview prices with the same locked offer context checkout
+   * uses (saved snapshot / December booking deadline). Required for
+   * post-estimate customize ↔ checkout parity.
+   */
+  quoteId?: string;
+}
+
 /**
  * A READ/CALCULATION preview only, for the post-estimate "Customize your
  * cleaning" step. Takes the customer's original raw selections plus their
@@ -28,13 +40,14 @@ const GENERIC_ERROR_MESSAGE = "We couldn't update your estimate right now. Pleas
  *     updateCustomerContact call — only the read-only eligibility check is
  *     used from the repository)
  *   - send any email
- *   - create a booking or payment (neither exists yet)
- * Reuses every piece of existing logic (validation, normalization,
- * eligibility, the pricing engine, the regular-vs-discounted comparison)
- * rather than duplicating any of it — see estimate-with-comparison.ts.
+ *   - create a booking or payment
+ * When `quoteId` is provided, offer evaluation uses the same
+ * resolveQuoteOfferAsOf path as booking/checkout — never a live wall-clock
+ * that could show 20% while checkout charges 25% (or the reverse).
  */
 export async function previewInstantQuoteCustomization(
-  rawInput: InstantQuoteRawInput
+  rawInput: InstantQuoteRawInput,
+  options: PreviewInstantQuoteCustomizationOptions = {}
 ): Promise<InstantQuoteCustomizationPreviewResult> {
   const validation = validateInstantQuoteInput(rawInput);
   if (!validation.valid) {
@@ -61,7 +74,29 @@ export async function previewInstantQuoteCustomization(
       repo
     );
 
-    const calculationInput = buildCalculationInput(validated, eligibility.eligible, new Date());
+    let asOf = new Date();
+    if (options.quoteId) {
+      const bookingRepo = createSupabaseBookingRepository();
+      const quoteResult = await getQuoteForBooking(options.quoteId, bookingRepo);
+      if (!quoteResult.ok) {
+        return {
+          success: false,
+          stage: "failed",
+          message: "Please request a refreshed quote to update this estimate.",
+        };
+      }
+      const offerResolved = resolveQuoteOfferAsOf(quoteResult.quote.baseInput, {
+        snapshotResult: quoteResult.quote.pricingSnapshotResult,
+        quoteCreatedAt: quoteResult.quote.createdAt,
+        bookingNow: new Date(),
+      });
+      if (!offerResolved.ok) {
+        return { success: false, stage: "failed", message: offerResolved.message };
+      }
+      asOf = offerResolved.asOf;
+    }
+
+    const calculationInput = buildCalculationInput(validated, eligibility.eligible, asOf);
     const estimate = calculateEstimateWithComparison(calculationInput);
 
     return mapToCustomizationPreviewResult(estimate);

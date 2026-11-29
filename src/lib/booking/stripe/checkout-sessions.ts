@@ -18,6 +18,8 @@ export interface CreateSetupCheckoutSessionParams {
   cancelUrl: string;
   /** Fresh per attempt — protects only this one create-call from a network-level double-fire, never a stand-in for cross-attempt dedup (that's the booking_orders.client_request_id + "is there still an open attempt" checks). */
   idempotencyKey: string;
+  /** Optional Unix timestamp — caps session life (e.g. December offer end). */
+  expiresAtUnix?: number | null;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function createSetupCheckoutSession(
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       metadata: { booking_order_id: params.bookingOrderId },
+      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
   );
