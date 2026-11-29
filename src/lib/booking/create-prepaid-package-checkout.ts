@@ -2,7 +2,6 @@
 
 import { redirect } from "next/navigation";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
-import { calculateEstimate } from "@/lib/pricing/calculate-estimate";
 import { assertCanCreateStripeCharge } from "@/lib/config/payment-capabilities";
 import { RuntimeConfigurationError } from "@/lib/config/runtime-env";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -16,6 +15,11 @@ import { CANCELLATION_POLICY_VERSION, PREPAID_PAYMENT_AUTHORIZATION_COPY, format
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
 import { PREPAID_FREQUENCY_LABELS } from "./labels";
+import { resolvePrepaidBookingCheckoutPricing } from "./resolve-booking-checkout-pricing";
+import {
+  decemberOfferCheckoutExpiresAtUnix,
+  resolveQuoteOfferAsOf,
+} from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
 import { createPrepaidAchCheckoutSession, createPrepaidCardCheckoutSession } from "./stripe/checkout-sessions";
@@ -24,6 +28,13 @@ import { resolveStripeCustomerId } from "./stripe/customers";
 import { createSupabaseBookingRepository } from "./supabase-booking-repository";
 import type { ConsentVersionSummary, NotBookableReason, PrepaidBookingSelectionInput } from "./types";
 import { validatePrepaidBookingSelection } from "./validate-prepaid-booking-selection";
+
+class OfferRefreshRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfferRefreshRequiredError";
+  }
+}
 
 const PREPAID_VISIT_COUNT = 6;
 
@@ -35,17 +46,17 @@ export type CreatePrepaidPackageCheckoutResult =
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "not_bookable"; reason: NotBookableReason }
   | { ok: false; stage: "manual_review_required" }
+  | { ok: false; stage: "offer_refresh_required"; message: string }
+  | { ok: false; stage: "revised_estimate_acceptance_required"; message: string }
   | { ok: false; stage: "consent_changed"; currentVersion: ConsentVersionSummary }
   | { ok: false; stage: "failed"; message: string };
 // ok:true is never returned — success ends in redirect().
 
 /**
- * Server action for the 6+ Cleaning Prepaid Package path: recomputes the
- * package total server-side for the chosen frequency (never trusting a
- * client-supplied total), freezes a booking order, and redirects to a
- * Stripe Checkout Session in `payment` mode for the exact
- * prepaidPackageTotal, with Stripe Tax enabled. No add-ons are collected
- * here and no dates are requested — see the approved plan for why.
+ * Server action for the 6+ Cleaning Prepaid Package path: always a revised
+ * estimate vs the one-visit quote (requires acceptance), freezes a booking
+ * order, and redirects to Stripe Checkout in `payment` mode. December promo
+ * sessions use expires_at = creation + 30 minutes.
  */
 export async function createPrepaidPackageCheckout(
   raw: PrepaidBookingSelectionInput
@@ -68,7 +79,9 @@ export async function createPrepaidPackageCheckout(
     // checked before any state mutation below.
     assertCanCreateStripeCharge();
 
-    const asOf = new Date();
+    // Prepaid is always a revised estimate vs the one-visit quote snapshot.
+    // December window still gates new promo sessions; expires_at is +30 min.
+    const bookedAt = new Date();
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -79,17 +92,25 @@ export async function createPrepaidPackageCheckout(
       repo
     );
 
-    const calculationInput = {
-      ...quote.baseInput,
+    const pricing = resolvePrepaidBookingCheckoutPricing({
+      baseInput: quote.baseInput,
+      snapshotResult: quote.pricingSnapshotResult,
+      quoteCreatedAt: quote.createdAt,
       frequency: raw.frequency,
-      isPrepaidPackage: true,
-      visitCount: PREPAID_VISIT_COUNT,
-      addOnIds: [],
-      visitAddOns: undefined,
       firstCleaningEligible: eligibility.eligible,
-      asOf,
-    };
-    const result = calculateEstimate(calculationInput);
+      revisedEstimateAccepted: raw.revisedEstimateAccepted === true,
+      bookingNow: bookedAt,
+      visitCount: PREPAID_VISIT_COUNT,
+    });
+    if (!pricing.ok) {
+      if (pricing.reason === "revised_estimate_acceptance_required") {
+        return { ok: false, stage: "revised_estimate_acceptance_required", message: pricing.message };
+      }
+      return { ok: false, stage: "offer_refresh_required", message: pricing.message };
+    }
+    const offerResolved = pricing.offerResolved;
+    const calculationInput = pricing.calculationInput;
+    const result = pricing.result;
 
     if (result.manualReviewRequired || result.prepaidPackageTotal === null || result.effectivePricePerVisit === null) {
       return { ok: false, stage: "manual_review_required" };
@@ -139,7 +160,7 @@ export async function createPrepaidPackageCheckout(
       // constraint (booking_orders_payment_authorization_required_for_normal)
       // only requires this to be non-null for a normal booking; it never
       // forbade a prepaid row from also carrying a real value.
-      paymentAuthorizationAcceptedAt: asOf.toISOString(),
+      paymentAuthorizationAcceptedAt: bookedAt.toISOString(),
       pricingVersion: result.pricingVersion,
       pricingSnapshot: { input: calculationInput, result },
       calculatedTotal: result.calculatedTotal,
@@ -200,6 +221,10 @@ export async function createPrepaidPackageCheckout(
     const isAch = raw.paymentMethod === "us_bank_account";
     const achIncentive = isAch ? applyAchIncentive(cardSubtotal) : null;
     const chargedSubtotal = achIncentive ? achIncentive.achSubtotal : cardSubtotal;
+    const decemberExpiresAt =
+      offerResolved.lockedOfferPercent === 20
+        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
+        : null;
 
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
@@ -221,6 +246,7 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
+              expiresAtUnix: decemberExpiresAt,
             })
           : createPrepaidCardCheckoutSession(stripe, {
               stripeCustomerId,
@@ -230,11 +256,27 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
+              expiresAtUnix: decemberExpiresAt,
             }),
+      // Only blocks NEW session creation after cutoff; reuse of an open
+      // pre-cutoff session is allowed until its original expires_at.
+      assertStillBookable: () => {
+        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+          snapshotResult: quote.pricingSnapshotResult,
+          quoteCreatedAt: quote.createdAt,
+          bookingNow: new Date(),
+        });
+        if (!again.ok) {
+          throw new OfferRefreshRequiredError(again.message);
+        }
+      },
     });
 
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
   } catch (error) {
+    if (error instanceof OfferRefreshRequiredError) {
+      return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };
     }

@@ -242,6 +242,11 @@ function setQuantifiedQuantity(
 
 interface CustomizeSectionProps {
   formState: WizardFormState;
+  /**
+   * Persisted quote id — required for post-save customize so preview shares
+   * checkout's locked offer context. Omit only for a genuinely unsaved estimate.
+   */
+  quoteId?: string;
   /** Notified with the full customization selection (in the same AddOnSelection shape the pricing engine boundary already uses) on every change, so the parent can carry it into the "Continue to Booking" handoff — see QuoteWizard.tsx. This selection is not persisted to quote_requests; it only exists as this component's local state until the customer proceeds to booking. */
   onSelectionChange?: (selection: AddOnSelection) => void;
 }
@@ -261,7 +266,7 @@ interface CustomizeSectionProps {
  * preferred-date field (real scheduling is part of that same future
  * milestone) — see wizard-types.ts.
  */
-export default function CustomizeSection({ formState, onSelectionChange }: CustomizeSectionProps) {
+export default function CustomizeSection({ formState, quoteId, onSelectionChange }: CustomizeSectionProps) {
   const [selection, setSelection] = useState<CustomizationSelection>(EMPTY_SELECTION);
   const [preview, setPreview] = useState<InstantQuoteCustomizationPreviewResult | null>(null);
   const [previewPending, setPreviewPending] = useState(false);
@@ -272,9 +277,18 @@ export default function CustomizeSection({ formState, onSelectionChange }: Custo
   const isMove = formState.cleaningType === "move";
 
   async function requestPreview(next: CustomizationSelection) {
+    // Post-save customize must carry quoteId so preview shares checkout's
+    // locked offer context. Without it, refuse rather than use a live clock.
+    const previewOptions = quoteId
+      ? { quoteId, requireSavedQuoteContext: true as const }
+      : { requireSavedQuoteContext: true as const };
+
     setPreviewPending(true);
     try {
-      const result = await previewInstantQuoteCustomization(mapWizardFormToRawInput(formState, toAddOnSelection(next)));
+      const result = await previewInstantQuoteCustomization(
+        mapWizardFormToRawInput(formState, toAddOnSelection(next)),
+        previewOptions
+      );
       setPreview(result);
     } catch {
       setPreview({
@@ -289,12 +303,14 @@ export default function CustomizeSection({ formState, onSelectionChange }: Custo
     if (isMove) {
       const [basic, complete] = await Promise.all([
         previewInstantQuoteCustomization(
-          mapWizardFormToRawInput(formState, toAddOnSelection({ ...next, movePackageLevel: "basic" }))
+          mapWizardFormToRawInput(formState, toAddOnSelection({ ...next, movePackageLevel: "basic" })),
+          previewOptions
         ).catch(
           () => ({ success: false, stage: "failed", message: "Unavailable" }) as InstantQuoteCustomizationPreviewResult
         ),
         previewInstantQuoteCustomization(
-          mapWizardFormToRawInput(formState, toAddOnSelection({ ...next, movePackageLevel: "complete" }))
+          mapWizardFormToRawInput(formState, toAddOnSelection({ ...next, movePackageLevel: "complete" })),
+          previewOptions
         ).catch(
           () => ({ success: false, stage: "failed", message: "Unavailable" }) as InstantQuoteCustomizationPreviewResult
         ),

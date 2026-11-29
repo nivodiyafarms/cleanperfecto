@@ -1,3 +1,7 @@
+import {
+  DECEMBER_BOOKING_DEADLINE_COPY,
+  formatSavedFirstCleaningDiscountLine,
+} from "@/lib/offers/first-cleaning-offer";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import { getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml } from "./html-safety";
@@ -35,10 +39,42 @@ function buildServiceSummaryLines(details: InstantQuoteEmailDetails): string[] {
   return lines;
 }
 
-const FIRST_CLEANING_OFFER_LINE = "Your eligible first-cleaning special has been included in this estimate.";
 const STARTING_AT_LINE =
   "This is a starting-at estimate. Final pricing may be confirmed if the condition or selected starting-at services require additional review.";
 const NO_PAYMENT_YET_LINE = "Our team will follow up to confirm final details before any payment is collected.";
+
+function firstCleaningOfferLines(details: InstantQuoteEmailDetails): string[] {
+  if (!details.firstCleaningOfferApplied) return [];
+  const lines: string[] = [];
+  if (details.firstCleaningOfferPercent != null && details.firstCleaningDiscountAmount != null) {
+    lines.push(
+      formatSavedFirstCleaningDiscountLine(details.firstCleaningOfferPercent, details.firstCleaningDiscountAmount)
+    );
+  } else {
+    lines.push("Your eligible first-cleaning special has been included in this estimate.");
+  }
+  if (details.firstCleaningOfferPercent === 20) {
+    lines.push(DECEMBER_BOOKING_DEADLINE_COPY);
+  }
+  lines.push("");
+  return lines;
+}
+
+function firstCleaningOfferHtml(details: InstantQuoteEmailDetails): string[] {
+  if (!details.firstCleaningOfferApplied) return [];
+  const blocks: string[] = [];
+  if (details.firstCleaningOfferPercent != null && details.firstCleaningDiscountAmount != null) {
+    blocks.push(
+      `<p>${escapeHtml(formatSavedFirstCleaningDiscountLine(details.firstCleaningOfferPercent, details.firstCleaningDiscountAmount))}</p>`
+    );
+  } else {
+    blocks.push("<p>Your eligible first-cleaning special has been included in this estimate.</p>");
+  }
+  if (details.firstCleaningOfferPercent === 20) {
+    blocks.push(`<p>${escapeHtml(DECEMBER_BOOKING_DEADLINE_COPY)}</p>`);
+  }
+  return blocks;
+}
 
 function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
   const subject = "We Received Your CleanPerfecto Quote Request";
@@ -106,7 +142,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
-    ...(details.firstCleaningOfferApplied ? [FIRST_CLEANING_OFFER_LINE, ""] : []),
+    ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
     "",
@@ -128,7 +164,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
-    ...(details.firstCleaningOfferApplied ? [`<p>${escapeHtml(FIRST_CLEANING_OFFER_LINE)}</p>`] : []),
+    ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,
     `<p><strong>Request reference:</strong> ${escapeHtml(details.quoteId)}</p>`,
@@ -165,7 +201,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
-    ...(details.firstCleaningOfferApplied ? [FIRST_CLEANING_OFFER_LINE, ""] : []),
+    ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
     "",
@@ -187,7 +223,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
-    ...(details.firstCleaningOfferApplied ? [`<p>${escapeHtml(FIRST_CLEANING_OFFER_LINE)}</p>`] : []),
+    ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,
     `<p><strong>Request reference:</strong> ${escapeHtml(details.quoteId)}</p>`,

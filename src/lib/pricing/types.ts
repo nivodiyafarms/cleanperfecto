@@ -192,6 +192,14 @@ export interface CalculationInput {
   firstCleaningEligible: boolean;
   /** Instant the calculation is evaluated as of, passed explicitly so the pure engine stays deterministic (same pattern as getActiveFirstCleaningOffer). */
   asOf: Date;
+  /**
+   * When set, overrides the live getActiveFirstCleaningOffer(asOf) lookup so a
+   * revised estimate can honor a locked historical percent without fabricating
+   * a canonical mid-phase asOf. `null` means explicitly no first-cleaning
+   * offer (even if asOf falls inside an active window). Omit/undefined keeps
+   * the legacy asOf-driven lookup for brand-new unsaved estimates.
+   */
+  lockedFirstCleaningOfferPercent?: number | null;
 }
 
 export interface PricedAddOnResult {

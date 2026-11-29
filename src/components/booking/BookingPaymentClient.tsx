@@ -62,6 +62,10 @@ function extrasSummary(result: CalculationResult): string[] {
 interface BookingPaymentClientProps {
   quoteId: string;
   defaultFrequency: FrequencyId;
+  /** Frequency frozen on the saved quote — used to detect a revised estimate when the customer picks a different frequency. */
+  quoteFrequency: FrequencyId;
+  /** Server-computed: current URL selection at the quote's own frequency still matches the saved snapshot (Gap 1). */
+  defaultSelectionUnchanged: boolean;
   /** The full post-estimate customization selection carried from the quote's booking handoff — see customization-selection-params.ts. */
   selection: AddOnSelection;
   normalOptions: BookingPricingOptions["normal"];
@@ -124,6 +128,8 @@ function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValid
 export default function BookingPaymentClient({
   quoteId,
   defaultFrequency,
+  quoteFrequency,
+  defaultSelectionUnchanged,
   selection,
   normalOptions,
   futureRecurringOptions,
@@ -155,6 +161,8 @@ export default function BookingPaymentClient({
   const [normalConsentChecked, setNormalConsentChecked] = useState(false);
   const [normalConsentInvalid, setNormalConsentInvalid] = useState(false);
   const [normalTermsOpen, setNormalTermsOpen] = useState(false);
+  const [normalRevisedAccepted, setNormalRevisedAccepted] = useState(false);
+  const [normalRevisedInvalid, setNormalRevisedInvalid] = useState(false);
 
   const [activePackageTab, setActivePackageTab] = useState<PrepaidFrequency>("weekly");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethodType | null>(null);
@@ -163,6 +171,13 @@ export default function BookingPaymentClient({
   const [packageConsentChecked, setPackageConsentChecked] = useState(false);
   const [packageConsentInvalid, setPackageConsentInvalid] = useState(false);
   const [packageTermsOpen, setPackageTermsOpen] = useState(false);
+  const [packageRevisedAccepted, setPackageRevisedAccepted] = useState(false);
+  const [packageRevisedInvalid, setPackageRevisedInvalid] = useState(false);
+
+  // Frequency change always revises; otherwise trust the server's unchanged check
+  // for the handoff selection (addons already on the quote are not a revision).
+  const normalIsRevisedEstimate =
+    normalFrequency !== quoteFrequency || (normalFrequency === quoteFrequency && !defaultSelectionUnchanged);
 
   // Mutable so a version-race response (the terms changed between page
   // load and submission) can swap in the now-current version for the
@@ -185,6 +200,7 @@ export default function BookingPaymentClient({
     if (normalSubmitting) return;
     setNormalErrors(null);
     setNormalConsentInvalid(false);
+    setNormalRevisedInvalid(false);
 
     if (!requestedDate) {
       setNormalErrors(["Please choose a preferred date."]);
@@ -201,6 +217,13 @@ export default function BookingPaymentClient({
     if (!normalConsentChecked) {
       setNormalConsentInvalid(true);
       setNormalErrors(["Please agree to CleanPerfecto's Service Terms, Cancellation & Rescheduling Policy, and Payment Authorization to continue."]);
+      return;
+    }
+    if (normalIsRevisedEstimate && !normalRevisedAccepted) {
+      setNormalRevisedInvalid(true);
+      setNormalErrors([
+        "Please confirm the revised estimate before checkout. We will never silently replace your quoted amount.",
+      ]);
       return;
     }
 
@@ -220,11 +243,17 @@ export default function BookingPaymentClient({
         paymentMethodSaveAuthorized: normalConsentChecked,
         consentAccepted: normalConsentChecked,
         presentedConsentVersionId: consentVersion.id,
+        revisedEstimateAccepted: normalIsRevisedEstimate ? normalRevisedAccepted : undefined,
         referralCode,
       });
       // A successful call redirects server-side and never returns here.
       if (result.stage === "validation") {
         setNormalErrors(result.errors);
+      } else if (result.stage === "revised_estimate_acceptance_required") {
+        setNormalRevisedInvalid(true);
+        setNormalErrors([result.message]);
+      } else if (result.stage === "offer_refresh_required") {
+        setNormalErrors([result.message]);
       } else if (result.stage === "consent_changed") {
         setNormalErrors(handleConsentVersionChanged(result.currentVersion, setNormalConsentChecked));
       } else {
@@ -241,6 +270,7 @@ export default function BookingPaymentClient({
     if (packageSubmitting || !selectedPaymentMethod) return;
     setPackageError(null);
     setPackageConsentInvalid(false);
+    setPackageRevisedInvalid(false);
 
     if (!consentVersion) {
       setPackageError(GENERIC_ERROR_MESSAGE);
@@ -249,6 +279,13 @@ export default function BookingPaymentClient({
     if (!packageConsentChecked) {
       setPackageConsentInvalid(true);
       setPackageError("Please agree to CleanPerfecto's Service Terms, Cancellation & Rescheduling Policy, and Payment Authorization to continue.");
+      return;
+    }
+    if (!packageRevisedAccepted) {
+      setPackageRevisedInvalid(true);
+      setPackageError(
+        "Please confirm this package estimate before checkout. A prepaid package is a revised estimate from your one-visit quote."
+      );
       return;
     }
 
@@ -261,12 +298,18 @@ export default function BookingPaymentClient({
         paymentMethod: selectedPaymentMethod,
         consentAccepted: packageConsentChecked,
         presentedConsentVersionId: consentVersion.id,
+        revisedEstimateAccepted: packageRevisedAccepted,
         referralCode,
       });
       if (result.stage === "manual_review_required") {
         setPackageError(
           `This package needs a quick manual review. Please contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`
         );
+      } else if (result.stage === "revised_estimate_acceptance_required") {
+        setPackageRevisedInvalid(true);
+        setPackageError(result.message);
+      } else if (result.stage === "offer_refresh_required") {
+        setPackageError(result.message);
       } else if (result.stage === "consent_changed") {
         setPackageError(handleConsentVersionChanged(result.currentVersion, setPackageConsentChecked)[0]);
       } else if (result.stage === "validation") {
@@ -438,6 +481,35 @@ export default function BookingPaymentClient({
           </p>
         </div>
 
+        {normalIsRevisedEstimate && (
+          <div className="mt-4 rounded-2xl border border-border bg-background-alt p-4">
+            <p className="text-sm font-semibold text-foreground">Revised estimate</p>
+            <p className="mt-1 text-sm text-muted">
+              Your selections differ from the amount on your saved quote. Confirm this revised estimate before
+              checkout — we will never silently replace your quoted amount.
+            </p>
+            <label htmlFor="normal-revised-estimate" className="mt-3 flex items-start gap-3 text-sm text-foreground">
+              <input
+                id="normal-revised-estimate"
+                type="checkbox"
+                checked={normalRevisedAccepted}
+                onChange={(event) => {
+                  setNormalRevisedAccepted(event.target.checked);
+                  setNormalRevisedInvalid(false);
+                }}
+                aria-invalid={normalRevisedInvalid}
+                className="mt-0.5 h-4 w-4 rounded border-border text-secondary focus:ring-primary/50"
+              />
+              <span>I reviewed and accept this revised estimate.</span>
+            </label>
+            {normalRevisedInvalid && (
+              <p role="alert" className="mt-1.5 ml-7 text-xs font-medium text-red-700">
+                Please confirm the revised estimate to continue.
+              </p>
+            )}
+          </div>
+        )}
+
         <RequiredConsentCheckbox
           id="normal-consent-checkbox"
           checked={normalConsentChecked}
@@ -569,6 +641,33 @@ export default function BookingPaymentClient({
 
         {cardBuyable && (
           <>
+            <div className="mt-4 rounded-2xl border border-border bg-background-alt p-4">
+              <p className="text-sm font-semibold text-foreground">Revised estimate</p>
+              <p className="mt-1 text-sm text-muted">
+                A prepaid package is a revised estimate from your one-visit quote. Confirm this package total before
+                checkout.
+              </p>
+              <label htmlFor="package-revised-estimate" className="mt-3 flex items-start gap-3 text-sm text-foreground">
+                <input
+                  id="package-revised-estimate"
+                  type="checkbox"
+                  checked={packageRevisedAccepted}
+                  onChange={(event) => {
+                    setPackageRevisedAccepted(event.target.checked);
+                    setPackageRevisedInvalid(false);
+                  }}
+                  aria-invalid={packageRevisedInvalid}
+                  className="mt-0.5 h-4 w-4 rounded border-border text-secondary focus:ring-primary/50"
+                />
+                <span>I reviewed and accept this package estimate.</span>
+              </label>
+              {packageRevisedInvalid && (
+                <p role="alert" className="mt-1.5 ml-7 text-xs font-medium text-red-700">
+                  Please confirm the package estimate to continue.
+                </p>
+              )}
+            </div>
+
             <RequiredConsentCheckbox
               id="package-consent-checkbox"
               checked={packageConsentChecked}

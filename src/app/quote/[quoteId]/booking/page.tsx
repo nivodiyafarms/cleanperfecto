@@ -7,6 +7,8 @@ import {
   type CustomizationSelectionSearchParams,
 } from "@/lib/booking/customization-selection-params";
 import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
+import { isUnchangedNormalBookingSelection } from "@/lib/booking/resolve-booking-checkout-pricing";
+import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
@@ -21,17 +23,24 @@ export const metadata: Metadata = {
 };
 
 function NotBookableMessage({ reason }: { reason: string }) {
+  const isOfferRefresh =
+    reason === "offer_refresh_required" || reason === "invalid_offer_clock";
+  const heading = isOfferRefresh ? "Please request a refreshed quote" : "Booking not available yet";
   const message =
     reason === "not_found"
       ? "We couldn't find that quote."
       : reason === "manual_review"
         ? "This quote needs a quick manual review before it can be booked instantly."
-        : "We need to confirm a few details before this quote can be booked online.";
+        : reason === "offer_refresh_required"
+          ? "This promotional offer is no longer available for booking. Request a refreshed quote to see current pricing and accept it before payment — we will never surprise-charge a different amount."
+          : reason === "invalid_offer_clock"
+            ? "We couldn't verify this quote's original offer terms. Please request a refreshed quote."
+            : "We need to confirm a few details before this quote can be booked online.";
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
       <GlassPanel className="p-8 text-center">
-        <h1 className="text-xl font-semibold text-foreground">Booking not available yet</h1>
+        <h1 className="text-xl font-semibold text-foreground">{heading}</h1>
         <p className="mt-3 text-muted">{message}</p>
         <p className="mt-3 text-muted">
           Please contact CleanPerfecto at{" "}
@@ -44,7 +53,7 @@ function NotBookableMessage({ reason }: { reason: string }) {
           href="/quote"
           className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
         >
-          Start a new quote
+          {isOfferRefresh ? "Request a refreshed quote" : "Start a new quote"}
         </Link>
       </GlassPanel>
     </div>
@@ -79,6 +88,25 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     repo
   );
 
+  // Resolve the locked offer from the saved snapshot. November 25% (and
+  // launch 30% when the snapshot stored percent/amounts) keep their terms;
+  // December 20% requires booking wall clock inside Dec 1–Jan 1 CT.
+  const offerResolved = resolveQuoteOfferAsOf(quote.baseInput, {
+    snapshotResult: quote.pricingSnapshotResult,
+    quoteCreatedAt: quote.createdAt,
+  });
+  if (!offerResolved.ok) {
+    return (
+      <NotBookableMessage
+        reason={
+          offerResolved.reason === "invalid_offer_clock"
+            ? "invalid_offer_clock"
+            : "offer_refresh_required"
+        }
+      />
+    );
+  }
+
   const options = buildBookingPricingOptions({
     baseInput: quote.baseInput,
     firstCleaningEligible: eligibility.eligible,
@@ -87,9 +115,25 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     movePackageLevel,
     outdoorSelection,
     quantifiedAddOns,
-    asOf: new Date(),
+    asOf: offerResolved.asOf,
+    lockedFirstCleaningOfferPercent: offerResolved.lockedOfferPercent,
+    savedSnapshotResult: quote.pricingSnapshotResult,
   });
   const achPackageOptions = buildAchPackageOptions(options.packages);
+
+  const defaultSelectionUnchanged = isUnchangedNormalBookingSelection(
+    quote.baseInput,
+    quote.pricingSnapshotResult,
+    {
+      frequency: quote.baseInput.frequency,
+      addOnIds,
+      specialRooms,
+      movePackageLevel,
+      outdoorSelection,
+      quantifiedAddOns,
+    },
+    eligibility.eligible
+  );
 
   // Resolved server-side, once, at page render — the client never fetches
   // or invents this itself (see acceptConsentClickwrap's version-race
@@ -102,6 +146,8 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
       <BookingPaymentClient
         quoteId={quoteId}
         defaultFrequency={quote.baseInput.frequency}
+        quoteFrequency={quote.baseInput.frequency}
+        defaultSelectionUnchanged={defaultSelectionUnchanged}
         selection={selection}
         normalOptions={options.normal}
         futureRecurringOptions={options.futureRecurring}

@@ -72,6 +72,28 @@ export default function TermsPage() {
         </p>
       </LegalSection>
 
+      <LegalSection id="first-cleaning-offer" title="First-cleaning offer">
+        <p>
+          First-cleaning offers apply to new customers only — customers who have not previously received a completed cleaning service from CleanPerfecto (by email, phone, or service
+          address).
+        </p>
+        <p>
+          Previously issued quotes retain their original stated terms. Never silently replace a valid earlier quote with a later promotion. First-cleaning offers do not stack with
+          prepaid-package pricing — they are separate discount programs. Referral rewards are a separate program and may apply alongside first-cleaning offers where stated. Discount
+          applies to eligible cleaning charges and excludes add-ons.
+        </p>
+        <p>
+          Through November 30, 2026: up to 25% off your first cleaning for eligible quotes issued during that period. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.
+          Those quotes keep their stated terms if booked later, including after November 30, as long as the customer remains eligible.
+        </p>
+        <p>
+          December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types. For new customers who start an
+          eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot
+          combine with other offers.
+        </p>
+        <p>Starting January 1, 2027: no first-cleaning offer. Regular recurring savings remain available where they apply.</p>
+      </LegalSection>
+
       <LegalSection id="referral-rewards" title="Referral rewards">
         <ul className="list-disc space-y-3 pl-5">
           {REFERRAL_TERMS_ITEMS.map((item) => (

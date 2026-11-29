@@ -2,8 +2,6 @@
 
 import { redirect } from "next/navigation";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
-import { calculateEstimate } from "@/lib/pricing/calculate-estimate";
-import { resolveCustomerBookingPrice } from "@/lib/pricing/customer-booking-price";
 import { assertCanCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { RuntimeConfigurationError } from "@/lib/config/runtime-env";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -15,6 +13,13 @@ import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-sc
 import { CANCELLATION_POLICY_VERSION, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
+import {
+  resolveNormalBookingCheckoutPricing,
+} from "./resolve-booking-checkout-pricing";
+import {
+  decemberOfferCheckoutExpiresAtUnix,
+  resolveQuoteOfferAsOf,
+} from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { createSetupCheckoutSession } from "./stripe/checkout-sessions";
 import { getStripeClient } from "./stripe/client";
@@ -35,21 +40,29 @@ const GENERIC_ERROR_MESSAGE = `We couldn't start your booking right now. Please 
 /** Customer-safe — never repeats internal configuration jargon (PAYMENT_MODE) to the customer. */
 const PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE = `Online booking is temporarily unavailable. Please contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay} to schedule.`;
 
+class OfferRefreshRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfferRefreshRequiredError";
+  }
+}
+
 export type CreateNormalBookingCheckoutResult =
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "not_bookable"; reason: NotBookableReason }
+  | { ok: false; stage: "offer_refresh_required"; message: string }
+  | { ok: false; stage: "revised_estimate_acceptance_required"; message: string }
   | { ok: false; stage: "consent_changed"; currentVersion: ConsentVersionSummary }
   | { ok: false; stage: "failed"; message: string };
 // ok:true is never returned — success ends in redirect(), which throws
 // internally and is handled by the framework, not returned to the caller.
 
 /**
- * Server action for the Normal Cleaning booking path: recomputes pricing
- * server-side for the chosen frequency (never trusting a client-supplied
- * price), freezes a booking order, and redirects to a Stripe Checkout
- * Session in `setup` mode — no charge, only a saved payment method. See
- * the approved Booking + Payment Phase 1 plan for the full trust-boundary
- * and idempotency design this implements.
+ * Server action for the Normal Cleaning booking path: uses the validated
+ * server-saved pricing snapshot for an unchanged quote (preserving dollars,
+ * not reconstructing via canonical dates), or a clearly identified revised
+ * estimate when scope/eligibility changes — then freezes a booking order and
+ * redirects to Stripe Checkout in `setup` mode (payment method only).
  */
 export async function createNormalBookingCheckout(
   raw: NormalBookingSelectionInput
@@ -79,7 +92,10 @@ export async function createNormalBookingCheckout(
     // PAYMENT_MODE never leaves a half-created booking order behind.
     assertCanCreateStripeSetup();
 
-    const asOf = new Date();
+    // Wall-clock for audit timestamps + December booking-window enforcement.
+    // Unchanged quotes keep validated saved dollars; revised estimates require
+    // explicit acceptance (never a silent CANONICAL_AS_OF reprice).
+    const bookedAt = new Date();
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -90,21 +106,34 @@ export async function createNormalBookingCheckout(
       repo
     );
 
-    const calculationInput = {
-      ...quote.baseInput,
-      frequency: raw.frequency,
-      isPrepaidPackage: false,
-      visitCount: 1,
-      addOnIds,
-      specialRooms,
-      movePackageLevel,
-      outdoorSelection,
-      quantifiedAddOns,
-      visitAddOns: undefined,
+    const pricing = resolveNormalBookingCheckoutPricing({
+      baseInput: quote.baseInput,
+      snapshotResult: quote.pricingSnapshotResult,
+      quoteCreatedAt: quote.createdAt,
       firstCleaningEligible: eligibility.eligible,
-      asOf,
-    };
-    const result = calculateEstimate(calculationInput);
+      bookingNow: bookedAt,
+      selection: {
+        frequency: raw.frequency,
+        addOnIds,
+        specialRooms,
+        movePackageLevel,
+        outdoorSelection,
+        quantifiedAddOns,
+        revisedEstimateAccepted: raw.revisedEstimateAccepted === true,
+      },
+    });
+    if (!pricing.ok) {
+      if (pricing.reason === "revised_estimate_acceptance_required") {
+        return { ok: false, stage: "revised_estimate_acceptance_required", message: pricing.message };
+      }
+      if (pricing.reason === "invalid_offer_clock") {
+        return { ok: false, stage: "offer_refresh_required", message: pricing.message };
+      }
+      return { ok: false, stage: "offer_refresh_required", message: pricing.message };
+    }
+    const offerResolved = pricing.offerResolved;
+    const calculationInput = pricing.calculationInput;
+    const result = pricing.result;
 
     // Required clickwrap acceptance (Service Terms + Cancellation/
     // Rescheduling Policy + Payment Authorization) — recorded before the
@@ -147,18 +176,13 @@ export async function createNormalBookingCheckout(
       cleaningType: quote.cleaningType,
       frequency: raw.frequency,
       visitCount: 1,
-      paymentAuthorizationAcceptedAt: asOf.toISOString(),
+      paymentAuthorizationAcceptedAt: bookedAt.toISOString(),
       pricingVersion: result.pricingVersion,
       pricingSnapshot: { input: calculationInput, result },
-      // The customer-facing residential booking price is the post-discount
-      // range's UPPER bound — the exact number the customer saw on the
-      // quote/booking-review screens — never the raw pre-range
-      // calculatedTotal (owner-approved 2026-09-27). See
-      // resolveCustomerBookingPrice's own doc comment: this is what later
-      // becomes service_visit_pricing.base_amount and, in turn, Final
-      // Total's "Original booking price" — it must be the exact figure the
-      // customer already saw, never re-derived differently downstream.
-      calculatedTotal: resolveCustomerBookingPrice(result),
+      // Unchanged quotes: the validated server-saved customer amount.
+      // Revised estimates: resolveCustomerBookingPrice on the new result.
+      // Never a live catalog reprice of an unchanged quote.
+      calculatedTotal: pricing.customerBookingPrice,
       displayRangeLower: result.range?.lower ?? null,
       displayRangeUpper: result.range?.upper ?? null,
       prepaidPackageTotal: null,
@@ -206,6 +230,10 @@ export async function createNormalBookingCheckout(
     );
 
     const siteUrl = getSiteUrl();
+    const decemberExpiresAt =
+      offerResolved.lockedOfferPercent === 20
+        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
+        : null;
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
@@ -220,7 +248,20 @@ export async function createNormalBookingCheckout(
           successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
           cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
           idempotencyKey,
+          expiresAtUnix: decemberExpiresAt,
         }),
+      // Re-check December deadline before reusing an open session that may
+      // have been created before midnight and is being resumed after.
+      assertStillBookable: () => {
+        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+          snapshotResult: quote.pricingSnapshotResult,
+          quoteCreatedAt: quote.createdAt,
+          bookingNow: new Date(),
+        });
+        if (!again.ok) {
+          throw new OfferRefreshRequiredError(again.message);
+        }
+      },
     });
 
     // Idempotent — a no-op if a prior attempt already made this
@@ -228,6 +269,9 @@ export async function createNormalBookingCheckout(
     // attempt's session in that case).
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
   } catch (error) {
+    if (error instanceof OfferRefreshRequiredError) {
+      return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };
     }

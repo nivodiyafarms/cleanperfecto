@@ -76,6 +76,8 @@ export function mapToCustomerSafeResult(
     prepaidPackageTotal: result.prepaidPackageTotal,
     effectivePricePerVisit: result.effectivePricePerVisit,
     firstCleaningOfferApplied: result.firstCleaningOfferApplied,
+    firstCleaningOfferPercent: result.firstCleaningOfferApplied ? result.firstCleaningOfferPercent : null,
+    firstCleaningDiscountAmount: result.firstCleaningOfferApplied ? result.firstCleaningDiscountAmount : null,
     regularDisplayRangeLower: result.firstCleaningOfferApplied ? (result.regularRange?.lower ?? null) : null,
     regularDisplayRangeUpper: result.firstCleaningOfferApplied ? (result.regularRange?.upper ?? null) : null,
     minimumServiceFloorApplied: result.minimumServiceTotalApplied,

@@ -1,6 +1,10 @@
 import Link from "next/link";
 import GlassPanel from "@/components/ui/GlassPanel";
 import { getInstantQuoteFrequencyLabel } from "@/lib/instant-quote/email/labels";
+import {
+  DECEMBER_BOOKING_DEADLINE_COPY,
+  formatSavedFirstCleaningDiscountLine,
+} from "@/lib/offers/first-cleaning-offer";
 import type { FrequencyId } from "@/lib/pricing/types";
 import type {
   InstantQuoteRequestAutomaticEstimate,
@@ -58,7 +62,15 @@ function AutomaticEstimatePanel({
           </p>
 
           <div className="mt-4 origin-left translate-y-2 animate-[quote-fade-slide-in_400ms_ease-out_450ms_forwards] opacity-0">
-            <p className="text-sm font-semibold text-primary">🎉 First Cleaning Special Applied</p>
+            <p className="text-sm font-semibold text-primary">First Cleaning Special Applied</p>
+            {result.firstCleaningOfferPercent != null && result.firstCleaningDiscountAmount != null && (
+              <p className="mt-1 text-xs text-muted">
+                {formatSavedFirstCleaningDiscountLine(
+                  result.firstCleaningOfferPercent,
+                  result.firstCleaningDiscountAmount
+                )}
+              </p>
+            )}
             <p className="mt-1 text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
               {formatCustomerPrice(result.displayRangeUpper)}
             </p>
@@ -68,6 +80,10 @@ function AutomaticEstimatePanel({
         <p className="mt-1 text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
           {formatCustomerPrice(result.displayRangeUpper)}
         </p>
+      )}
+
+      {result.firstCleaningOfferApplied && result.firstCleaningOfferPercent === 20 && (
+        <p className="mt-3 text-xs text-muted">{DECEMBER_BOOKING_DEADLINE_COPY}</p>
       )}
 
       {result.minimumServiceFloorApplied && (

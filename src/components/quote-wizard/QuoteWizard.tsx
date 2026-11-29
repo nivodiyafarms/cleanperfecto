@@ -26,7 +26,7 @@ type SubmitError = { stage: "validation"; errors: string[] } | { stage: "failed"
 const GENERIC_ERROR_MESSAGE = `We couldn't calculate your estimate right now. Please try again or contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`;
 
 interface QuoteWizardProps {
-  /** Server-rendered instant, seeds the first-cleaning offer badge so hydration never mismatches (same pattern as Hero.tsx). */
+  /** Server-rendered instant (ISO) for the offer badge — never from query params. */
   nowIso: string;
   initialReferralCode?: string;
 }
@@ -199,7 +199,11 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     return (
       <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
         <EstimateResult result={result} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
-          <CustomizeSection formState={formState} onSelectionChange={setSelection} />
+          <CustomizeSection
+            formState={formState}
+            quoteId={result.success ? result.quoteId : undefined}
+            onSelectionChange={setSelection}
+          />
         </EstimateResult>
       </div>
     );
