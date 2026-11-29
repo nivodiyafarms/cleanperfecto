@@ -5,9 +5,9 @@ import {
   ADD_ON_CATALOG,
   COMPLETE_MOVE_PACKAGE_ADD_ONS,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
+  MAX_QUANTIFIED_ADD_ON_QUANTITY,
   QUANTIFIED_ADD_ON_CATALOG,
-  SOFA_CLEANING_DETAIL_COPY,
-  quantifiedAddOnMinQuantity,
+  SOFA_CLEANING_STEPPER_LABEL,
 } from "@/lib/pricing/add-ons";
 import {
   ALGAE_MILDEW_CONFIG,
@@ -489,28 +489,29 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
           <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount!} each`}
+              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount} each`}
               quantity={quantifiedQuantity(selection, "interior_window_detailing")}
+              max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) =>
                 updateSelection((prev) => setQuantifiedQuantity(prev, "interior_window_detailing", qty))
               }
             />
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount!} each`}
+              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount} each`}
               quantity={quantifiedQuantity(selection, "exterior_window_cleaning")}
+              max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) =>
                 updateSelection((prev) => setQuantifiedQuantity(prev, "exterior_window_cleaning", qty))
               }
               helperText={EXTERIOR_WINDOW_CUSTOMER_NOTE}
             />
             <QuantityStepper
-              label={QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.label}
-              priceLabel="from $39 · 3+ seats"
+              label={SOFA_CLEANING_STEPPER_LABEL}
+              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.perUnitAmount} each`}
               quantity={quantifiedQuantity(selection, "sofa_cleaning")}
-              min={quantifiedAddOnMinQuantity(QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning)}
+              max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) => updateSelection((prev) => setQuantifiedQuantity(prev, "sofa_cleaning", qty))}
-              helperText={SOFA_CLEANING_DETAIL_COPY}
             />
           </div>
         </div>
@@ -673,8 +674,8 @@ function carsToId(cars: number | undefined): "1" | "2" | "3" | "custom" | null {
 }
 
 /**
- * Quantity control for quantified add-ons. When `min` is set (sofa seats ≥ 3),
- * the stepper jumps 0 ↔ min so 1–2 are never offered as priced options.
+ * Quantity control for quantified add-ons (windows, sofa seats). Starts at 0;
+ * each plus adds one unit. Optional `max` enforces the shared technical cap.
  */
 function QuantityStepper({
   label,

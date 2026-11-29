@@ -1,7 +1,7 @@
 import {
   ADD_ON_CATALOG,
   QUANTIFIED_ADD_ON_CATALOG,
-  quantifiedAddOnMinQuantity,
+  validateQuantifiedAddOnSelections,
 } from "@/lib/pricing/add-ons";
 import type {
   AddOnId,
@@ -20,9 +20,12 @@ import type {
  * page's URL query string (see customization-selection-params.ts) AND the
  * createNormalBookingCheckout server action, which is directly callable
  * with arbitrary JSON regardless of what the TypeScript client believes it
- * is sending. Every validator drops an unknown/malformed value rather than
- * trusting it or rejecting the whole request — the same "not selected"
- * default a plain request with no customization at all would produce.
+ * is sending.
+ *
+ * Most fields drop an unknown/malformed value rather than rejecting the
+ * whole request. Quantified add-ons are the exception: bad sofa/window
+ * quantities must return a clear error instead of being silently dropped
+ * (owner sofa $19/seat spec).
  */
 
 export const KNOWN_ADD_ON_IDS = new Set(Object.keys(ADD_ON_CATALOG) as AddOnId[]);
@@ -30,11 +33,12 @@ export const KNOWN_SPECIAL_ROOM_IDS = new Set<SpecialRoomId>(["game_room", "medi
 export const KNOWN_MOVE_PACKAGE_LEVELS = new Set<MovePackageLevel>(["basic", "complete"]);
 const KNOWN_TRIO_SIZES = new Set<TrioSize>(["small", "medium", "large"]);
 const KNOWN_ALGAE_MILDEW_SIZES = new Set<AlgaeMildewTreatmentSize>(["small", "medium", "large"]);
-export const KNOWN_QUANTIFIED_ADD_ON_IDS = new Set(Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]);
+export const KNOWN_QUANTIFIED_ADD_ON_IDS = new Set(
+  Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]
+);
 
 /** Generous but finite — guards against absurd/abusive values; the pricing engine's own config bands are the real authority on what's actually priceable. */
 const MAX_OUTDOOR_DIMENSION = 100_000;
-const MAX_QUANTIFIED_QUANTITY = 1_000;
 
 export function validateAddOnIds(raw: unknown): AddOnId[] {
   if (!Array.isArray(raw)) return [];
@@ -80,32 +84,22 @@ export function validateOutdoorSelection(raw: unknown): OutdoorSelection | undef
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-export function validateQuantifiedAddOns(raw: unknown): QuantifiedAddOnSelection[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
+export type ValidateQuantifiedAddOnsFieldResult =
+  | { ok: true; value: QuantifiedAddOnSelection[] | undefined }
+  | { ok: false; errors: string[] };
 
-  const result: QuantifiedAddOnSelection[] = [];
-  const seen = new Set<QuantifiedAddOnId>();
-  for (const entry of raw) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const { id, quantity } = entry as Record<string, unknown>;
-    if (typeof id !== "string" || !KNOWN_QUANTIFIED_ADD_ON_IDS.has(id as QuantifiedAddOnId)) continue;
-    const quantifiedId = id as QuantifiedAddOnId;
-    if (seen.has(quantifiedId)) continue;
-    if (
-      typeof quantity !== "number" ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0 ||
-      quantity > MAX_QUANTIFIED_QUANTITY
-    ) {
-      continue;
-    }
-    // Drop below-minimum quantities (e.g. 1–2 seat sofas) rather than inventing a price.
-    if (quantity < quantifiedAddOnMinQuantity(QUANTIFIED_ADD_ON_CATALOG[quantifiedId])) {
-      continue;
-    }
-    seen.add(quantifiedId);
-    result.push({ id: quantifiedId, quantity });
+/**
+ * Strict quantified-add-on validation shared with instant quote. Missing /
+ * empty input is fine (nothing selected). Present-but-invalid input returns
+ * clear errors — never silently drops a bad sofa or window quantity.
+ */
+export function validateQuantifiedAddOns(raw: unknown): ValidateQuantifiedAddOnsFieldResult {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined };
   }
-
-  return result.length > 0 ? result : undefined;
+  const validated = validateQuantifiedAddOnSelections(raw);
+  if (!validated.ok) {
+    return validated;
+  }
+  return { ok: true, value: validated.value.length > 0 ? validated.value : undefined };
 }

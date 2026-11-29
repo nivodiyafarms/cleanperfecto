@@ -166,25 +166,20 @@ export function classifyAddOns(addOnIds: AddOnId[]): AddOnClassification {
 // ---------------------------------------------------------------------------
 
 /**
- * Flat per-unit pricing (windows) or base-plus-extra (sofa seats). Exactly one
- * of `perUnitAmount` or `basePlusExtra` is set per catalog entry.
+ * Flat per-unit pricing for quantified add-ons (windows per pane, sofa per seat).
  */
 export interface QuantifiedAddOnDefinition {
   id: QuantifiedAddOnId;
   label: string;
-  /** Flat dollars per unit (e.g. $10 per window pane). */
-  perUnitAmount?: number;
-  /**
-   * Base dollars for `minQuantity` units, plus `extraUnitAmount` for each unit
-   * above that floor. Quantities below `minQuantity` are never priced — no
-   * invented dollar amount for undersized selections (e.g. 1–2 seat sofas).
-   */
-  basePlusExtra?: {
-    minQuantity: number;
-    baseAmount: number;
-    extraUnitAmount: number;
-  };
+  /** Flat dollars per unit (e.g. $10 per window pane, $19 per sofa seat). */
+  perUnitAmount: number;
 }
+
+/**
+ * Technical input safeguard shared by UI steppers and server validators —
+ * not a service promise. Quantities above this are rejected, never silently dropped.
+ */
+export const MAX_QUANTIFIED_ADD_ON_QUANTITY = 1_000;
 
 export const QUANTIFIED_ADD_ON_CATALOG: Record<QuantifiedAddOnId, QuantifiedAddOnDefinition> = {
   interior_window_detailing: {
@@ -200,11 +195,7 @@ export const QUANTIFIED_ADD_ON_CATALOG: Record<QuantifiedAddOnId, QuantifiedAddO
   sofa_cleaning: {
     id: "sofa_cleaning",
     label: "Sofa / Couch Cleaning",
-    basePlusExtra: {
-      minQuantity: 3,
-      baseAmount: 39,
-      extraUnitAmount: 20,
-    },
+    perUnitAmount: 19,
   },
 };
 
@@ -212,40 +203,115 @@ export const QUANTIFIED_ADD_ON_CATALOG: Record<QuantifiedAddOnId, QuantifiedAddO
 export const EXTERIOR_WINDOW_CUSTOMER_NOTE = "Safely reachable windows only.";
 
 /** Owner-approved public short line for sofa/couch cleaning (homepage / marketing). */
-export const SOFA_CLEANING_PUBLIC_SHORT_LINE = "Starting at $39 - 3 seater sofa";
+export const SOFA_CLEANING_PUBLIC_SHORT_LINE = "Sofa deep cleaning — $19 per seat";
 
-/** Owner-approved detail copy for the dedicated Add-ons page. */
+/** Quote-wizard stepper label — seats may span multiple sofas. */
+export const SOFA_CLEANING_STEPPER_LABEL = "Total sofa/couch seats";
+
+/** Owner-approved detail copy for the dedicated Add-ons page (pricing only; method/fabric/sectional counting stay on request). */
 export const SOFA_CLEANING_DETAIL_COPY =
-  "3-seater sofa cleaning — $39. Additional seats: $20 each.";
+  "Flat $19 per seat for any quantity. Seats may span multiple sofas. Additional details confirmed on request.";
 
-/** Minimum positive integer quantity that can be priced for a quantified add-on (1 for flat per-unit; catalog min for base-plus-extra). */
+/** Prepaid packages cannot price sofa correctly yet — never accept sofa on a package without charging for it. */
+export const SOFA_PREPAID_UNAVAILABLE_MESSAGE =
+  "Sofa / couch cleaning is not available on prepaid packages yet. Book a regular cleaning with sofa seats, or remove sofa cleaning to buy a prepaid package.";
+
+/** Minimum positive integer quantity that can be priced (always 1 for flat per-unit catalog entries). */
 export function quantifiedAddOnMinQuantity(definition: QuantifiedAddOnDefinition): number {
-  return definition.basePlusExtra?.minQuantity ?? 1;
+  void definition;
+  return 1;
 }
 
 /**
  * Server-authoritative amount for a quantity. Returns null when the quantity
- * is not a positive integer, falls below a base-plus-extra minimum, or the
- * definition has no pricing mode — never invents a dollar amount.
+ * is not a positive integer or exceeds the technical cap — never invents a dollar amount.
  */
 export function quantifiedAddOnAmount(
   definition: QuantifiedAddOnDefinition,
   quantity: number
 ): number | null {
-  if (!Number.isInteger(quantity) || quantity <= 0) {
+  if (!Number.isInteger(quantity) || quantity <= 0 || quantity > MAX_QUANTIFIED_ADD_ON_QUANTITY) {
     return null;
   }
-  if (definition.basePlusExtra) {
-    const { minQuantity, baseAmount, extraUnitAmount } = definition.basePlusExtra;
-    if (quantity < minQuantity) {
-      return null;
+  return quantity * definition.perUnitAmount;
+}
+
+/** True when the selection includes at least one sofa/couch seat. */
+export function selectionIncludesSofaCleaning(
+  selections: QuantifiedAddOnSelection[] | undefined | null
+): boolean {
+  if (!selections) return false;
+  return selections.some((entry) => entry.id === "sofa_cleaning" && entry.quantity > 0);
+}
+
+export type ValidateQuantifiedAddOnsResult =
+  | { ok: true; value: QuantifiedAddOnSelection[] }
+  | { ok: false; errors: string[] };
+
+/**
+ * Shared server validator for quantified add-ons (instant quote, customization,
+ * checkout). Rejects fractions, negatives, non-numeric values, quantities above
+ * the technical cap, unknown ids, and duplicate ids — never silently drops a
+ * bad quantity.
+ */
+export function validateQuantifiedAddOnSelections(raw: unknown): ValidateQuantifiedAddOnsResult {
+  if (raw === undefined) {
+    return { ok: true, value: [] };
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, errors: ["quantifiedAddOns must be an array of { id, quantity }"] };
+  }
+  if (raw.length === 0) {
+    return { ok: true, value: [] };
+  }
+
+  const errors: string[] = [];
+  const result: QuantifiedAddOnSelection[] = [];
+  const seen = new Set<QuantifiedAddOnId>();
+
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      errors.push("each quantifiedAddOns entry must be an object with id and quantity");
+      continue;
     }
-    return baseAmount + (quantity - minQuantity) * extraUnitAmount;
+    const { id, quantity } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || !(id in QUANTIFIED_ADD_ON_CATALOG)) {
+      errors.push("quantifiedAddOns contains an unrecognized id");
+      continue;
+    }
+    const quantifiedId = id as QuantifiedAddOnId;
+    if (seen.has(quantifiedId)) {
+      errors.push(
+        quantifiedId === "sofa_cleaning"
+          ? "duplicate sofa_cleaning entries are not allowed"
+          : `duplicate quantified add-on id: ${quantifiedId}`
+      );
+      continue;
+    }
+    if (typeof quantity !== "number" || !Number.isFinite(quantity)) {
+      errors.push("quantifiedAddOns quantity must be a number");
+      continue;
+    }
+    if (!Number.isInteger(quantity)) {
+      errors.push("quantifiedAddOns quantity must be an integer (fractions are not allowed)");
+      continue;
+    }
+    if (quantity <= 0) {
+      errors.push("quantifiedAddOns quantity must be a positive integer");
+      continue;
+    }
+    if (quantity > MAX_QUANTIFIED_ADD_ON_QUANTITY) {
+      errors.push(`quantifiedAddOns quantity cannot exceed ${MAX_QUANTIFIED_ADD_ON_QUANTITY}`);
+      continue;
+    }
+    seen.add(quantifiedId);
+    result.push({ id: quantifiedId, quantity });
   }
-  if (definition.perUnitAmount !== undefined) {
-    return quantity * definition.perUnitAmount;
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
   }
-  return null;
+  return { ok: true, value: result };
 }
 
 export interface QuantifiedAddOnClassification {
@@ -254,10 +320,10 @@ export interface QuantifiedAddOnClassification {
 }
 
 /**
- * Deduplicates by id (summing quantities) so the same add-on submitted twice
- * accumulates rather than silently overwriting. A non-positive,
- * non-integer, or below-minimum quantity contributes nothing rather than an
- * invented amount.
+ * Prices already-validated quantified selections. Callers that accept
+ * untrusted input must run validateQuantifiedAddOnSelections first — this
+ * helper never invents amounts for invalid quantities. Duplicate ids in a
+ * trusted list are summed (defensive); the shared validator rejects duplicates.
  */
 export function classifyQuantifiedAddOns(
   selections: QuantifiedAddOnSelection[] | undefined
@@ -268,7 +334,11 @@ export function classifyQuantifiedAddOns(
 
   const quantitiesById = new Map<QuantifiedAddOnId, number>();
   for (const selection of selections) {
-    if (!Number.isInteger(selection.quantity) || selection.quantity <= 0) {
+    if (
+      !Number.isInteger(selection.quantity) ||
+      selection.quantity <= 0 ||
+      selection.quantity > MAX_QUANTIFIED_ADD_ON_QUANTITY
+    ) {
       continue;
     }
     quantitiesById.set(selection.id, (quantitiesById.get(selection.id) ?? 0) + selection.quantity);

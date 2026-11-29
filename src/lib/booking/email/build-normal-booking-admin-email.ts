@@ -2,6 +2,7 @@ import { escapeHtml, sanitizeForEmailHeader } from "@/lib/instant-quote/email/ht
 import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import type { BookingEmailDetails } from "./booking-email-details";
+import { quantifiedAddOnLinesFromSnapshot } from "./build-normal-booking-customer-email";
 
 /** Legacy fallback for booking_orders rows created before the specific start-time picker (requestedTimeWindow) — see format-start-time.ts. */
 const TIME_WINDOW_LABELS: Record<string, string> = { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
@@ -23,6 +24,10 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     formatRequestedStartTime(bookingOrder.requestedStartTime) ??
     (bookingOrder.requestedTimeWindow ? TIME_WINDOW_LABELS[bookingOrder.requestedTimeWindow] : "Not provided");
 
+  const quantifiedLines = quantifiedAddOnLinesFromSnapshot(
+    bookingOrder.pricingSnapshot?.result?.quantifiedAddOns
+  );
+
   const textLines = [
     subject,
     "",
@@ -40,6 +45,8 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     `Service address: ${addressLine}`,
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
+    `Booking price on file: $${bookingOrder.calculatedTotal.toFixed(2)}`,
+    ...(quantifiedLines.length > 0 ? ["", "--- Quantified extras ---", ...quantifiedLines] : []),
     "",
     "--- Payment ---",
     "Payment method securely saved via Stripe. No charge has been collected.",
@@ -64,6 +71,8 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     `<li><strong>Service address:</strong> ${escapeHtml(addressLine)}</li>`,
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
+    `<li><strong>Booking price on file:</strong> $${bookingOrder.calculatedTotal.toFixed(2)}</li>`,
+    ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
     "<h3>Payment</h3>",
     "<p>Payment method securely saved via Stripe. No charge has been collected.</p>",

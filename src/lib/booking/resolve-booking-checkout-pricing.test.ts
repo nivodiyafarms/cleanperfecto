@@ -76,6 +76,39 @@ describe("Gap 1 — unchanged quotes keep saved dollars", () => {
     expect(pricing.result).toBe(saved);
   });
 
+  it("does not reprice a saved sofa snapshot amount when selection is unchanged", () => {
+    const input = baseInput({
+      quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      firstCleaningEligible: true,
+    });
+    // Historical snapshot dollars (pre-$19 flat) — must be preserved when unchanged.
+    const saved = {
+      ...snapshotFor(input),
+      quantifiedAddOns: [
+        { id: "sofa_cleaning" as const, label: "Sofa / Couch Cleaning", quantity: 3, amount: 39 },
+      ],
+      quantifiedAddOnsTotal: 39,
+      calculatedTotal: 200,
+      preDiscountTotal: 250,
+    };
+    const pricing = resolveNormalBookingCheckoutPricing({
+      baseInput: input,
+      snapshotResult: saved,
+      firstCleaningEligible: true,
+      selection: {
+        frequency: "one_time",
+        addOnIds: [],
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      },
+    });
+    expect(pricing.ok).toBe(true);
+    if (!pricing.ok) return;
+    expect(pricing.source).toBe("saved_snapshot");
+    expect(pricing.result.quantifiedAddOnsTotal).toBe(39);
+    expect(pricing.result.quantifiedAddOns[0]?.amount).toBe(39);
+    expect(pricing.customerBookingPrice).toBe(resolveCustomerBookingPrice(saved));
+  });
+
   it("requires revised-estimate acceptance when scope is customized", () => {
     const input = baseInput({ firstCleaningEligible: true });
     const saved = snapshotFor(input);

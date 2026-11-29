@@ -67,7 +67,8 @@ export type ManualReviewReasonCode =
   | "PATIO_BEYOND_CONFIGURED_LIMIT"
   | "GARAGE_BEYOND_CONFIGURED_LIMIT"
   | "TRIO_CAPACITY_EXCEEDED"
-  | "OIL_DEGREASE_BAYS_EXCEED_GARAGE_CAPACITY";
+  | "OIL_DEGREASE_BAYS_EXCEED_GARAGE_CAPACITY"
+  | "SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE";
 
 export type AddOnId =
   | "inside_oven"
@@ -80,7 +81,7 @@ export type AddOnId =
   | "additional_interior_window_detailing"
   | "boxing_packing";
 
-/** Priced per unit (e.g. per pane) or via a base-plus-extra seat formula — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
+/** Priced per unit (e.g. per pane or per sofa seat) — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
 export type QuantifiedAddOnId =
   | "interior_window_detailing"
   | "exterior_window_cleaning"
@@ -88,7 +89,7 @@ export type QuantifiedAddOnId =
 
 export interface QuantifiedAddOnSelection {
   id: QuantifiedAddOnId;
-  /** Count of units (e.g. windows or sofa seats). Must be a positive integer; sofa_cleaning requires ≥ 3. */
+  /** Count of units (e.g. windows or sofa seats). Must be a positive integer ≤ MAX_QUANTIFIED_ADD_ON_QUANTITY. */
   quantity: number;
 }
 

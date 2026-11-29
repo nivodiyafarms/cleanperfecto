@@ -83,7 +83,11 @@ export async function createNormalBookingCheckout(
   const specialRooms = validateSpecialRooms(raw.specialRooms);
   const movePackageLevel = validateMovePackageLevel(raw.movePackageLevel);
   const outdoorSelection = validateOutdoorSelection(raw.outdoorSelection);
-  const quantifiedAddOns = validateQuantifiedAddOns(raw.quantifiedAddOns);
+  const quantifiedValidated = validateQuantifiedAddOns(raw.quantifiedAddOns);
+  if (!quantifiedValidated.ok) {
+    return { ok: false, stage: "validation", errors: quantifiedValidated.errors };
+  }
+  const quantifiedAddOns = quantifiedValidated.value;
 
   let sessionUrl: string;
   try {

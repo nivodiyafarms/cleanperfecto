@@ -1,8 +1,13 @@
 import { escapeHtml } from "@/lib/instant-quote/email/html-safety";
 import { formatSavedFirstCleaningDiscountLine } from "@/lib/offers/first-cleaning-offer";
+import type { QuantifiedAddOnResult } from "@/lib/pricing/types";
 import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import type { BookingEmailDetails } from "./booking-email-details";
+
+function formatMoney(amount: number): string {
+  return `$${amount.toFixed(2)}`;
+}
 
 function savedOfferLines(details: BookingEmailDetails): { text: string[]; html: string[] } {
   const result = details.bookingOrder.pricingSnapshot?.result;
@@ -16,6 +21,18 @@ function savedOfferLines(details: BookingEmailDetails): { text: string[]; html: 
   }
   const line = formatSavedFirstCleaningDiscountLine(percent, amount);
   return { text: [line, ""], html: [`<p>${escapeHtml(line)}</p>`] };
+}
+
+/** Saved quantified extras (sofa seats, windows) from the booking pricing snapshot — never re-priced. */
+export function quantifiedAddOnLinesFromSnapshot(
+  quantified: QuantifiedAddOnResult[] | undefined
+): string[] {
+  if (!quantified || quantified.length === 0) return [];
+  return quantified.map((entry) => {
+    const unit =
+      entry.id === "sofa_cleaning" ? (entry.quantity === 1 ? "seat" : "seats") : entry.quantity === 1 ? "unit" : "units";
+    return `${entry.label}: ${entry.quantity} ${unit} — ${formatMoney(entry.amount)}`;
+  });
 }
 
 /** Legacy fallback for booking_orders rows created before the specific start-time picker (requestedTimeWindow) — see format-start-time.ts. */
@@ -35,6 +52,9 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     (bookingOrder.requestedTimeWindow ? TIME_WINDOW_LABELS[bookingOrder.requestedTimeWindow] : "your preferred time");
 
   const offer = savedOfferLines(details);
+  const quantifiedLines = quantifiedAddOnLinesFromSnapshot(
+    bookingOrder.pricingSnapshot?.result?.quantifiedAddOns
+  );
 
   const textLines = [
     `Hi ${customerName},`,
@@ -45,6 +65,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: ${formatMoney(bookingOrder.calculatedTotal)}`,
+    ...(quantifiedLines.length > 0 ? ["", "Optional extras:", ...quantifiedLines.map((line) => `- ${line}`)] : []),
     "",
     ...offer.text,
     "Your payment method has been securely saved with Stripe. Your card has NOT been charged today.",
@@ -61,6 +82,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> ${escapeHtml(formatMoney(bookingOrder.calculatedTotal))}</li>`,
+    ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
     ...offer.html,
     "<p>Your payment method has been securely saved with Stripe. <strong>Your card has NOT been charged today.</strong></p>",
@@ -68,8 +90,4 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
   ].join("");
 
   return { subject, text, html };
-}
-
-function formatMoney(amount: number): string {
-  return `$${amount.toFixed(2)}`;
 }

@@ -65,10 +65,46 @@ interface BookingPageProps {
   searchParams: Promise<CustomizationSelectionSearchParams>;
 }
 
+function InvalidCustomizationMessage({ errors }: { errors: string[] }) {
+  return (
+    <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
+      <GlassPanel className="p-8 text-center">
+        <h1 className="text-xl font-semibold text-foreground">Booking link needs a refresh</h1>
+        <p className="mt-3 text-muted">
+          One or more optional extras on this booking link are invalid and were not silently ignored.
+        </p>
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-left text-sm text-muted">
+          {errors.map((error) => (
+            <li key={error}>{error}</li>
+          ))}
+        </ul>
+        <p className="mt-3 text-muted">
+          Please return to your quote, re-select any sofa or window extras, and continue to booking again — or
+          contact CleanPerfecto at{" "}
+          <a href={SITE_CONTACT.phoneHref} className="font-medium text-secondary underline underline-offset-2">
+            {SITE_CONTACT.phoneDisplay}
+          </a>
+          .
+        </p>
+        <Link
+          href="/quote"
+          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+        >
+          Start a new quote
+        </Link>
+      </GlassPanel>
+    </div>
+  );
+}
+
 export default async function QuoteBookingPage({ params, searchParams }: BookingPageProps) {
   const { quoteId } = await params;
   const resolvedSearchParams = await searchParams;
-  const selection = parseCustomizationSelectionParams(resolvedSearchParams);
+  const parsedSelection = parseCustomizationSelectionParams(resolvedSearchParams);
+  if (!parsedSelection.ok) {
+    return <InvalidCustomizationMessage errors={parsedSelection.errors} />;
+  }
+  const selection = parsedSelection.selection;
   const { addOnIds, specialRooms, movePackageLevel, outdoorSelection, quantifiedAddOns } = selection;
 
   const repo = createSupabaseBookingRepository();

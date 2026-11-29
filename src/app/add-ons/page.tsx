@@ -135,11 +135,6 @@ export default function AddOnsPage() {
           </h2>
           <p className="mt-2 text-sm font-medium text-foreground">{SOFA_CLEANING_PUBLIC_SHORT_LINE}</p>
           <p className="mt-3 text-base text-foreground">{SOFA_CLEANING_DETAIL_COPY}</p>
-          <p className="mt-3 text-sm text-muted">
-            Priced for 3 or more seats. 1-seat and 2-seat pieces are not offered at a fixed price — contact us
-            and we&apos;ll quote those on request. Method, fabric, and sectional seat-counting details are
-            confirmed on request.
-          </p>
         </section>
 
         <section className="mt-12" aria-labelledby="outdoor-addons-heading">

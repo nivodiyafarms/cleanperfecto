@@ -653,9 +653,9 @@ describe("new hotfix selections survive persistence end-to-end", () => {
     const snapshot = repo.insertedRows[0].pricing_snapshot;
     expect(snapshot.input.quantifiedAddOns).toEqual([{ id: "sofa_cleaning", quantity: 5 }]);
     expect(snapshot.result.quantifiedAddOns).toEqual([
-      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 5, amount: 79 },
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 5, amount: 95 },
     ]);
-    expect(snapshot.result.quantifiedAddOnsTotal).toBe(79);
+    expect(snapshot.result.quantifiedAddOnsTotal).toBe(95);
   });
 
   it("Complete package double-charge prevention survives end-to-end: includedByCompletePackage is persisted, not merely computed and discarded", async () => {

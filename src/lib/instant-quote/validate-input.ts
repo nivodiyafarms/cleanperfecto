@@ -1,14 +1,9 @@
-import {
-  ADD_ON_CATALOG,
-  QUANTIFIED_ADD_ON_CATALOG,
-  quantifiedAddOnMinQuantity,
-} from "@/lib/pricing/add-ons";
+import { ADD_ON_CATALOG, validateQuantifiedAddOnSelections } from "@/lib/pricing/add-ons";
 import type {
   AddOnId,
   MoveDirection,
   MovePackageLevel,
   OutdoorSelection,
-  QuantifiedAddOnId,
   QuantifiedAddOnSelection,
   SpecialRoomId,
 } from "@/lib/pricing/types";
@@ -37,7 +32,6 @@ const LEAD_SOURCES = new Set<LeadSource>([
   "other",
 ]);
 const VALID_ADD_ON_IDS = new Set(Object.keys(ADD_ON_CATALOG));
-const VALID_QUANTIFIED_ADD_ON_IDS = new Set(Object.keys(QUANTIFIED_ADD_ON_CATALOG));
 const SPECIAL_ROOM_IDS = new Set<SpecialRoomId>(["game_room", "media_room"]);
 const MOVE_PACKAGE_LEVELS = new Set<MovePackageLevel>(["basic", "complete"]);
 const MOVE_DIRECTIONS = new Set<MoveDirection>(["move_in", "move_out"]);
@@ -288,26 +282,11 @@ export function validateInstantQuoteInput(raw: InstantQuoteRawInput): ValidateIn
 
   let quantifiedAddOns: QuantifiedAddOnSelection[] = [];
   if (raw.quantifiedAddOns !== undefined) {
-    const isValidQuantifiedList =
-      Array.isArray(raw.quantifiedAddOns) &&
-      raw.quantifiedAddOns.every((entry) => {
-        if (
-          !entry ||
-          typeof entry.id !== "string" ||
-          !VALID_QUANTIFIED_ADD_ON_IDS.has(entry.id) ||
-          !isPositiveInteger(entry.quantity)
-        ) {
-          return false;
-        }
-        const definition = QUANTIFIED_ADD_ON_CATALOG[entry.id as QuantifiedAddOnId];
-        return entry.quantity >= quantifiedAddOnMinQuantity(definition);
-      });
-    if (!isValidQuantifiedList) {
-      errors.push(
-        "quantifiedAddOns must be an array of { id, quantity } with a recognized id and a positive integer quantity that meets that add-on's minimum (sofa/couch cleaning requires 3+ seats)"
-      );
+    const quantified = validateQuantifiedAddOnSelections(raw.quantifiedAddOns);
+    if (!quantified.ok) {
+      errors.push(...quantified.errors);
     } else {
-      quantifiedAddOns = raw.quantifiedAddOns as { id: QuantifiedAddOnId; quantity: number }[];
+      quantifiedAddOns = quantified.value;
     }
   }
 

@@ -17,6 +17,7 @@ import type { AchPackagePricing } from "@/lib/booking/ach-package-options";
 import { NORMAL_FREQUENCY_LABELS, PREPAID_FREQUENCY_LABELS } from "@/lib/booking/labels";
 import { OPERATING_HOURS_END, OPERATING_HOURS_START } from "@/lib/booking/operating-hours";
 import type { BookingPricingOptions, ConsentVersionSummary, PaymentMethodType, PrepaidFrequency } from "@/lib/booking/types";
+import { SOFA_PREPAID_UNAVAILABLE_MESSAGE, selectionIncludesSofaCleaning } from "@/lib/pricing/add-ons";
 import { resolveCustomerBookingPrice } from "@/lib/pricing/customer-booking-price";
 import type { CalculationResult, FrequencyId } from "@/lib/pricing/types";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -187,6 +188,10 @@ export default function BookingPaymentClient({
 
   const selectedNormalOption = normalOptions[normalFrequency];
   const selectedFutureOption = isRecurring(normalFrequency) ? futureRecurringOptions[normalFrequency] : null;
+  const activePackage = packageOptions[activePackageTab];
+  const sofaBlocksPrepaid =
+    selectionIncludesSofaCleaning(selection.quantifiedAddOns) ||
+    activePackage.manualReviewReasons.includes("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
 
   function handleConsentVersionChanged(currentVersion: ConsentVersionSummary, resetChecked: (checked: boolean) => void) {
     setConsentVersion(currentVersion);
@@ -272,6 +277,10 @@ export default function BookingPaymentClient({
     setPackageConsentInvalid(false);
     setPackageRevisedInvalid(false);
 
+    if (sofaBlocksPrepaid) {
+      setPackageError(SOFA_PREPAID_UNAVAILABLE_MESSAGE);
+      return;
+    }
     if (!consentVersion) {
       setPackageError(GENERIC_ERROR_MESSAGE);
       return;
@@ -324,10 +333,10 @@ export default function BookingPaymentClient({
     }
   }
 
-  const activePackage = packageOptions[activePackageTab];
   const activeAchPackage = achPackageOptions[activePackageTab];
   const cardBuyable =
     stripeChargeAvailable &&
+    !sofaBlocksPrepaid &&
     !activePackage.manualReviewRequired &&
     activePackage.prepaidPackageTotal !== null &&
     activePackage.effectivePricePerVisit !== null;
@@ -595,6 +604,8 @@ export default function BookingPaymentClient({
                 *Based on your current cleaning details and agreed scope. Add-ons or material scope changes are separate.
               </p>
             </>
+          ) : sofaBlocksPrepaid ? (
+            <p className="text-sm text-muted">{SOFA_PREPAID_UNAVAILABLE_MESSAGE}</p>
           ) : (
             <p className="text-sm text-muted">
               This package needs a quick confirmation from our team — please contact CleanPerfecto at{" "}

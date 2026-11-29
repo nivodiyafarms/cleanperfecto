@@ -108,42 +108,43 @@ describe("validateQuantifiedAddOns", () => {
         { id: "interior_window_detailing", quantity: 3 },
         { id: "exterior_window_cleaning", quantity: 1 },
       ])
-    ).toEqual([
-      { id: "interior_window_detailing", quantity: 3 },
-      { id: "exterior_window_cleaning", quantity: 1 },
+    ).toEqual({
+      ok: true,
+      value: [
+        { id: "interior_window_detailing", quantity: 3 },
+        { id: "exterior_window_cleaning", quantity: 1 },
+      ],
+    });
+  });
+
+  it("returns a clear error for unknown id, non-integer, zero, or negative quantity — never silently drops", () => {
+    expect(validateQuantifiedAddOns([{ id: "not_real", quantity: 2 }]).ok).toBe(false);
+    expect(validateQuantifiedAddOns([{ id: "interior_window_detailing", quantity: 2.5 }]).ok).toBe(false);
+    expect(validateQuantifiedAddOns([{ id: "interior_window_detailing", quantity: 0 }]).ok).toBe(false);
+    expect(validateQuantifiedAddOns([{ id: "interior_window_detailing", quantity: -3 }]).ok).toBe(false);
+  });
+
+  it("rejects duplicate ids instead of keeping only the first", () => {
+    const result = validateQuantifiedAddOns([
+      { id: "interior_window_detailing", quantity: 2 },
+      { id: "interior_window_detailing", quantity: 9 },
     ]);
+    expect(result.ok).toBe(false);
   });
 
-  it("drops entries with an unknown id, non-integer quantity, zero, or negative quantity", () => {
-    expect(
-      validateQuantifiedAddOns([
-        { id: "not_real", quantity: 2 },
-        { id: "interior_window_detailing", quantity: 2.5 },
-        { id: "interior_window_detailing", quantity: 0 },
-        { id: "interior_window_detailing", quantity: -3 },
-      ])
-    ).toBeUndefined();
+  it("treats null/undefined as no selection, but rejects a non-array object", () => {
+    expect(validateQuantifiedAddOns(null)).toEqual({ ok: true, value: undefined });
+    expect(validateQuantifiedAddOns(undefined)).toEqual({ ok: true, value: undefined });
+    expect(validateQuantifiedAddOns({ id: "interior_window_detailing", quantity: 2 }).ok).toBe(false);
   });
 
-  it("de-duplicates by id, keeping only the first occurrence", () => {
-    expect(
-      validateQuantifiedAddOns([
-        { id: "interior_window_detailing", quantity: 2 },
-        { id: "interior_window_detailing", quantity: 9 },
-      ])
-    ).toEqual([{ id: "interior_window_detailing", quantity: 2 }]);
-  });
-
-  it("returns undefined for a non-array value", () => {
-    expect(validateQuantifiedAddOns({ id: "interior_window_detailing", quantity: 2 })).toBeUndefined();
-    expect(validateQuantifiedAddOns(null)).toBeUndefined();
-  });
-
-  it("accepts sofa_cleaning with 3+ seats and drops 1–2 seat quantities without inventing a price", () => {
-    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 4 }])).toEqual([
-      { id: "sofa_cleaning", quantity: 4 },
-    ]);
-    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }])).toBeUndefined();
-    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 2 }])).toBeUndefined();
+  it("accepts sofa_cleaning at 1+ seats and rejects quantities above 1000", () => {
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }])).toEqual({
+      ok: true,
+      value: [{ id: "sofa_cleaning", quantity: 1 }],
+    });
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 2 }]).ok).toBe(true);
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 4 }]).ok).toBe(true);
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1001 }]).ok).toBe(false);
   });
 });

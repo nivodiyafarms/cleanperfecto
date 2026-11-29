@@ -205,6 +205,25 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       {visit.assignedCleaners.length > 0 && (
         <p className="text-sm text-muted">Assigned: {visit.assignedCleaners.map((c) => c.cleanerName).join(", ")}</p>
       )}
+      {bookingOrder?.pricingSnapshot?.result?.quantifiedAddOns &&
+        bookingOrder.pricingSnapshot.result.quantifiedAddOns.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-border bg-surface p-4">
+            <h2 className="text-sm font-semibold text-foreground">Booked quantified extras</h2>
+            <p className="mt-1 text-xs text-muted">
+              Saved at booking from the pricing snapshot — not editable here. Final Scope indoor checkboxes do not
+              replace these lines.
+            </p>
+            <ul className="mt-2 space-y-1 text-sm text-foreground">
+              {bookingOrder.pricingSnapshot.result.quantifiedAddOns.map((entry) => (
+                <li key={entry.id}>
+                  {entry.label}: {entry.quantity}
+                  {entry.id === "sofa_cleaning" ? (entry.quantity === 1 ? " seat" : " seats") : ""} —{" "}
+                  {formatMoney(entry.amount)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">

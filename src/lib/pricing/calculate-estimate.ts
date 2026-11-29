@@ -1,5 +1,11 @@
 import { getActiveFirstCleaningOffer, isServiceEligibleForFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
-import { classifyAddOns, classifyQuantifiedAddOns, COMPLETE_MOVE_PACKAGE_ADD_ONS, splitCompletePackageAddOns } from "./add-ons";
+import {
+  classifyAddOns,
+  classifyQuantifiedAddOns,
+  COMPLETE_MOVE_PACKAGE_ADD_ONS,
+  selectionIncludesSofaCleaning,
+  splitCompletePackageAddOns,
+} from "./add-ons";
 import { BASE_PRICES, CONDITION_MULTIPLIERS, MINIMUM_SERVICE_TOTAL, MOVE_BASE_PRICE, PRICING_VERSION } from "./config";
 import { chooseCleaningServiceDiscount } from "./discount-program";
 import { buildEstimateRange } from "./estimate-range";
@@ -340,6 +346,11 @@ export function calculateEstimate(
   // request field, so (matching addOnIds' own package-mode behavior) they
   // only price a one-off/plain-recurring request, never a prepaid package
   // (a one-time charge here must never be silently multiplied by visitCount).
+  // Sofa on a prepaid package is explicitly blocked (manual review) — never
+  // accept sofa cleaning on a package without charging for it.
+  if (isPackage && selectionIncludesSofaCleaning(input.quantifiedAddOns)) {
+    manualReviewReasons.push("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
+  }
   const quantifiedClassification = isPackage
     ? { priced: [], pricedTotal: 0 }
     : classifyQuantifiedAddOns(input.quantifiedAddOns);
@@ -553,6 +564,7 @@ export function calculateEstimate(
     manualQuoteAddOns.length > 0 ||
     packageManualQuoteAddOns.length > 0 ||
     manualReviewReasons.includes("ADD_ON_VISIT_ASSIGNMENT_REQUIRED") ||
+    manualReviewReasons.includes("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE") ||
     outdoorManualCharges.length > 0 ||
     moveCompleteUpgradeConfigured === false;
 

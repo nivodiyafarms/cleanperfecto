@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   classifyAddOns,
   classifyQuantifiedAddOns,
+  MAX_QUANTIFIED_ADD_ON_QUANTITY,
   QUANTIFIED_ADD_ON_CATALOG,
   quantifiedAddOnAmount,
   quantifiedAddOnMinQuantity,
+  selectionIncludesSofaCleaning,
+  SOFA_CLEANING_PUBLIC_SHORT_LINE,
   splitCompletePackageAddOns,
+  validateQuantifiedAddOnSelections,
 } from "./add-ons";
 
 describe("classifyAddOns", () => {
@@ -171,46 +175,84 @@ describe("classifyQuantifiedAddOns", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Sofa / couch cleaning — $39 for 3 seats, +$20 per additional seat.
-// 1–2 seats are never priced (no invented amount).
+// Sofa / couch cleaning — flat $19 per seat (any quantity 1+).
 // ---------------------------------------------------------------------------
 
 describe("sofa_cleaning quantified add-on", () => {
   const sofa = QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning;
 
-  it("requires a minimum of 3 seats", () => {
-    expect(quantifiedAddOnMinQuantity(sofa)).toBe(3);
+  it("uses flat $19 per seat with min quantity 1", () => {
+    expect(sofa.perUnitAmount).toBe(19);
+    expect(quantifiedAddOnMinQuantity(sofa)).toBe(1);
+    expect(SOFA_CLEANING_PUBLIC_SHORT_LINE).toBe("Sofa deep cleaning — $19 per seat");
   });
 
-  it("prices 3 seats at $39, 4 at $59, and 5 at $79", () => {
-    expect(quantifiedAddOnAmount(sofa, 3)).toBe(39);
-    expect(quantifiedAddOnAmount(sofa, 4)).toBe(59);
-    expect(quantifiedAddOnAmount(sofa, 5)).toBe(79);
+  it("prices 1/2/3/4/6 seats at $19 each", () => {
+    expect(quantifiedAddOnAmount(sofa, 1)).toBe(19);
+    expect(quantifiedAddOnAmount(sofa, 2)).toBe(38);
+    expect(quantifiedAddOnAmount(sofa, 3)).toBe(57);
+    expect(quantifiedAddOnAmount(sofa, 4)).toBe(76);
+    expect(quantifiedAddOnAmount(sofa, 6)).toBe(114);
   });
 
-  it("refuses to invent a price for 1-seat or 2-seat sofas", () => {
-    expect(quantifiedAddOnAmount(sofa, 1)).toBeNull();
-    expect(quantifiedAddOnAmount(sofa, 2)).toBeNull();
-    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }])).toEqual({
+  it("treats quantity 0 as not priced", () => {
+    expect(quantifiedAddOnAmount(sofa, 0)).toBeNull();
+    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 0 }])).toEqual({
       priced: [],
       pricedTotal: 0,
     });
-    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 2 }])).toEqual({
-      priced: [],
-      pricedTotal: 0,
-    });
   });
 
-  it("ignores non-integer seat counts rather than inventing an amount", () => {
+  it("rejects non-integer seat counts rather than inventing an amount", () => {
     expect(quantifiedAddOnAmount(sofa, 3.5)).toBeNull();
     expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 3.5 }]).priced).toEqual([]);
+  });
+
+  it("enforces the shared 1000 technical cap", () => {
+    expect(quantifiedAddOnAmount(sofa, MAX_QUANTIFIED_ADD_ON_QUANTITY)).toBe(19_000);
+    expect(quantifiedAddOnAmount(sofa, MAX_QUANTIFIED_ADD_ON_QUANTITY + 1)).toBeNull();
   });
 
   it("classifies a valid sofa selection with the server-authored amount", () => {
     const result = classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 4 }]);
     expect(result.priced).toEqual([
-      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 4, amount: 59 },
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 4, amount: 76 },
     ]);
-    expect(result.pricedTotal).toBe(59);
+    expect(result.pricedTotal).toBe(76);
+  });
+
+  it("selectionIncludesSofaCleaning detects positive sofa seats only", () => {
+    expect(selectionIncludesSofaCleaning(undefined)).toBe(false);
+    expect(selectionIncludesSofaCleaning([{ id: "sofa_cleaning", quantity: 2 }])).toBe(true);
+  });
+});
+
+describe("validateQuantifiedAddOnSelections", () => {
+  it("accepts valid sofa quantities including 1 and 2 seats", () => {
+    expect(validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: 1 }])).toEqual({
+      ok: true,
+      value: [{ id: "sofa_cleaning", quantity: 1 }],
+    });
+    expect(validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: 2 }]).ok).toBe(true);
+  });
+
+  it("rejects fractions, negatives, non-numeric values, and quantities above 1000", () => {
+    expect(validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: 1.5 }]).ok).toBe(false);
+    expect(validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: -1 }]).ok).toBe(false);
+    expect(validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: "3" as never }]).ok).toBe(false);
+    expect(
+      validateQuantifiedAddOnSelections([{ id: "sofa_cleaning", quantity: MAX_QUANTIFIED_ADD_ON_QUANTITY + 1 }]).ok
+    ).toBe(false);
+  });
+
+  it("rejects duplicate sofa ids with a clear error instead of silently dropping", () => {
+    const result = validateQuantifiedAddOnSelections([
+      { id: "sofa_cleaning", quantity: 2 },
+      { id: "sofa_cleaning", quantity: 4 },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((error) => error.includes("duplicate"))).toBe(true);
+    }
   });
 });
