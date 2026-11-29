@@ -85,10 +85,10 @@ export default function FirstCleaningOfferBadge({ nowIso }: FirstCleaningOfferBa
 
   const offerEndsLabel =
     offer.offerType === "launch"
-      ? "Offer ends August 31"
+      ? "Offer ends August 31, 11:59 PM CT"
       : offer.offerType === "standard"
-        ? "Offer ends November 30"
-        : "Start checkout by Dec 31";
+        ? "Offer ends November 30, 11:59 PM CT"
+        : "Start checkout by Dec 31, 11:59 PM CT";
 
   return (
     <div
@@ -122,10 +122,6 @@ export default function FirstCleaningOfferBadge({ nowIso }: FirstCleaningOfferBa
           </span>
           <span className="sr-only">{deadlineLabel}</span>
         </p>
-      )}
-
-      {offer.showCountdown && (
-        <p className="text-[10px] text-white/60">Times shown in Central Time (CT)</p>
       )}
 
       {isDecember ? (
