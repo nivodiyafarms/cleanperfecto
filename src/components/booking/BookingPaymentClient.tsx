@@ -17,7 +17,6 @@ import type { AchPackagePricing } from "@/lib/booking/ach-package-options";
 import { NORMAL_FREQUENCY_LABELS, PREPAID_FREQUENCY_LABELS } from "@/lib/booking/labels";
 import { OPERATING_HOURS_END, OPERATING_HOURS_START } from "@/lib/booking/operating-hours";
 import type { BookingPricingOptions, ConsentVersionSummary, PaymentMethodType, PrepaidFrequency } from "@/lib/booking/types";
-import { SOFA_PREPAID_UNAVAILABLE_MESSAGE, selectionIncludesSofaCleaning } from "@/lib/pricing/add-ons";
 import { resolveCustomerBookingPrice } from "@/lib/pricing/customer-booking-price";
 import type { CalculationResult, FrequencyId } from "@/lib/pricing/types";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -42,21 +41,26 @@ function isRecurring(frequency: FrequencyId): frequency is Exclude<FrequencyId, 
   return frequency !== "one_time";
 }
 
+function quantifiedUnitLabel(id: string, quantity: number): string {
+  if (id === "sofa_cleaning") return quantity === 1 ? "1 seat" : `${quantity} seats`;
+  return quantity === 1 ? "1 window" : `${quantity} windows`;
+}
+
 /**
- * Extras summary built entirely from the already-computed, trusted
- * CalculationResult breakdown — never re-derives labels/prices from the raw
- * selection, so bundle folding (e.g. Refrigerator+Oven -> the bundle) and
- * Complete-package inclusion are always reflected correctly without
- * duplicating that logic here.
+ * Line items from the trusted CalculationResult — classic extras and
+ * quantified extras each with their price. Lines plus cleaning/discounts
+ * must reconcile to the same total; extras alone are not the full total.
  */
-function extrasSummary(result: CalculationResult): string[] {
+function addOnLineItems(result: CalculationResult): string[] {
   return [
-    ...result.pricedAddOns.map((entry) => entry.label),
-    ...result.manualQuoteAddOns.map((entry) => entry.label),
-    ...result.specialRoomCharges.map((entry) => entry.label),
-    ...result.quantifiedAddOns.map((entry) => `${entry.label} ×${entry.quantity}`),
-    ...result.outdoorCharges.map((entry) => entry.label),
-    ...result.outdoorManualCharges.map((entry) => entry.label),
+    ...result.pricedAddOns.map((entry) => `${entry.label} — ${formatMoney(entry.amount)}`),
+    ...result.manualQuoteAddOns.map((entry) => `${entry.label} — quote`),
+    ...result.specialRoomCharges.map((entry) => `${entry.label} — ${formatMoney(entry.amount)}`),
+    ...result.quantifiedAddOns.map(
+      (entry) => `${entry.label} — ${quantifiedUnitLabel(entry.id, entry.quantity)} — ${formatMoney(entry.amount)}`
+    ),
+    ...result.outdoorCharges.map((entry) => `${entry.label} — ${formatMoney(entry.amount)}`),
+    ...result.outdoorManualCharges.map((entry) => `${entry.label} — quote`),
   ];
 }
 
@@ -189,9 +193,6 @@ export default function BookingPaymentClient({
   const selectedNormalOption = normalOptions[normalFrequency];
   const selectedFutureOption = isRecurring(normalFrequency) ? futureRecurringOptions[normalFrequency] : null;
   const activePackage = packageOptions[activePackageTab];
-  const sofaBlocksPrepaid =
-    selectionIncludesSofaCleaning(selection.quantifiedAddOns) ||
-    activePackage.manualReviewReasons.includes("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
 
   function handleConsentVersionChanged(currentVersion: ConsentVersionSummary, resetChecked: (checked: boolean) => void) {
     setConsentVersion(currentVersion);
@@ -277,10 +278,6 @@ export default function BookingPaymentClient({
     setPackageConsentInvalid(false);
     setPackageRevisedInvalid(false);
 
-    if (sofaBlocksPrepaid) {
-      setPackageError(SOFA_PREPAID_UNAVAILABLE_MESSAGE);
-      return;
-    }
     if (!consentVersion) {
       setPackageError(GENERIC_ERROR_MESSAGE);
       return;
@@ -336,10 +333,11 @@ export default function BookingPaymentClient({
   const activeAchPackage = achPackageOptions[activePackageTab];
   const cardBuyable =
     stripeChargeAvailable &&
-    !sofaBlocksPrepaid &&
     !activePackage.manualReviewRequired &&
     activePackage.prepaidPackageTotal !== null &&
     activePackage.effectivePricePerVisit !== null;
+  const packageLineItems = addOnLineItems(activePackage);
+  const normalLineItems = selectedNormalOption ? addOnLineItems(selectedNormalOption) : [];
   const showingAch = selectedPaymentMethod === "us_bank_account" && activeAchPackage !== null;
   const displayedTotal = showingAch ? (activeAchPackage as AchPackagePricing).achSubtotal : (activePackage.prepaidPackageTotal as number);
   const displayedPerVisit = showingAch
@@ -437,8 +435,12 @@ export default function BookingPaymentClient({
 
             {!selectedNormalOption.manualReviewRequired &&
               selectedNormalOption.range !== null &&
-              extrasSummary(selectedNormalOption).length > 0 && (
-                <p className="mt-2 text-xs text-muted">Extras: {extrasSummary(selectedNormalOption).join(", ")}</p>
+              normalLineItems.length > 0 && (
+                <ul className="mt-2 space-y-1 text-xs text-muted">
+                  {normalLineItems.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
               )}
           </div>
         )}
@@ -597,6 +599,13 @@ export default function BookingPaymentClient({
                 {formatMoney(displayedPerVisit)} per cleaning
               </p>
               <p className="mt-1 text-lg font-semibold text-foreground">{formatMoney(displayedTotal)} total</p>
+              {packageLineItems.length > 0 && (
+                <ul className="mt-3 space-y-1 text-xs text-muted">
+                  {packageLineItems.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
               <p className="mt-2 text-xs text-muted">Taxes calculated at checkout.</p>
               <p className="mt-3 text-sm font-medium text-primary">Extra 10% prepaid savings applied</p>
               {showingAch && <p className="mt-1 text-sm font-medium text-primary">Extra 1% bank-payment savings applied</p>}
@@ -604,8 +613,6 @@ export default function BookingPaymentClient({
                 *Based on your current cleaning details and agreed scope. Add-ons or material scope changes are separate.
               </p>
             </>
-          ) : sofaBlocksPrepaid ? (
-            <p className="text-sm text-muted">{SOFA_PREPAID_UNAVAILABLE_MESSAGE}</p>
           ) : (
             <p className="text-sm text-muted">
               This package needs a quick confirmation from our team — please contact CleanPerfecto at{" "}

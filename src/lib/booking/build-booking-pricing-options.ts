@@ -136,6 +136,9 @@ export function buildBookingPricingOptions(params: BuildBookingPricingOptionsPar
     });
   }
 
+  // Prepaid purchase never collects classic add-ons (addOnIds cleared). Quote
+  // quantified extras (sofa/windows) stay included on every package visit and
+  // are charged — see calculate-estimate prepaid quantified path.
   const packages = {} as Record<PrepaidFrequency, CalculationResult>;
   for (const frequency of PACKAGE_FREQUENCIES) {
     packages[frequency] = calculateEstimate({
@@ -145,6 +148,7 @@ export function buildBookingPricingOptions(params: BuildBookingPricingOptionsPar
       visitCount: PREPAID_VISIT_COUNT,
       addOnIds: [],
       visitAddOns: undefined,
+      quantifiedAddOns: baseInput.quantifiedAddOns,
       firstCleaningEligible,
       asOf,
       ...locked,

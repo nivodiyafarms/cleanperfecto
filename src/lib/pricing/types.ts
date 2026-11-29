@@ -169,7 +169,11 @@ export interface CalculationInput {
   moveDirection?: MoveDirection;
   /** Porch/Patio/Garage/Trio + condition-treatment selections. See OutdoorSelection. */
   outdoorSelection?: OutdoorSelection;
-  /** Per-unit priced add-ons (e.g. windows). Not per-visit-assignable for a prepaid package — same one-off-only scope as addOnIds. */
+  /**
+   * Per-unit priced add-ons (windows, sofa seats). On a prepaid package these
+   * are included on every visit at the same per-visit amount (never
+   * package-discounted) — unlike classic addOnIds, which require visitAddOns.
+   */
   quantifiedAddOns?: QuantifiedAddOnSelection[];
   /**
    * Add-ons for a single, one-off cleaning (one-time or plain recurring —

@@ -141,4 +141,31 @@ describe("buildBookingPricingOptions", () => {
       expect(packages[frequency].packageAddOnsTotal).toBe(0);
     }
   });
+
+  it("includes quote sofa/windows on every package option and never shows an add-on picker path for classic extras", () => {
+    const without = buildBookingPricingOptions({
+      baseInput: baseInput(),
+      firstCleaningEligible: false,
+      addOnIds: [],
+      asOf: new Date("2026-09-15T12:00:00-05:00"),
+    });
+    const withSofa = buildBookingPricingOptions({
+      baseInput: baseInput({
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      }),
+      firstCleaningEligible: false,
+      addOnIds: ["inside_oven"],
+      quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      asOf: new Date("2026-09-15T12:00:00-05:00"),
+    });
+
+    for (const frequency of ["weekly", "biweekly", "every_4_weeks"] as const) {
+      expect(withSofa.packages[frequency].quantifiedAddOnsTotal).toBe(57);
+      expect(withSofa.packages[frequency].prepaidPackageTotal).toBeCloseTo(
+        (without.packages[frequency].prepaidPackageTotal ?? 0) + 342
+      );
+      // Classic add-ons still not collected on package purchase.
+      expect(withSofa.packages[frequency].pricedAddOns).toHaveLength(0);
+    }
+  });
 });

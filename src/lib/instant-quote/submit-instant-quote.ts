@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import type { EstimateRange, MovePackageLevel } from "@/lib/pricing/types";
+import type { EstimateRange, MovePackageLevel, QuantifiedAddOnResult } from "@/lib/pricing/types";
 import { buildCalculationInput } from "./build-calculation-input";
 import { calculateEstimateWithComparison } from "./estimate-with-comparison";
 import { buildQuoteRequestRow } from "./build-quote-request-row";
@@ -62,6 +62,8 @@ export type SubmitInstantQuoteResult =
       movePackageLevel: MovePackageLevel | null;
       /** False only when Complete was requested but square footage is beyond the configured upgrade bands. Null unless movePackageLevel is non-null. */
       moveCompleteUpgradeConfigured: boolean | null;
+      /** Server-priced quantified extras from this estimate — for admin email scope lines. */
+      quantifiedAddOns: QuantifiedAddOnResult[];
     }
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "persistence"; error: string }
@@ -215,6 +217,7 @@ export async function submitInstantQuote(
       minimumServiceTotalApplied: calculationResult.minimumServiceTotalApplied,
       movePackageLevel: calculationResult.movePackageLevel,
       moveCompleteUpgradeConfigured: calculationResult.moveCompleteUpgradeConfigured,
+      quantifiedAddOns: calculationResult.quantifiedAddOns,
     };
   } catch (err) {
     return {

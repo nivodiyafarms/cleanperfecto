@@ -12,6 +12,7 @@ import { replanRecurringCadence } from "@/lib/scheduling/replan-recurring-cadenc
 import { replanRecurringVisit } from "@/lib/scheduling/replan-recurring-visit";
 import { scheduleRecurringVisitPlan } from "@/lib/scheduling/schedule-recurring-visit-plan";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
+import { parseQuantifiedAddOnsFromFormData } from "@/lib/scheduling/visit-quantified-add-ons";
 import type { RecurringCadence } from "@/lib/scheduling/types";
 import { actionError, actionOk, type ActionResult } from "./types";
 
@@ -163,8 +164,17 @@ export async function confirmVisitPricingAction(_prevState: ActionResult | null,
     return actionError("Missing visit id.");
   }
 
+  const quantifiedParsed = parseQuantifiedAddOnsFromFormData(formData);
+  if (!quantifiedParsed.ok) {
+    return actionError(quantifiedParsed.errors[0] ?? "Invalid sofa/window quantities.");
+  }
+
   try {
-    await estimateVisitPricing(repo, { serviceVisitId, addOnIds }, createSupabaseBookingRepository());
+    await estimateVisitPricing(
+      repo,
+      { serviceVisitId, addOnIds, quantifiedAddOns: quantifiedParsed.value },
+      createSupabaseBookingRepository()
+    );
     const confirmed = await confirmVisitPricing(repo, { serviceVisitId, confirmedBy: `admin:${admin.adminUserId}` });
     revalidatePath("/admin");
     return actionOk(`Confirmed at $${confirmed.totalAmount.toFixed(2)}.`);

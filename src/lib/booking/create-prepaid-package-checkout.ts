@@ -27,7 +27,6 @@ import { getStripeClient } from "./stripe/client";
 import { resolveStripeCustomerId } from "./stripe/customers";
 import { createSupabaseBookingRepository } from "./supabase-booking-repository";
 import type { ConsentVersionSummary, NotBookableReason, PrepaidBookingSelectionInput } from "./types";
-import { SOFA_PREPAID_UNAVAILABLE_MESSAGE, selectionIncludesSofaCleaning } from "@/lib/pricing/add-ons";
 import { validatePrepaidBookingSelection } from "./validate-prepaid-booking-selection";
 
 class OfferRefreshRequiredError extends Error {
@@ -73,12 +72,6 @@ export async function createPrepaidPackageCheckout(
     return { ok: false, stage: "not_bookable", reason: quoteResult.reason };
   }
   const quote = quoteResult.quote;
-
-  // Sofa has no per-visit prepaid pricing path yet — never accept it on a
-  // package without charging for it (would otherwise be silently zeroed).
-  if (selectionIncludesSofaCleaning(quote.baseInput.quantifiedAddOns)) {
-    return { ok: false, stage: "validation", errors: [SOFA_PREPAID_UNAVAILABLE_MESSAGE] };
-  }
 
   let sessionUrl: string;
   try {

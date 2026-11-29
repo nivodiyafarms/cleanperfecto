@@ -212,10 +212,6 @@ export const SOFA_CLEANING_STEPPER_LABEL = "Total sofa/couch seats";
 export const SOFA_CLEANING_DETAIL_COPY =
   "Flat $19 per seat for any quantity. Seats may span multiple sofas. Additional details confirmed on request.";
 
-/** Prepaid packages cannot price sofa correctly yet — never accept sofa on a package without charging for it. */
-export const SOFA_PREPAID_UNAVAILABLE_MESSAGE =
-  "Sofa / couch cleaning is not available on prepaid packages yet. Book a regular cleaning with sofa seats, or remove sofa cleaning to buy a prepaid package.";
-
 /** Minimum positive integer quantity that can be priced (always 1 for flat per-unit catalog entries). */
 export function quantifiedAddOnMinQuantity(definition: QuantifiedAddOnDefinition): number {
   void definition;

@@ -396,8 +396,16 @@ describe("first-cleaning offer integration", () => {
     }
   });
 
-  it("blocks sofa on a prepaid package instead of silently accepting it unpaid", () => {
-    const result = calculateEstimate(
+  it("includes sofa on a prepaid package at $19/seat per visit with no package discount on sofa", () => {
+    const withoutSofa = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withSofa = calculateEstimate(
       baseInput({
         isPrepaidPackage: true,
         visitCount: 6,
@@ -406,10 +414,66 @@ describe("first-cleaning offer integration", () => {
       }),
       TEST_OVERRIDES
     );
-    expect(result.quantifiedAddOns).toEqual([]);
-    expect(result.quantifiedAddOnsTotal).toBe(0);
-    expect(result.manualReviewReasons).toContain("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
-    expect(result.manualReviewRequired).toBe(true);
+    expect(withSofa.quantifiedAddOns).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 },
+    ]);
+    expect(withSofa.quantifiedAddOnsTotal).toBe(57);
+    expect(withSofa.manualReviewReasons).not.toContain("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
+    expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 57);
+    expect(withSofa.prepaidPackageTotal).toBeCloseTo((withoutSofa.prepaidPackageTotal ?? 0) + 57 * 6);
+    expect(withSofa.packageDiscount).toBe(withoutSofa.packageDiscount);
+  });
+
+  it("includes windows on a prepaid package (never silently $0) and keeps interior/exterior separate", () => {
+    const without = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withWindows = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+        quantifiedAddOns: [
+          { id: "interior_window_detailing", quantity: 5 },
+          { id: "exterior_window_cleaning", quantity: 5 },
+        ],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withWindows.quantifiedAddOnsTotal).toBe(100);
+    expect(withWindows.prepaidPackageTotal).toBeCloseTo((without.prepaidPackageTotal ?? 0) + 100 * 6);
+  });
+
+  it("charges 3 sofa + 5 interior + 5 exterior as $157/visit and $942 on a 6-visit package", () => {
+    const without = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withAll = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+        quantifiedAddOns: [
+          { id: "sofa_cleaning", quantity: 3 },
+          { id: "interior_window_detailing", quantity: 5 },
+          { id: "exterior_window_cleaning", quantity: 5 },
+        ],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withAll.quantifiedAddOnsTotal).toBe(157);
+    expect(withAll.calculatedTotal).toBeCloseTo(without.calculatedTotal + 157);
+    expect(withAll.prepaidPackageTotal).toBeCloseTo((without.prepaidPackageTotal ?? 0) + 942);
   });
 
   it("keeps sofa at full $19/seat when the $99 floor changes the applied discount", () => {

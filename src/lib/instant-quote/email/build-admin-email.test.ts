@@ -49,6 +49,7 @@ function okResult(overrides: Partial<OkResult> = {}): OkResult {
     minimumServiceTotalApplied: false,
     movePackageLevel: null,
     moveCompleteUpgradeConfigured: null,
+    quantifiedAddOns: [],
     ...overrides,
   };
 }
@@ -131,6 +132,22 @@ describe("buildInstantQuoteAdminEmail", () => {
     );
     const { text } = buildInstantQuoteAdminEmail(details);
     expect(text).toContain("Oven Interior, Refrigerator Interior");
+  });
+
+  it("lists sofa and window quantified extras with quantity and amount instead of Add-ons: None", () => {
+    const details = buildInstantQuoteEmailDetails(
+      rawInput({ addOnIds: [] }),
+      okResult({
+        quantifiedAddOns: [
+          { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 },
+          { id: "interior_window_detailing", label: "Interior Window Detailing", quantity: 5, amount: 50 },
+        ],
+      })
+    );
+    const { text } = buildInstantQuoteAdminEmail(details);
+    expect(text).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
+    expect(text).toContain("Interior Window Detailing — 5 windows — $50.00");
+    expect(text).not.toMatch(/--- Add-ons ---\nNone/);
   });
 
   it("states an identity conflict plainly without exposing unrelated customer PII", () => {

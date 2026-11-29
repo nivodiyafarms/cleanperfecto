@@ -400,3 +400,171 @@ describe("estimateVisitPricing — directly-booked one-time visit", () => {
     expect(snapshot.bookingOrderId).toBe(bookingOrder.id);
   });
 });
+
+describe("estimateVisitPricing — prepaid package quantified extras", () => {
+  async function seedPackageVisitWithIncludedSofa() {
+    const calculationInput: CalculationInput = {
+      ...BASE_INPUT,
+      isPrepaidPackage: true,
+      visitCount: 6,
+      quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+    };
+    const result = calculateEstimate(calculationInput);
+    const { repo: bookingRepo } = createFakeBookingRepository();
+    const bookingOrder = await bookingRepo.insertBookingOrder({
+      customerId: "customer-1",
+      quoteRequestId: "quote-1",
+      clientRequestId: "client-req-pkg-1",
+      bookingType: "prepaid_package",
+      cleaningType: "standard",
+      frequency: "weekly",
+      visitCount: 6,
+      paymentAuthorizationAcceptedAt: new Date("2026-08-24T00:00:00Z").toISOString(),
+      pricingVersion: result.pricingVersion,
+      pricingSnapshot: { input: calculationInput, result },
+      calculatedTotal: result.calculatedTotal,
+      displayRangeLower: result.range?.lower ?? null,
+      displayRangeUpper: result.range?.upper ?? null,
+      prepaidPackageTotal: result.prepaidPackageTotal,
+      effectivePricePerVisit: result.effectivePricePerVisit,
+      hasStartingAtPricing: result.hasStartingAtPricing,
+      manualReviewReasons: result.manualReviewReasons,
+      selectedAddOnIds: [],
+      serviceAddressLine1: null,
+      serviceAddressLine2: null,
+      serviceCity: null,
+      serviceState: null,
+      serviceAddressIdentity: null,
+      requestedDate: null,
+      requestedTimeWindow: null,
+      requestedStartTime: null,
+      cancellationPolicyVersion: null,
+    });
+
+    const { repo, state } = createFakeSchedulingRepository({
+      prepaidPackages: [
+        {
+          id: "pkg-sofa-1",
+          customerId: "customer-1",
+          bookingOrderId: bookingOrder.id,
+          frequency: "weekly",
+          purchasedVisitCount: 6,
+          remainingVisitCount: 6,
+          effectivePricePerVisit: result.effectivePricePerVisit ?? 0,
+          status: "active",
+          purchasedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+      ],
+    });
+
+    const schedule = await repo.insertRecurringSchedule({
+      customerId: "customer-1",
+      bookingOrderId: bookingOrder.id,
+      prepaidPackageId: "pkg-sofa-1",
+      cadence: "weekly",
+      preferredDayOfWeek: 1,
+      preferredStartTime: "10:00",
+      timezone: "America/Chicago",
+      effectiveFrom: "2026-08-24",
+      supersedesId: null,
+    });
+
+    const visit = await repo.insertServiceVisit({
+      customerId: "customer-1",
+      quoteRequestId: "quote-1",
+      bookingOrderId: bookingOrder.id,
+      prepaidPackageId: "pkg-sofa-1",
+      recurringScheduleId: schedule.id,
+      visitNumber: 1,
+      cleaningType: "standard",
+      frequency: null,
+      requestedStartAt: null,
+      timezone: "America/Chicago",
+      serviceAddressLine1: null,
+      serviceAddressLine2: null,
+      serviceCity: null,
+      serviceState: null,
+      serviceAddressIdentity: null,
+    });
+
+    const otherVisit = await repo.insertServiceVisit({
+      customerId: "customer-1",
+      quoteRequestId: "quote-1",
+      bookingOrderId: bookingOrder.id,
+      prepaidPackageId: "pkg-sofa-1",
+      recurringScheduleId: schedule.id,
+      visitNumber: 2,
+      cleaningType: "standard",
+      frequency: null,
+      requestedStartAt: null,
+      timezone: "America/Chicago",
+      serviceAddressLine1: null,
+      serviceAddressLine2: null,
+      serviceCity: null,
+      serviceState: null,
+      serviceAddressIdentity: null,
+    });
+
+    return { repo, state, bookingRepo, bookingOrder, visit, otherVisit, packageTotal: result.prepaidPackageTotal };
+  }
+
+  it("does not charge included package sofa again; a this-visit increase bills only the difference", async () => {
+    const { repo, bookingRepo, visit, bookingOrder, packageTotal } = await seedPackageVisitWithIncludedSofa();
+
+    const sameAsIncluded = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] },
+      bookingRepo
+    );
+    expect(sameAsIncluded.baseAmount).toBe(0);
+    expect(sameAsIncluded.addOnAmount).toBe(0);
+    expect(sameAsIncluded.amountDueFromCustomer).toBe(0);
+
+    const increased = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 5 }] },
+      bookingRepo
+    );
+    expect(increased.addOnAmount).toBe(38);
+    expect(increased.amountDueFromCustomer).toBe(38);
+
+    // Original package payment snapshot is untouched.
+    const still = await bookingRepo.findBookingOrderById(bookingOrder.id);
+    expect(still?.prepaidPackageTotal).toBe(packageTotal);
+  });
+
+  it("leaves other package visits unchanged when one visit gets extra sofa seats", async () => {
+    const { repo, bookingRepo, visit, otherVisit } = await seedPackageVisitWithIncludedSofa();
+
+    await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 5 }] },
+      bookingRepo
+    );
+    const otherPricing = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: otherVisit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] },
+      bookingRepo
+    );
+    expect(otherPricing.amountDueFromCustomer).toBe(0);
+  });
+
+  it("rejects quantified edits on a completed visit (server-side)", async () => {
+    const { repo, bookingRepo, visit, state } = await seedPackageVisitWithIncludedSofa();
+    await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] },
+      bookingRepo
+    );
+    const current = state.serviceVisitsById.get(visit.id);
+    state.serviceVisitsById.set(visit.id, { ...current!, status: "completed" });
+
+    await expect(
+      estimateVisitPricing(
+        repo,
+        { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 5 }] },
+        bookingRepo
+      )
+    ).rejects.toThrow(InvalidVisitStateError);
+  });
+});
