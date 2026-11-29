@@ -122,6 +122,8 @@ describe("frozen quote offer across booking", () => {
       firstCleaningEligible: true,
       addOnIds: [],
       asOf: offerResolved.asOf,
+      lockedFirstCleaningOfferPercent: offerResolved.lockedOfferPercent,
+      savedSnapshotResult: snap,
     });
 
     expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBe(25);
@@ -146,6 +148,8 @@ describe("frozen quote offer across booking", () => {
       firstCleaningEligible: true,
       addOnIds: [],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
+      savedSnapshotResult: snap,
     });
     expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBe(25);
   });
@@ -167,8 +171,25 @@ describe("frozen quote offer across booking", () => {
       firstCleaningEligible: true,
       addOnIds: [],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
+      savedSnapshotResult: snap,
     });
     expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBe(20);
+  });
+
+  it("a December 20% quote cannot be booked before Dec 1 CT", () => {
+    const input = baseInput({
+      asOf: new Date("2026-12-15T12:00:00-06:00"),
+      firstCleaningEligible: true,
+    });
+    const snap = snapshotFor(input);
+    const resolved = resolveQuoteOfferAsOf(input, {
+      snapshotResult: snap,
+      bookingNow: new Date(OFFER_SWITCH_AT.getTime() - 60_000),
+    });
+    expect(resolved.ok).toBe(false);
+    if (resolved.ok) return;
+    expect(resolved.reason).toBe("december_booking_window_not_open");
   });
 
   it("a December 20% quote booked after Dec 31 requires refresh — no silent reprice", () => {
@@ -243,6 +264,7 @@ describe("frozen quote offer across booking", () => {
       firstCleaningEligible: true,
       addOnIds: [],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
     });
 
     expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBeNull();
@@ -262,6 +284,7 @@ describe("frozen quote offer across booking", () => {
       firstCleaningEligible: false,
       addOnIds: [],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
     });
 
     expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBeNull();
@@ -295,6 +318,26 @@ describe("historical August 30% snapshot integrity", () => {
     const asOf = new Date("2026-08-15T12:00:00-05:00");
     const locked = resolveLockedOfferPercent(asOf, {} as CalculationResult);
     expect(locked.percent).toBeNull();
+  });
+
+  it("does not invent 30% from discountProgram === first_cleaning alone", () => {
+    const asOf = new Date("2026-08-15T12:00:00-05:00");
+    const locked = resolveLockedOfferPercent(asOf, {
+      discountProgram: "first_cleaning",
+      firstCleaningDiscount: 0,
+      cleaningSubtotal: 129,
+    } as CalculationResult);
+    expect(locked.percent).toBeNull();
+  });
+});
+
+describe("decemberOfferCheckoutExpiresAtUnix", () => {
+  it("is creation + 30 minutes, not 24h∩offerEnd", async () => {
+    const { decemberOfferCheckoutExpiresAtUnix } = await import("./resolve-quote-offer-as-of");
+    const created = new Date("2026-12-15T12:00:00-06:00");
+    expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(
+      Math.floor(created.getTime() / 1000) + 30 * 60
+    );
   });
 });
 
@@ -356,7 +399,7 @@ describe("service types across cutoffs", () => {
 });
 
 describe("customization preview vs checkout parity (same saved context)", () => {
-  it("preview asOf from resolveQuoteOfferAsOf matches checkout pricing percent", () => {
+  it("preview locked percent from resolveQuoteOfferAsOf matches checkout pricing percent", () => {
     const input = baseInput({
       asOf: new Date("2026-11-15T12:00:00-06:00"),
       firstCleaningEligible: true,
@@ -372,11 +415,13 @@ describe("customization preview vs checkout parity (same saved context)", () => 
       ...input,
       addOnIds: ["inside_oven", "inside_refrigerator"],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
     });
     const checkout = calculateEstimate({
       ...input,
       addOnIds: ["inside_oven", "inside_refrigerator"],
       asOf: resolved.asOf,
+      lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
     });
     expect(preview.activeFirstCleaningOfferPercent).toBe(checkout.activeFirstCleaningOfferPercent);
     expect(preview.calculatedTotal).toBe(checkout.calculatedTotal);

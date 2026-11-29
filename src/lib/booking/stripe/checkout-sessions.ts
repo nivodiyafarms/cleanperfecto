@@ -59,6 +59,8 @@ export interface CreatePrepaidCheckoutSessionParams {
   successUrl: string;
   cancelUrl: string;
   idempotencyKey: string;
+  /** Optional Unix timestamp — caps session life (e.g. December offer +30 minutes). */
+  expiresAtUnix?: number | null;
 }
 
 /**
@@ -107,6 +109,7 @@ export async function createPrepaidCardCheckoutSession(
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       metadata: { booking_order_id: params.bookingOrderId },
+      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
   );
@@ -151,6 +154,7 @@ export async function createPrepaidAchCheckoutSession(
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       metadata: { booking_order_id: params.bookingOrderId },
+      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
   );

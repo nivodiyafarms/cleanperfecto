@@ -134,6 +134,12 @@ export interface NormalBookingSelectionInput {
   consentAccepted: boolean;
   /** The consent_versions.id actually rendered to the customer alongside the checkbox — validated server-side against the current active version, never trusted blindly. See acceptConsentClickwrap. */
   presentedConsentVersionId: string;
+  /**
+   * Required when checkout produces a revised estimate (customized scope,
+   * eligibility change, insufficient snapshot, or frequency change). Unchanged
+   * quotes that reuse the validated saved snapshot do not need this flag.
+   */
+  revisedEstimateAccepted?: boolean;
   /** Optional. Validated server-side. Empty means no referral on this submission. */
   referralCode?: string;
 }
@@ -146,6 +152,8 @@ export interface PrepaidBookingSelectionInput {
   /** Required clickwrap acceptance — same semantics as NormalBookingSelectionInput, worded for the prepaid payment model. */
   consentAccepted: boolean;
   presentedConsentVersionId: string;
+  /** Prepaid packages are always a revised estimate vs the one-visit quote — must be accepted before checkout. */
+  revisedEstimateAccepted?: boolean;
   referralCode?: string;
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  DECEMBER_BOOKING_DEADLINE_COPY,
   DECEMBER_OFFER_HEADLINE,
   DECEMBER_OFFER_QUALIFICATION,
   DECEMBER_OFFER_SUPPORTING,
@@ -15,7 +16,7 @@ const LAUNCH_SUPPORTING_TEXT = "Launch Month Special · Ends August 31";
 const STANDARD_SUPPORTING_TEXT = "New customers · Standard, Deep & Move-In/Move-Out";
 const DEADLINE_LABEL_LAUNCH = "Offer ends August 31, 2026 at 11:59 PM Central Time";
 const DEADLINE_LABEL_STANDARD = "Offer ends November 30, 2026 at 11:59 PM Central Time";
-const DEADLINE_LABEL_DECEMBER = "Complete your booking by Dec 31, 2026, 11:59 PM Central to receive this offer.";
+const DEADLINE_LABEL_DECEMBER = DECEMBER_BOOKING_DEADLINE_COPY;
 // The "Up to" qualifier and this note are required together: the $99
 // minimum service total can reduce the effective discount on smaller jobs
 // below the advertised percentage, so the badge must never imply every job
@@ -87,7 +88,7 @@ export default function FirstCleaningOfferBadge({ nowIso }: FirstCleaningOfferBa
       ? "Offer ends August 31"
       : offer.offerType === "standard"
         ? "Offer ends November 30"
-        : "Book by December 31";
+        : "Start checkout by Dec 31";
 
   return (
     <div

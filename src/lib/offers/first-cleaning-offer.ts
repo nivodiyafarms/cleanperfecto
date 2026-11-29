@@ -207,7 +207,7 @@ export const FIRST_CLEANING_ELIGIBLE_SERVICE_LABELS = [
 ] as const;
 
 export const DECEMBER_BOOKING_DEADLINE_COPY =
-  "Complete your booking by Dec 31, 2026, 11:59 PM Central to receive this offer.";
+  "Start checkout by Dec 31, 2026, 11:59 PM Central; complete within 30 minutes.";
 
 export const DECEMBER_OFFER_HEADLINE =
   "A Christmas gift from us: save up to 20% on your first cleaning.";
@@ -218,7 +218,7 @@ export const DECEMBER_OFFER_QUALIFICATION =
   "New customers. $99 minimum service total. Discount applies to eligible cleaning charges; excludes add-ons. See terms.";
 
 export const DECEMBER_TERMS_BOOKING_WINDOW =
-  "For new customers completing an eligible booking during December 2026, Central Time. The cleaning may take place later, subject to availability. Cannot combine with other offers.";
+  "For new customers who start an eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot combine with other offers.";
 
 /** Format a saved discount line for confirmations / emails — never a live generic offer. */
 export function formatSavedFirstCleaningDiscountLine(percent: number, discountAmount: number): string {

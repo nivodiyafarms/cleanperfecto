@@ -100,6 +100,64 @@ describe("getOrCreateCheckoutSessionUrl", () => {
     expect(state.paymentAttemptsById.size).toBe(1);
   });
 
+  it("reuses an open session without calling assertStillBookable (30-min grace after cutoff)", async () => {
+    const { repo } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());
+    await repo.insertPaymentAttempt({
+      bookingOrderId: bookingOrder.id,
+      mode: "setup",
+      stripeCheckoutSessionId: "cs_existing",
+      stripeCustomerId: "cus_1",
+      amount: null,
+      paymentMethodType: null,
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+
+    const stripe = fakeStripe("open");
+    const createSession = vi.fn(async () => ({ id: "cs_new", url: "https://checkout.stripe.com/cs_new" }) as Stripe.Checkout.Session);
+    const assertStillBookable = vi.fn(() => {
+      throw new Error("should not run on reuse");
+    });
+
+    const url = await getOrCreateCheckoutSessionUrl({
+      repo,
+      stripe,
+      bookingOrderId: bookingOrder.id,
+      mode: "setup",
+      stripeCustomerId: "cus_1",
+      amount: null,
+      createSession,
+      assertStillBookable,
+    });
+
+    expect(url).toBe("https://checkout.stripe.com/cs_existing");
+    expect(assertStillBookable).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it("calls assertStillBookable only before creating a new session", async () => {
+    const { repo } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());
+    const stripe = fakeStripe("open");
+    const createSession = vi.fn(async () => ({ id: "cs_new", url: "https://checkout.stripe.com/cs_new" }) as Stripe.Checkout.Session);
+    const assertStillBookable = vi.fn();
+
+    await getOrCreateCheckoutSessionUrl({
+      repo,
+      stripe,
+      bookingOrderId: bookingOrder.id,
+      mode: "setup",
+      stripeCustomerId: "cus_1",
+      amount: null,
+      createSession,
+      assertStillBookable,
+    });
+
+    expect(assertStillBookable).toHaveBeenCalledTimes(1);
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
   it("creates a new attempt (never a new booking order) when the prior session has expired", async () => {
     const { repo, state } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());

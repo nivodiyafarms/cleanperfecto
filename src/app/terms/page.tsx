@@ -87,8 +87,9 @@ export default function TermsPage() {
           Those quotes keep their stated terms if booked later, including after November 30, as long as the customer remains eligible.
         </p>
         <p>
-          December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types. For new customers completing an
-          eligible booking during December 2026, Central Time. The cleaning may take place later, subject to availability. Cannot combine with other offers.
+          December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types. For new customers who start an
+          eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot
+          combine with other offers.
         </p>
         <p>Starting January 1, 2027: no first-cleaning offer. Regular recurring savings remain available where they apply.</p>
       </LegalSection>

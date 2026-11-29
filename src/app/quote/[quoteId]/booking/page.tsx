@@ -7,6 +7,7 @@ import {
   type CustomizationSelectionSearchParams,
 } from "@/lib/booking/customization-selection-params";
 import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
+import { isUnchangedNormalBookingSelection } from "@/lib/booking/resolve-booking-checkout-pricing";
 import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
@@ -88,8 +89,8 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
   );
 
   // Resolve the locked offer from the saved snapshot. November 25% (and
-  // launch 30% when the snapshot actually stored it) keep their terms;
-  // December 20% also requires the booking wall clock to be before Jan 1 CT.
+  // launch 30% when the snapshot stored percent/amounts) keep their terms;
+  // December 20% requires booking wall clock inside Dec 1–Jan 1 CT.
   const offerResolved = resolveQuoteOfferAsOf(quote.baseInput, {
     snapshotResult: quote.pricingSnapshotResult,
     quoteCreatedAt: quote.createdAt,
@@ -98,9 +99,9 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     return (
       <NotBookableMessage
         reason={
-          offerResolved.reason === "december_booking_deadline_passed"
-            ? "offer_refresh_required"
-            : "invalid_offer_clock"
+          offerResolved.reason === "invalid_offer_clock"
+            ? "invalid_offer_clock"
+            : "offer_refresh_required"
         }
       />
     );
@@ -115,8 +116,24 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     outdoorSelection,
     quantifiedAddOns,
     asOf: offerResolved.asOf,
+    lockedFirstCleaningOfferPercent: offerResolved.lockedOfferPercent,
+    savedSnapshotResult: quote.pricingSnapshotResult,
   });
   const achPackageOptions = buildAchPackageOptions(options.packages);
+
+  const defaultSelectionUnchanged = isUnchangedNormalBookingSelection(
+    quote.baseInput,
+    quote.pricingSnapshotResult,
+    {
+      frequency: quote.baseInput.frequency,
+      addOnIds,
+      specialRooms,
+      movePackageLevel,
+      outdoorSelection,
+      quantifiedAddOns,
+    },
+    eligibility.eligible
+  );
 
   // Resolved server-side, once, at page render — the client never fetches
   // or invents this itself (see acceptConsentClickwrap's version-race
@@ -129,6 +146,8 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
       <BookingPaymentClient
         quoteId={quoteId}
         defaultFrequency={quote.baseInput.frequency}
+        quoteFrequency={quote.baseInput.frequency}
+        defaultSelectionUnchanged={defaultSelectionUnchanged}
         selection={selection}
         normalOptions={options.normal}
         futureRecurringOptions={options.futureRecurring}

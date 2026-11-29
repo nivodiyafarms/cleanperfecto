@@ -22,10 +22,16 @@ const GENERIC_ERROR_MESSAGE = "We couldn't update your estimate right now. Pleas
 export interface PreviewInstantQuoteCustomizationOptions {
   /**
    * When set, preview prices with the same locked offer context checkout
-   * uses (saved snapshot / December booking deadline). Required for
-   * post-estimate customize ↔ checkout parity.
+   * uses (saved snapshot / December booking window). Required for
+   * post-estimate customize ↔ checkout parity on a saved quote.
    */
   quoteId?: string;
+  /**
+   * When true, quoteId is required — saved-quote customization must share
+   * checkout's pricing context. Live clock without quoteId is only allowed
+   * for a genuinely new, unsaved estimate.
+   */
+  requireSavedQuoteContext?: boolean;
 }
 
 /**
@@ -74,7 +80,16 @@ export async function previewInstantQuoteCustomization(
       repo
     );
 
+    if (options.requireSavedQuoteContext && !options.quoteId) {
+      return {
+        success: false,
+        stage: "failed",
+        message: "Please request a refreshed quote to update this estimate.",
+      };
+    }
+
     let asOf = new Date();
+    let lockedFirstCleaningOfferPercent: number | null | undefined = undefined;
     if (options.quoteId) {
       const bookingRepo = createSupabaseBookingRepository();
       const quoteResult = await getQuoteForBooking(options.quoteId, bookingRepo);
@@ -94,9 +109,15 @@ export async function previewInstantQuoteCustomization(
         return { success: false, stage: "failed", message: offerResolved.message };
       }
       asOf = offerResolved.asOf;
+      lockedFirstCleaningOfferPercent = offerResolved.lockedOfferPercent;
     }
 
-    const calculationInput = buildCalculationInput(validated, eligibility.eligible, asOf);
+    const calculationInput = {
+      ...buildCalculationInput(validated, eligibility.eligible, asOf),
+      ...(lockedFirstCleaningOfferPercent !== undefined
+        ? { lockedFirstCleaningOfferPercent }
+        : {}),
+    };
     const estimate = calculateEstimateWithComparison(calculationInput);
 
     return mapToCustomizationPreviewResult(estimate);

@@ -22,8 +22,9 @@ export interface GetOrCreateCheckoutSessionUrlParams {
   /** Receives a freshly generated idempotency key for exactly this one Stripe create-call. */
   createSession: (idempotencyKey: string) => Promise<Stripe.Checkout.Session>;
   /**
-   * Optional gate before reusing an already-open Stripe session (e.g. December
-   * offer deadline crossed at midnight). Throw to abort without charging.
+   * Optional gate before creating a NEW Stripe session (e.g. December offer
+   * start-cutoff). Not run on reuse of an already-open session — a customer
+   * who started before the cutoff may finish within the original expires_at.
    */
   assertStillBookable?: () => void;
 }
@@ -38,14 +39,14 @@ export interface GetOrCreateCheckoutSessionUrlParams {
  * retried without ever creating a second booking order.
  */
 export async function getOrCreateCheckoutSessionUrl(params: GetOrCreateCheckoutSessionUrlParams): Promise<string> {
-  // Always re-check offer/booking gates before reuse or create — a session
-  // started before a midnight deadline must not be handed back after it.
-  params.assertStillBookable?.();
-
   const active = await params.repo.findActivePaymentAttempt(params.bookingOrderId);
   if (active) {
     const liveSession = await params.stripe.checkout.sessions.retrieve(active.stripeCheckoutSessionId);
     if (liveSession.status === "open" && liveSession.url) {
+      // Reuse an already-open session without re-running the December
+      // start-cutoff gate: a customer who started checkout before Jan 1 CT
+      // may finish within the session's original expires_at (+30 min). Reuse
+      // never extends expires_at.
       return liveSession.url;
     }
     // Falls through: our DB still shows created/processing but Stripe's
@@ -53,6 +54,10 @@ export async function getOrCreateCheckoutSessionUrl(params: GetOrCreateCheckoutS
     // webhook hasn't landed yet) — create a fresh attempt below rather
     // than sending the customer to a dead session.
   }
+
+  // New sessions only — block creating a promotional December session after
+  // the cutoff. Does not run on reuse (see above).
+  params.assertStillBookable?.();
 
   const idempotencyKey = randomUUID();
   const session = await params.createSession(idempotencyKey);

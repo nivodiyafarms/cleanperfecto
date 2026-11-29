@@ -46,6 +46,9 @@ export interface PricingConfigOverrides {
   roomAdjustmentConfig?: RoomAdjustmentConfig;
   specialRoomConfig?: SpecialRoomConfig;
   moveCompleteUpgradeConfig?: MoveCompleteUpgradeBand[];
+  /** Test-only catalog overrides — proves unchanged quotes keep saved dollars when base prices change. */
+  basePrices?: typeof BASE_PRICES;
+  moveBasePrice?: number;
 }
 
 function manualReviewResult(
@@ -149,8 +152,10 @@ export function calculateEstimate(
     return manualReviewResult(input, ["CONDITION_NOT_AVAILABLE_FOR_SERVICE"]);
   }
 
+  const basePrices = overrides.basePrices ?? BASE_PRICES;
+  const moveBasePrice = overrides.moveBasePrice ?? MOVE_BASE_PRICE;
   const basePrice =
-    input.cleaningType === "move" ? MOVE_BASE_PRICE : BASE_PRICES[input.cleaningType][input.sizeTier];
+    input.cleaningType === "move" ? moveBasePrice : basePrices[input.cleaningType][input.sizeTier];
 
   const manualReviewReasons: ManualReviewReasonCode[] = [];
 
@@ -193,13 +198,24 @@ export function calculateEstimate(
   const cleaningSubtotal =
     (basePrice + roomAdjustments + specialRoomChargesTotal) * squareFootageMultiplier * conditionMultiplier;
 
-  const activeOffer = input.firstCleaningEligible ? getActiveFirstCleaningOffer(input.asOf) : null;
-  // Service-type eligibility: all active offer phases apply to every cleaning
-  // type; when no offer is active (at/after OFFER_ENDS_AT), none qualify.
-  const serviceEligible = input.firstCleaningEligible
-    ? isServiceEligibleForFirstCleaningOffer(input.asOf, input.cleaningType)
-    : false;
-  const activeFirstCleaningOfferPercent = serviceEligible && activeOffer ? activeOffer.percent : null;
+  // Locked percent (booking revised-estimate path) wins over the live asOf
+  // lookup so checkout never fabricates a canonical mid-phase date just to
+  // make the engine apply a saved offer. `null` locks "no offer."
+  let activeFirstCleaningOfferPercent: number | null;
+  if (input.lockedFirstCleaningOfferPercent !== undefined) {
+    activeFirstCleaningOfferPercent =
+      input.firstCleaningEligible && input.lockedFirstCleaningOfferPercent !== null
+        ? input.lockedFirstCleaningOfferPercent
+        : null;
+  } else {
+    const activeOffer = input.firstCleaningEligible ? getActiveFirstCleaningOffer(input.asOf) : null;
+    // Service-type eligibility: all active offer phases apply to every cleaning
+    // type; when no offer is active (at/after OFFER_ENDS_AT), none qualify.
+    const serviceEligible = input.firstCleaningEligible
+      ? isServiceEligibleForFirstCleaningOffer(input.asOf, input.cleaningType)
+      : false;
+    activeFirstCleaningOfferPercent = serviceEligible && activeOffer ? activeOffer.percent : null;
+  }
 
   const discountSelection = chooseCleaningServiceDiscount({
     cleaningSubtotal,
