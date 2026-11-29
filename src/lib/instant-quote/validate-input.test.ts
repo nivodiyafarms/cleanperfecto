@@ -101,6 +101,18 @@ describe("validateInstantQuoteInput", () => {
     ).toBe(false);
   });
 
+  it("accepts sofa_cleaning with 3+ seats and rejects 1–2 seat quantities", () => {
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] })).valid
+    ).toBe(true);
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 1 }] })).valid
+    ).toBe(false);
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 2 }] })).valid
+    ).toBe(false);
+  });
+
   it("accepts phone-only contact", () => {
     const result = validateInstantQuoteInput(validRawInput({ email: undefined }));
     expect(result.valid).toBe(true);

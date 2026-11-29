@@ -6,6 +6,8 @@ import {
   COMPLETE_MOVE_PACKAGE_ADD_ONS,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
   QUANTIFIED_ADD_ON_CATALOG,
+  SOFA_CLEANING_DETAIL_COPY,
+  quantifiedAddOnMinQuantity,
 } from "@/lib/pricing/add-ons";
 import {
   ALGAE_MILDEW_CONFIG,
@@ -471,7 +473,7 @@ export default function CustomizeSection({ formState, onSelectionChange }: Custo
           <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount} each`}
+              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount!} each`}
               quantity={quantifiedQuantity(selection, "interior_window_detailing")}
               onChange={(qty) =>
                 updateSelection((prev) => setQuantifiedQuantity(prev, "interior_window_detailing", qty))
@@ -479,12 +481,20 @@ export default function CustomizeSection({ formState, onSelectionChange }: Custo
             />
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount} each`}
+              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount!} each`}
               quantity={quantifiedQuantity(selection, "exterior_window_cleaning")}
               onChange={(qty) =>
                 updateSelection((prev) => setQuantifiedQuantity(prev, "exterior_window_cleaning", qty))
               }
               helperText={EXTERIOR_WINDOW_CUSTOMER_NOTE}
+            />
+            <QuantityStepper
+              label={QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.label}
+              priceLabel="from $39 · 3+ seats"
+              quantity={quantifiedQuantity(selection, "sofa_cleaning")}
+              min={quantifiedAddOnMinQuantity(QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning)}
+              onChange={(qty) => updateSelection((prev) => setQuantifiedQuantity(prev, "sofa_cleaning", qty))}
+              helperText={SOFA_CLEANING_DETAIL_COPY}
             />
           </div>
         </div>
@@ -646,11 +656,16 @@ function carsToId(cars: number | undefined): "1" | "2" | "3" | "custom" | null {
   return "custom";
 }
 
+/**
+ * Quantity control for quantified add-ons. When `min` is set (sofa seats ≥ 3),
+ * the stepper jumps 0 ↔ min so 1–2 are never offered as priced options.
+ */
 function QuantityStepper({
   label,
   priceLabel,
   quantity,
   onChange,
+  min = 1,
   max,
   helperText,
 }: {
@@ -658,20 +673,38 @@ function QuantityStepper({
   priceLabel: string;
   quantity: number;
   onChange: (quantity: number) => void;
+  min?: number;
   max?: number;
   helperText?: string;
 }) {
+  function decrease() {
+    if (quantity <= min) {
+      onChange(0);
+      return;
+    }
+    onChange(quantity - 1);
+  }
+
+  function increase() {
+    if (quantity === 0) {
+      onChange(min);
+      return;
+    }
+    const next = quantity + 1;
+    onChange(max !== undefined ? Math.min(max, next) : next);
+  }
+
   return (
     <div className="rounded-2xl border border-border bg-white px-4 py-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-medium text-foreground">
           {label} {priceLabel && <span className="text-xs font-normal text-muted">({priceLabel})</span>}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             aria-label={`Decrease ${label}`}
-            onClick={() => onChange(Math.max(0, quantity - 1))}
+            onClick={decrease}
             className="flex h-7 w-7 items-center justify-center rounded-full border border-border text-foreground hover:border-secondary/50"
           >
             −
@@ -681,7 +714,7 @@ function QuantityStepper({
             type="button"
             aria-label={`Increase ${label}`}
             disabled={max !== undefined && quantity >= max}
-            onClick={() => onChange(quantity + 1)}
+            onClick={increase}
             className="flex h-7 w-7 items-center justify-center rounded-full border border-border text-foreground hover:border-secondary/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             +

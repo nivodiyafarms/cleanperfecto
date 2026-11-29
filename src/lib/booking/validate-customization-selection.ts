@@ -1,4 +1,8 @@
-import { ADD_ON_CATALOG, QUANTIFIED_ADD_ON_CATALOG } from "@/lib/pricing/add-ons";
+import {
+  ADD_ON_CATALOG,
+  QUANTIFIED_ADD_ON_CATALOG,
+  quantifiedAddOnMinQuantity,
+} from "@/lib/pricing/add-ons";
 import type {
   AddOnId,
   AlgaeMildewTreatmentSize,
@@ -85,12 +89,22 @@ export function validateQuantifiedAddOns(raw: unknown): QuantifiedAddOnSelection
     if (typeof entry !== "object" || entry === null) continue;
     const { id, quantity } = entry as Record<string, unknown>;
     if (typeof id !== "string" || !KNOWN_QUANTIFIED_ADD_ON_IDS.has(id as QuantifiedAddOnId)) continue;
-    if (seen.has(id as QuantifiedAddOnId)) continue;
-    if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity <= 0 || quantity > MAX_QUANTIFIED_QUANTITY) {
+    const quantifiedId = id as QuantifiedAddOnId;
+    if (seen.has(quantifiedId)) continue;
+    if (
+      typeof quantity !== "number" ||
+      !Number.isInteger(quantity) ||
+      quantity <= 0 ||
+      quantity > MAX_QUANTIFIED_QUANTITY
+    ) {
       continue;
     }
-    seen.add(id as QuantifiedAddOnId);
-    result.push({ id: id as QuantifiedAddOnId, quantity });
+    // Drop below-minimum quantities (e.g. 1–2 seat sofas) rather than inventing a price.
+    if (quantity < quantifiedAddOnMinQuantity(QUANTIFIED_ADD_ON_CATALOG[quantifiedId])) {
+      continue;
+    }
+    seen.add(quantifiedId);
+    result.push({ id: quantifiedId, quantity });
   }
 
   return result.length > 0 ? result : undefined;

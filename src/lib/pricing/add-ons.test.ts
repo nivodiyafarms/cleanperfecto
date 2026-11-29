@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { classifyAddOns, classifyQuantifiedAddOns, splitCompletePackageAddOns } from "./add-ons";
+import {
+  classifyAddOns,
+  classifyQuantifiedAddOns,
+  QUANTIFIED_ADD_ON_CATALOG,
+  quantifiedAddOnAmount,
+  quantifiedAddOnMinQuantity,
+  splitCompletePackageAddOns,
+} from "./add-ons";
 
 describe("classifyAddOns", () => {
   it("prices Oven Interior at the approved fixed $30", () => {
@@ -160,5 +167,50 @@ describe("classifyQuantifiedAddOns", () => {
     ]);
     expect(result.priced).toEqual([]);
     expect(result.pricedTotal).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sofa / couch cleaning — $39 for 3 seats, +$20 per additional seat.
+// 1–2 seats are never priced (no invented amount).
+// ---------------------------------------------------------------------------
+
+describe("sofa_cleaning quantified add-on", () => {
+  const sofa = QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning;
+
+  it("requires a minimum of 3 seats", () => {
+    expect(quantifiedAddOnMinQuantity(sofa)).toBe(3);
+  });
+
+  it("prices 3 seats at $39, 4 at $59, and 5 at $79", () => {
+    expect(quantifiedAddOnAmount(sofa, 3)).toBe(39);
+    expect(quantifiedAddOnAmount(sofa, 4)).toBe(59);
+    expect(quantifiedAddOnAmount(sofa, 5)).toBe(79);
+  });
+
+  it("refuses to invent a price for 1-seat or 2-seat sofas", () => {
+    expect(quantifiedAddOnAmount(sofa, 1)).toBeNull();
+    expect(quantifiedAddOnAmount(sofa, 2)).toBeNull();
+    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }])).toEqual({
+      priced: [],
+      pricedTotal: 0,
+    });
+    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 2 }])).toEqual({
+      priced: [],
+      pricedTotal: 0,
+    });
+  });
+
+  it("ignores non-integer seat counts rather than inventing an amount", () => {
+    expect(quantifiedAddOnAmount(sofa, 3.5)).toBeNull();
+    expect(classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 3.5 }]).priced).toEqual([]);
+  });
+
+  it("classifies a valid sofa selection with the server-authored amount", () => {
+    const result = classifyQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 4 }]);
+    expect(result.priced).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 4, amount: 59 },
+    ]);
+    expect(result.pricedTotal).toBe(59);
   });
 });

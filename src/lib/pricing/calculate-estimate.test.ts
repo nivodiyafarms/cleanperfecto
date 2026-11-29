@@ -296,6 +296,36 @@ describe("first-cleaning offer integration", () => {
     expect(result.firstCleaningDiscount).toBeCloseTo(129 * 0.3);
     expect(result.preDiscountTotal).toBeCloseTo(129 + 12.9 + 15 + 30);
   });
+
+  it("does not reduce sofa/couch cleaning by the first-cleaning percent discount", () => {
+    const withoutSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "1br_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-08-15T12:00:00-05:00"),
+      }),
+      TEST_OVERRIDES
+    );
+    const withSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "1br_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-08-15T12:00:00-05:00"),
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withSofa.quantifiedAddOns).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 39 },
+    ]);
+    expect(withSofa.quantifiedAddOnsTotal).toBe(39);
+    expect(withSofa.firstCleaningDiscount).toBe(withoutSofa.firstCleaningDiscount);
+    expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 39);
+  });
 });
 
 // ---------------------------------------------------------------------------

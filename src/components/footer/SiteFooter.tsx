@@ -73,6 +73,9 @@ export default function SiteFooter() {
         <Link href="/rewards" className="inline-flex min-h-11 items-center text-sm text-background/70 transition-colors hover:text-background">
           Offers & Rewards
         </Link>
+        <Link href="/add-ons" className="inline-flex min-h-11 items-center text-sm text-background/70 transition-colors hover:text-background">
+          Add-ons
+        </Link>
       </nav>
 
       <p className="mx-auto mt-4 max-w-7xl text-sm text-background/50">

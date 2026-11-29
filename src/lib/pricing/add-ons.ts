@@ -165,10 +165,25 @@ export function classifyAddOns(addOnIds: AddOnId[]): AddOnClassification {
 // into the boolean AddOnId model.
 // ---------------------------------------------------------------------------
 
+/**
+ * Flat per-unit pricing (windows) or base-plus-extra (sofa seats). Exactly one
+ * of `perUnitAmount` or `basePlusExtra` is set per catalog entry.
+ */
 export interface QuantifiedAddOnDefinition {
   id: QuantifiedAddOnId;
   label: string;
-  perUnitAmount: number;
+  /** Flat dollars per unit (e.g. $10 per window pane). */
+  perUnitAmount?: number;
+  /**
+   * Base dollars for `minQuantity` units, plus `extraUnitAmount` for each unit
+   * above that floor. Quantities below `minQuantity` are never priced — no
+   * invented dollar amount for undersized selections (e.g. 1–2 seat sofas).
+   */
+  basePlusExtra?: {
+    minQuantity: number;
+    baseAmount: number;
+    extraUnitAmount: number;
+  };
 }
 
 export const QUANTIFIED_ADD_ON_CATALOG: Record<QuantifiedAddOnId, QuantifiedAddOnDefinition> = {
@@ -182,10 +197,56 @@ export const QUANTIFIED_ADD_ON_CATALOG: Record<QuantifiedAddOnId, QuantifiedAddO
     label: "Exterior Window Cleaning",
     perUnitAmount: 10,
   },
+  sofa_cleaning: {
+    id: "sofa_cleaning",
+    label: "Sofa / Couch Cleaning",
+    basePlusExtra: {
+      minQuantity: 3,
+      baseAmount: 39,
+      extraUnitAmount: 20,
+    },
+  },
 };
 
 /** Approved customer wording for exterior window cleaning — CleanPerfecto has equipment for higher windows too, so this must not imply ground-level-only. */
 export const EXTERIOR_WINDOW_CUSTOMER_NOTE = "Safely reachable windows only.";
+
+/** Owner-approved public short line for sofa/couch cleaning (homepage / marketing). */
+export const SOFA_CLEANING_PUBLIC_SHORT_LINE = "Starting at $39 - 3 seater sofa";
+
+/** Owner-approved detail copy for the dedicated Add-ons page. */
+export const SOFA_CLEANING_DETAIL_COPY =
+  "3-seater sofa cleaning — $39. Additional seats: $20 each.";
+
+/** Minimum positive integer quantity that can be priced for a quantified add-on (1 for flat per-unit; catalog min for base-plus-extra). */
+export function quantifiedAddOnMinQuantity(definition: QuantifiedAddOnDefinition): number {
+  return definition.basePlusExtra?.minQuantity ?? 1;
+}
+
+/**
+ * Server-authoritative amount for a quantity. Returns null when the quantity
+ * is not a positive integer, falls below a base-plus-extra minimum, or the
+ * definition has no pricing mode — never invents a dollar amount.
+ */
+export function quantifiedAddOnAmount(
+  definition: QuantifiedAddOnDefinition,
+  quantity: number
+): number | null {
+  if (!Number.isInteger(quantity) || quantity <= 0) {
+    return null;
+  }
+  if (definition.basePlusExtra) {
+    const { minQuantity, baseAmount, extraUnitAmount } = definition.basePlusExtra;
+    if (quantity < minQuantity) {
+      return null;
+    }
+    return baseAmount + (quantity - minQuantity) * extraUnitAmount;
+  }
+  if (definition.perUnitAmount !== undefined) {
+    return quantity * definition.perUnitAmount;
+  }
+  return null;
+}
 
 export interface QuantifiedAddOnClassification {
   priced: QuantifiedAddOnResult[];
@@ -194,8 +255,9 @@ export interface QuantifiedAddOnClassification {
 
 /**
  * Deduplicates by id (summing quantities) so the same add-on submitted twice
- * accumulates rather than silently overwriting. A non-positive or
- * non-integer quantity contributes nothing rather than an invented amount.
+ * accumulates rather than silently overwriting. A non-positive,
+ * non-integer, or below-minimum quantity contributes nothing rather than an
+ * invented amount.
  */
 export function classifyQuantifiedAddOns(
   selections: QuantifiedAddOnSelection[] | undefined
@@ -215,7 +277,11 @@ export function classifyQuantifiedAddOns(
   const priced: QuantifiedAddOnResult[] = [];
   for (const [id, quantity] of quantitiesById) {
     const definition = QUANTIFIED_ADD_ON_CATALOG[id];
-    priced.push({ id, label: definition.label, quantity, amount: quantity * definition.perUnitAmount });
+    const amount = quantifiedAddOnAmount(definition, quantity);
+    if (amount === null) {
+      continue;
+    }
+    priced.push({ id, label: definition.label, quantity, amount });
   }
 
   const pricedTotal = priced.reduce((sum, item) => sum + item.amount, 0);

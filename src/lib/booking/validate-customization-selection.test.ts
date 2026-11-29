@@ -138,4 +138,12 @@ describe("validateQuantifiedAddOns", () => {
     expect(validateQuantifiedAddOns({ id: "interior_window_detailing", quantity: 2 })).toBeUndefined();
     expect(validateQuantifiedAddOns(null)).toBeUndefined();
   });
+
+  it("accepts sofa_cleaning with 3+ seats and drops 1–2 seat quantities without inventing a price", () => {
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 4 }])).toEqual([
+      { id: "sofa_cleaning", quantity: 4 },
+    ]);
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }])).toBeUndefined();
+    expect(validateQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 2 }])).toBeUndefined();
+  });
 });

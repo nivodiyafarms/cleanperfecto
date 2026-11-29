@@ -3,6 +3,7 @@ import {
   ADD_ON_CATALOG,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
   QUANTIFIED_ADD_ON_CATALOG,
+  SOFA_CLEANING_PUBLIC_SHORT_LINE,
 } from "@/lib/pricing/add-ons";
 import { SPECIAL_ROOM_CONFIG, SPECIAL_ROOM_LABELS } from "@/lib/pricing/room-adjustments";
 import {
@@ -64,7 +65,7 @@ const QUANTIFIED_WINDOW_ADD_ONS = (["interior_window_detailing", "exterior_windo
   const def = QUANTIFIED_ADD_ON_CATALOG[id];
   return {
     label: def.label,
-    price: `$${def.perUnitAmount} each`,
+    price: `$${def.perUnitAmount!} each`,
     note: id === "exterior_window_cleaning" ? EXTERIOR_WINDOW_CUSTOMER_NOTE : undefined,
   };
 });
@@ -160,7 +161,11 @@ export default function StartingPrices() {
             Additional Services &amp; Add-Ons
           </h3>
           <p className="mt-2 text-sm text-muted">
-            Every optional service available when you request a quote — add what your space needs.
+            Every optional service available when you request a quote — add what your space needs.{" "}
+            <Link href="/add-ons" className="font-medium text-secondary underline-offset-2 hover:underline">
+              View the full Add-ons page
+            </Link>
+            .
           </p>
         </div>
 
@@ -198,7 +203,15 @@ export default function StartingPrices() {
                   {addOn.note ? <p className="mt-0.5 text-xs text-muted">{addOn.note}</p> : null}
                 </li>
               ))}
+              <li>
+                <span className="font-medium text-foreground">{SOFA_CLEANING_PUBLIC_SHORT_LINE}</span>
+              </li>
             </ul>
+            <p className="mt-4 text-xs text-muted">
+              <Link href="/add-ons" className="font-medium text-secondary underline-offset-2 hover:underline">
+                See all add-ons
+              </Link>
+            </p>
           </div>
 
           <div className="mb-6 break-inside-avoid rounded-3xl border border-border bg-white p-6">

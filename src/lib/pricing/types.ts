@@ -80,12 +80,15 @@ export type AddOnId =
   | "additional_interior_window_detailing"
   | "boxing_packing";
 
-/** Priced per unit (e.g. per pane) rather than as a flat presence/absence charge — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
-export type QuantifiedAddOnId = "interior_window_detailing" | "exterior_window_cleaning";
+/** Priced per unit (e.g. per pane) or via a base-plus-extra seat formula — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
+export type QuantifiedAddOnId =
+  | "interior_window_detailing"
+  | "exterior_window_cleaning"
+  | "sofa_cleaning";
 
 export interface QuantifiedAddOnSelection {
   id: QuantifiedAddOnId;
-  /** Count of units (e.g. windows). Must be a positive integer. */
+  /** Count of units (e.g. windows or sofa seats). Must be a positive integer; sofa_cleaning requires ≥ 3. */
   quantity: number;
 }
 
