@@ -194,8 +194,8 @@ export function calculateEstimate(
     (basePrice + roomAdjustments + specialRoomChargesTotal) * squareFootageMultiplier * conditionMultiplier;
 
   const activeOffer = input.firstCleaningEligible ? getActiveFirstCleaningOffer(input.asOf) : null;
-  // Service-type eligibility: after the Dec 1 cutoff, only Deep Cleaning qualifies
-  // for the first-cleaning offer; Standard/Move get no first-cleaning discount.
+  // Service-type eligibility: all active offer phases apply to every cleaning
+  // type; when no offer is active (at/after OFFER_ENDS_AT), none qualify.
   const serviceEligible = input.firstCleaningEligible
     ? isServiceEligibleForFirstCleaningOffer(input.asOf, input.cleaningType)
     : false;

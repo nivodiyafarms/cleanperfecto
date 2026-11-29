@@ -26,12 +26,13 @@ type SubmitError = { stage: "validation"; errors: string[] } | { stage: "failed"
 const GENERIC_ERROR_MESSAGE = `We couldn't calculate your estimate right now. Please try again or contact CleanPerfecto at ${SITE_CONTACT.phoneDisplay}.`;
 
 interface QuoteWizardProps {
-  /** Server-rendered instant, seeds the first-cleaning offer badge so hydration never mismatches (same pattern as Hero.tsx). */
-  nowIso: string;
   initialReferralCode?: string;
 }
 
-export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteWizardProps) {
+export default function QuoteWizard({ initialReferralCode = "" }: QuoteWizardProps) {
+  // Seed from the server/client clock at render time only — never from
+  // request query params. Same pattern as Hero.tsx.
+  const nowIso = new Date().toISOString();
   const [phase, setPhase] = useState<WizardPhase>("step1");
   const [formState, setFormState] = useState<WizardFormState>({
     ...DEFAULT_WIZARD_FORM_STATE,

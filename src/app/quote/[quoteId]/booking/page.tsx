@@ -7,6 +7,7 @@ import {
   type CustomizationSelectionSearchParams,
 } from "@/lib/booking/customization-selection-params";
 import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
+import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
@@ -79,6 +80,9 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     repo
   );
 
+  // Freeze offer evaluation to the quote's issue-time asOf from
+  // pricing_snapshot.input — never wall-clock now — so displayed options
+  // match what checkout will charge.
   const options = buildBookingPricingOptions({
     baseInput: quote.baseInput,
     firstCleaningEligible: eligibility.eligible,
@@ -87,7 +91,7 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     movePackageLevel,
     outdoorSelection,
     quantifiedAddOns,
-    asOf: new Date(),
+    asOf: resolveQuoteOfferAsOf(quote.baseInput),
   });
   const achPackageOptions = buildAchPackageOptions(options.packages);
 

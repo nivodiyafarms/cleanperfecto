@@ -15,6 +15,7 @@ import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-sc
 import { CANCELLATION_POLICY_VERSION, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
+import { resolveQuoteOfferAsOf } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { createSetupCheckoutSession } from "./stripe/checkout-sessions";
 import { getStripeClient } from "./stripe/client";
@@ -79,7 +80,11 @@ export async function createNormalBookingCheckout(
     // PAYMENT_MODE never leaves a half-created booking order behind.
     assertCanCreateStripeSetup();
 
-    const asOf = new Date();
+    // Wall-clock for audit timestamps only. Offer/pricing asOf is the
+    // quote's frozen issue time from pricing_snapshot.input — never now —
+    // so a November 25% quote keeps 25% if booked in December.
+    const bookedAt = new Date();
+    const offerAsOf = resolveQuoteOfferAsOf(quote.baseInput);
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -102,7 +107,7 @@ export async function createNormalBookingCheckout(
       quantifiedAddOns,
       visitAddOns: undefined,
       firstCleaningEligible: eligibility.eligible,
-      asOf,
+      asOf: offerAsOf,
     };
     const result = calculateEstimate(calculationInput);
 
@@ -147,7 +152,7 @@ export async function createNormalBookingCheckout(
       cleaningType: quote.cleaningType,
       frequency: raw.frequency,
       visitCount: 1,
-      paymentAuthorizationAcceptedAt: asOf.toISOString(),
+      paymentAuthorizationAcceptedAt: bookedAt.toISOString(),
       pricingVersion: result.pricingVersion,
       pricingSnapshot: { input: calculationInput, result },
       // The customer-facing residential booking price is the post-discount

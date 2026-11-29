@@ -78,12 +78,13 @@ export default function TermsPage() {
           address).
         </p>
         <p>
-          The specific percentage and eligible cleaning types depend on when you book. Offers shown at the time of your quote are the offers that apply to that quote. First-cleaning
-          offers do not stack with prepaid-package pricing — they are separate discount programs. Referral rewards are a separate program and may apply alongside first-cleaning
-          offers where stated.
+          Offer applies to eligible quotes issued during the promotion. Previously issued quotes retain their stated terms. The percentage depends on the quote issue date (not the
+          cleaning date). First-cleaning offers do not stack with prepaid-package pricing — they are separate discount programs. Referral rewards are a separate program and may apply
+          alongside first-cleaning offers where stated.
         </p>
         <p>Through November 30, 2026: up to 25% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.</p>
-        <p>Starting December 1, 2026: 20% off your first cleaning when you choose Deep Cleaning. Standard and Move-In/Move-Out cleaning types are not eligible for a first-cleaning discount after this date.</p>
+        <p>December 1, 2026 through December 31, 2026: up to 20% off your first cleaning. Applies to Standard, Deep, and Move-In/Move-Out cleaning types.</p>
+        <p>Starting January 1, 2027: no first-cleaning offer. Regular recurring savings remain available where they apply.</p>
       </LegalSection>
 
       <LegalSection id="referral-rewards" title="Referral rewards">

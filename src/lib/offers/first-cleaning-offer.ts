@@ -8,8 +8,8 @@ import type { CleaningType } from "@/lib/pricing/types";
 
 export const LAUNCH_OFFER_PERCENT = 30;
 export const STANDARD_OFFER_PERCENT = 25;
-/** After OFFER_SWITCH_AT: 20% first-cleaning discount for Deep Cleaning only. */
-export const DEEP_ONLY_OFFER_PERCENT = 20;
+/** Dec 1, 2026 through Dec 31, 2026: 20% first-cleaning discount for all cleaning types. */
+export const DECEMBER_OFFER_PERCENT = 20;
 export const OFFER_TIMEZONE = "America/Chicago";
 
 function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
@@ -74,29 +74,36 @@ export const LAUNCH_OFFER_ENDS_AT = zonedTimeToUtc(2026, 8, 31, 23, 59, 59, 999,
 
 /**
  * December 1, 2026, 00:00:00.000 AM America/Chicago — the instant the standard
- * 25%-all-types offer switches to the new 20%-deep-only offer. Before this
+ * 25%-all-types offer switches to the December 20%-all-types offer. Before this
  * instant, eligible customers see 25% off all cleaning types (standard, deep,
- * move) with a countdown to Nov 30. At/after this instant, only Deep Cleaning
- * gets 20% off, and Standard/Move-In-Out get no first-cleaning discount.
+ * move) with a countdown to Nov 30. At/after this instant (and before
+ * OFFER_ENDS_AT), all types get 20% off with a countdown to Dec 31.
  */
 export const OFFER_SWITCH_AT = zonedTimeToUtc(2026, 12, 1, 0, 0, 0, 0, OFFER_TIMEZONE);
 
-export type FirstCleaningOfferType = "launch" | "standard" | "deep_only";
+/**
+ * January 1, 2027, 00:00:00.000 AM America/Chicago — exclusive end of the
+ * December 20% first-cleaning offer. At/after this instant there is no
+ * first-cleaning offer (recurring savings are unchanged).
+ */
+export const OFFER_ENDS_AT = zonedTimeToUtc(2027, 1, 1, 0, 0, 0, 0, OFFER_TIMEZONE);
+
+export type FirstCleaningOfferType = "launch" | "standard" | "december";
 
 /** Which service types are eligible for the first-cleaning discount. */
-export type EligibleServices = "all" | "deep_only";
+export type EligibleServices = "all";
 
 export interface ActiveFirstCleaningOffer {
   percent: number;
   offerType: FirstCleaningOfferType;
   isLaunchActive: boolean;
   showCountdown: boolean;
-  /** ISO instant the offer expires at, or null when the offer has no scheduled end. */
-  expiresAt: string | null;
+  /** ISO instant the offer expires at (countdown target). */
+  expiresAt: string;
   offerVersion: string;
   /**
    * Which cleaning types are eligible for the first-cleaning discount.
-   * "all" = standard, deep, and move; "deep_only" = only deep cleaning.
+   * All active phases use "all" (standard, deep, and move).
    */
   eligibleServices: EligibleServices;
 }
@@ -121,41 +128,51 @@ const STANDARD_OFFER: ActiveFirstCleaningOffer = {
   eligibleServices: "all",
 };
 
-const DEEP_ONLY_OFFER: ActiveFirstCleaningOffer = {
-  percent: DEEP_ONLY_OFFER_PERCENT,
-  offerType: "deep_only",
+const DECEMBER_OFFER: ActiveFirstCleaningOffer = {
+  percent: DECEMBER_OFFER_PERCENT,
+  offerType: "december",
   isLaunchActive: false,
-  showCountdown: false,
-  expiresAt: null,
-  offerVersion: "first-cleaning-deep-only-2026-12",
-  eligibleServices: "deep_only",
+  showCountdown: true,
+  expiresAt: OFFER_ENDS_AT.toISOString(),
+  offerVersion: "first-cleaning-december-2026-12",
+  eligibleServices: "all",
 };
 
-/** Determines the active first-cleaning offer for a given instant. Pure and deterministic — pass a frozen/mocked `now` in tests. */
-export function getActiveFirstCleaningOffer(now: Date): ActiveFirstCleaningOffer {
+/**
+ * Determines the active first-cleaning offer for a given instant.
+ * Pure and deterministic — pass a frozen/mocked `now` in tests.
+ * Returns null when no first-cleaning offer is active (at/after OFFER_ENDS_AT).
+ */
+export function getActiveFirstCleaningOffer(now: Date): ActiveFirstCleaningOffer | null {
   if (now.getTime() <= LAUNCH_OFFER_ENDS_AT.getTime()) {
     return LAUNCH_OFFER;
   }
   if (now.getTime() < OFFER_SWITCH_AT.getTime()) {
     return STANDARD_OFFER;
   }
-  return DEEP_ONLY_OFFER;
+  if (now.getTime() < OFFER_ENDS_AT.getTime()) {
+    return DECEMBER_OFFER;
+  }
+  return null;
 }
 
 /**
  * Determines whether the given cleaning type is eligible for the first-cleaning
- * offer at the specified instant. After OFFER_SWITCH_AT, only Deep Cleaning
- * qualifies; before that, all types (standard, deep, move) are eligible.
+ * offer at the specified instant. All active offer phases apply to every
+ * cleaning type (standard, deep, move). When no offer is active, none are eligible.
  */
 export function isServiceEligibleForFirstCleaningOffer(
   now: Date,
   cleaningType: CleaningType
 ): boolean {
   const offer = getActiveFirstCleaningOffer(now);
-  if (offer.eligibleServices === "all") {
-    return true;
+  if (!offer) {
+    return false;
   }
-  return cleaningType === "deep";
+  // Keep the cleaningType parameter for call-site stability / future restrictions;
+  // all current phases treat every type the same.
+  void cleaningType;
+  return offer.eligibleServices === "all";
 }
 
 export interface CountdownParts {
@@ -180,37 +197,4 @@ export function getCountdownParts(now: Date, expiresAt: string): CountdownParts 
 export function formatCountdown(parts: CountdownParts): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${parts.days}d ${pad(parts.hours)}h ${pad(parts.minutes)}m ${pad(parts.seconds)}s remaining`;
-}
-
-/**
- * Preview-only time override for testing the offer switch. Returns a Date
- * object to use as "now" for offer calculations. In production (or when no
- * override is requested), returns the real current time. In Vercel Preview
- * environments, accepts a `?offer_time_override` query parameter with an ISO
- * timestamp to simulate a specific instant.
- *
- * SECURITY: This is intentionally gated by VERCEL_ENV !== "production", so
- * it is impossible to use in production — the query parameter is completely
- * ignored. Even in Preview, this only affects offer display/pricing, never
- * stored data or payment amounts (those use server timestamps).
- *
- * Usage: `?offer_time_override=2026-12-01T06:00:00Z` to simulate post-cutoff.
- */
-export function resolveOfferTime(overrideParam: string | null | undefined): Date {
-  const isPreview =
-    typeof process !== "undefined" &&
-    process.env.VERCEL_ENV === "preview";
-
-  if (!isPreview || !overrideParam) {
-    return new Date();
-  }
-
-  const parsed = new Date(overrideParam);
-  if (isNaN(parsed.getTime())) {
-    console.warn(`[first-cleaning-offer] Invalid offer_time_override: ${overrideParam}, using real time`);
-    return new Date();
-  }
-
-  console.info(`[first-cleaning-offer] PREVIEW TIME OVERRIDE: ${parsed.toISOString()}`);
-  return parsed;
 }

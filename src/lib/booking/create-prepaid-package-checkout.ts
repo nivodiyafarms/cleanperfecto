@@ -16,6 +16,7 @@ import { CANCELLATION_POLICY_VERSION, PREPAID_PAYMENT_AUTHORIZATION_COPY, format
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
 import { PREPAID_FREQUENCY_LABELS } from "./labels";
+import { resolveQuoteOfferAsOf } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
 import { createPrepaidAchCheckoutSession, createPrepaidCardCheckoutSession } from "./stripe/checkout-sessions";
@@ -68,7 +69,10 @@ export async function createPrepaidPackageCheckout(
     // checked before any state mutation below.
     assertCanCreateStripeCharge();
 
-    const asOf = new Date();
+    // Wall-clock for audit timestamps only. Offer/pricing asOf is the
+    // quote's frozen issue time from pricing_snapshot.input — never now.
+    const bookedAt = new Date();
+    const offerAsOf = resolveQuoteOfferAsOf(quote.baseInput);
 
     const eligibility = await checkFirstCleaningEligibility(
       {
@@ -87,7 +91,7 @@ export async function createPrepaidPackageCheckout(
       addOnIds: [],
       visitAddOns: undefined,
       firstCleaningEligible: eligibility.eligible,
-      asOf,
+      asOf: offerAsOf,
     };
     const result = calculateEstimate(calculationInput);
 
@@ -139,7 +143,7 @@ export async function createPrepaidPackageCheckout(
       // constraint (booking_orders_payment_authorization_required_for_normal)
       // only requires this to be non-null for a normal booking; it never
       // forbade a prepaid row from also carrying a real value.
-      paymentAuthorizationAcceptedAt: asOf.toISOString(),
+      paymentAuthorizationAcceptedAt: bookedAt.toISOString(),
       pricingVersion: result.pricingVersion,
       pricingSnapshot: { input: calculationInput, result },
       calculatedTotal: result.calculatedTotal,

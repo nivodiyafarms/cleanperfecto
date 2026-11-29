@@ -69,13 +69,10 @@ const BENEFITS: { icon: ReactNode; title: string; supporting: string }[] = [
   },
 ];
 
-interface HeroProps {
-  /** Server-rendered instant (ISO string) used to seed the first-cleaning offer badge. Accepts a Preview-only time override for testing. */
-  nowIso?: string;
-}
-
-export default function Hero({ nowIso }: HeroProps) {
-  const resolvedNowIso = nowIso ?? new Date().toISOString();
+export default function Hero() {
+  // Seed from the server clock at render time only — never from request
+  // query params. The badge then ticks client-side against Date.now().
+  const nowIso = new Date().toISOString();
   return (
     <section
       id="hero"
@@ -85,7 +82,7 @@ export default function Hero({ nowIso }: HeroProps) {
 
       <div className="relative mx-auto w-full max-w-7xl">
         <div className="max-w-xl text-left">
-          <FirstCleaningOfferBadge nowIso={resolvedNowIso} />
+          <FirstCleaningOfferBadge nowIso={nowIso} />
 
           <p className="mt-3 text-sm text-white/85">
             <Link href={REWARDS_PAGE_HREF} className="underline-offset-2 hover:underline">

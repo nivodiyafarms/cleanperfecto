@@ -8,9 +8,9 @@ export interface DiscountProgramInput {
   visitCount: number;
   /**
    * Null when the customer is not first-cleaning eligible (e.g. returning
-   * customer), OR when the cleaning type itself is not eligible for the
-   * current offer (e.g. Standard/Move after the Dec 1 deep-only cutoff).
-   * The caller resolves service-type eligibility before passing this in.
+   * customer), when no first-cleaning offer is active at the evaluation
+   * instant, or when the cleaning type itself is not eligible. The caller
+   * resolves service-type eligibility before passing this in.
    */
   activeFirstCleaningOfferPercent: number | null;
   /** The cleaning type being priced — passed through for reference but not directly used in discount selection (service-type eligibility is pre-resolved into activeFirstCleaningOfferPercent). */
@@ -33,11 +33,11 @@ export interface DiscountProgramResult {
  * additional 10% package discount (owner-approved 2026-08-19, was 20%;
  * sequential, not additive), and never the first-cleaning offer.
  *
- * Given the currently approved percentages (30%/25% first-cleaning vs a max
+ * Given the currently approved percentages (30%/25%/20% first-cleaning vs a max
  * 21% weekly recurring rate), the first-cleaning offer always wins in
- * practice — the "recurring wins" branch exists for correctness and is
- * exercised directly in discount-program.test.ts with synthetic percentages,
- * independent of the real production constants.
+ * practice while an offer is active — the "recurring wins" branch exists for
+ * correctness and is exercised directly in discount-program.test.ts with
+ * synthetic percentages, independent of the real production constants.
  */
 export function chooseCleaningServiceDiscount(input: DiscountProgramInput): DiscountProgramResult {
   const { cleaningSubtotal, frequency, isPrepaidPackage, visitCount, activeFirstCleaningOfferPercent } =

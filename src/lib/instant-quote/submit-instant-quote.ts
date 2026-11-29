@@ -22,7 +22,7 @@ import { validateInstantQuoteInput } from "./validate-input";
  * data store) so it's required, not optional; `asOf` is a deterministic
  * clock override that exists purely for tests — production callers omit it
  * and the server's real current time (`new Date()`) is used, which is what
- * getActiveFirstCleaningOffer bases the 30%/25% decision on. Neither field
+ * getActiveFirstCleaningOffer bases the 30%/25%/20%/none decision on. Neither field
  * is ever read from rawPublicInput — that type has no `asOf` and no
  * `entryChannel` field at all, so there is nothing for a malicious payload
  * to smuggle in even if it tried (see the security/trust tests).

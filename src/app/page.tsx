@@ -14,27 +14,20 @@ import PropertySpecializations from "@/components/sections/PropertySpecializatio
 import ServiceArea from "@/components/sections/ServiceArea";
 import QuoteSection from "@/components/sections/QuoteSection";
 import SiteFooter from "@/components/footer/SiteFooter";
-import { resolveOfferTime } from "@/lib/offers/first-cleaning-offer";
 
-// The first-cleaning offer badge transitions from 30% to 25% automatically
-// based on server time (src/lib/offers/first-cleaning-offer.ts). Real
-// visitors get this instantly client-side, but without periodic
-// regeneration a statically-cached page would keep serving build-time
-// offer copy to non-JS clients/crawlers past the deadline.
+// The first-cleaning offer badge transitions automatically based on server
+// time (src/lib/offers/first-cleaning-offer.ts). JS clients re-evaluate
+// every second client-side. Without periodic regeneration a statically
+// cached page would keep serving build-time offer copy to non-JS
+// clients/crawlers past a deadline for up to this revalidate window.
 export const revalidate = 3600;
 
-interface HomeProps {
-  searchParams: Promise<{ offer_time_override?: string }>;
-}
-
-export default async function Home({ searchParams }: HomeProps) {
-  const params = await searchParams;
-  const offerTime = resolveOfferTime(params.offer_time_override);
+export default function Home() {
   return (
     <SelectionProvider>
       <SiteNav />
       <main className="flex-1 pb-20 md:pb-0">
-        <Hero nowIso={offerTime.toISOString()} />
+        <Hero />
         <GoogleReviewsSection />
         <RealResultsSection />
         <CleaningServiceSelector />
