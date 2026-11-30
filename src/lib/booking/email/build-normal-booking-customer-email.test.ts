@@ -56,4 +56,21 @@ describe("normal booking emails", () => {
     expect(text).toMatch(/pending confirmation/i);
     expect(text.toLowerCase()).not.toContain("paid");
   });
+
+  it("customer and admin emails include booked sofa quantity and charged snapshot amount", () => {
+    const details = fakeDetails();
+    details.bookingOrder.pricingSnapshot = {
+      input: {} as never,
+      result: {
+        quantifiedAddOns: [
+          { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 },
+        ],
+      } as never,
+    };
+    const customer = buildNormalBookingCustomerEmail(details);
+    expect(customer.text).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
+    expect(customer.html).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
+    const admin = buildNormalBookingAdminEmail(details);
+    expect(admin.text).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
+  });
 });

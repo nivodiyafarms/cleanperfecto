@@ -29,12 +29,12 @@ export default function SiteFooter() {
           <ul className="mt-3 space-y-2">
             {SERVICES.map((service) => (
               <li key={service.id}>
-                <a
-                  href="#services"
+                <Link
+                  href="/#services"
                   className="text-sm text-background/70 transition-colors hover:text-background"
                 >
                   {service.name}
-                </a>
+                </Link>
               </li>
             ))}
           </ul>
@@ -72,6 +72,9 @@ export default function SiteFooter() {
         </Link>
         <Link href="/rewards" className="inline-flex min-h-11 items-center text-sm text-background/70 transition-colors hover:text-background">
           Offers & Rewards
+        </Link>
+        <Link href="/add-ons" className="inline-flex min-h-11 items-center text-sm text-background/70 transition-colors hover:text-background">
+          Add-ons
         </Link>
       </nav>
 

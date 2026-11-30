@@ -101,6 +101,34 @@ describe("validateInstantQuoteInput", () => {
     ).toBe(false);
   });
 
+  it("accepts sofa_cleaning at any positive integer seat count including 1 and 2", () => {
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 1 }] })).valid
+    ).toBe(true);
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 2 }] })).valid
+    ).toBe(true);
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] })).valid
+    ).toBe(true);
+  });
+
+  it("rejects duplicate sofa ids and quantities above the 1000 technical cap", () => {
+    expect(
+      validateInstantQuoteInput(
+        validRawInput({
+          quantifiedAddOns: [
+            { id: "sofa_cleaning", quantity: 2 },
+            { id: "sofa_cleaning", quantity: 4 },
+          ],
+        })
+      ).valid
+    ).toBe(false);
+    expect(
+      validateInstantQuoteInput(validRawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 1001 }] })).valid
+    ).toBe(false);
+  });
+
   it("accepts phone-only contact", () => {
     const result = validateInstantQuoteInput(validRawInput({ email: undefined }));
     expect(result.valid).toBe(true);

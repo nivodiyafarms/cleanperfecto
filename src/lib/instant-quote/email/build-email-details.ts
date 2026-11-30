@@ -1,3 +1,4 @@
+import type { QuantifiedAddOnResult } from "@/lib/pricing/types";
 import type { SubmitInstantQuoteResult } from "../submit-instant-quote";
 import type { InstantQuoteManualReviewReasonCode, InstantQuoteRawInput } from "../types";
 
@@ -33,6 +34,8 @@ export interface InstantQuoteEmailDetails {
   visitCount: number;
   addOnIds: InstantQuoteRawInput["addOnIds"];
   visitAddOns: InstantQuoteRawInput["visitAddOns"] | null;
+  /** Server-priced quantified extras from the estimate result — never re-priced in the email. */
+  quantifiedAddOns: QuantifiedAddOnResult[];
 
   preferredDate: string | null;
   message: string | null;
@@ -77,6 +80,7 @@ export function buildInstantQuoteEmailDetails(
     visitCount: rawInput.visitCount,
     addOnIds: rawInput.addOnIds,
     visitAddOns: rawInput.visitAddOns ?? null,
+    quantifiedAddOns: result.quantifiedAddOns ?? [],
 
     preferredDate: rawInput.preferredDate?.trim() || null,
     message: rawInput.message?.trim() || null,

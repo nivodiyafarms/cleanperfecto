@@ -1,5 +1,10 @@
 import { getActiveFirstCleaningOffer, isServiceEligibleForFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
-import { classifyAddOns, classifyQuantifiedAddOns, COMPLETE_MOVE_PACKAGE_ADD_ONS, splitCompletePackageAddOns } from "./add-ons";
+import {
+  classifyAddOns,
+  classifyQuantifiedAddOns,
+  COMPLETE_MOVE_PACKAGE_ADD_ONS,
+  splitCompletePackageAddOns,
+} from "./add-ons";
 import { BASE_PRICES, CONDITION_MULTIPLIERS, MINIMUM_SERVICE_TOTAL, MOVE_BASE_PRICE, PRICING_VERSION } from "./config";
 import { chooseCleaningServiceDiscount } from "./discount-program";
 import { buildEstimateRange } from "./estimate-range";
@@ -335,14 +340,13 @@ export function calculateEstimate(
     }
   }
 
-  // Like addOnIds, outdoor selections and quantified (per-unit) add-ons have
-  // no per-visit assignment mechanism today — they're a single top-level
-  // request field, so (matching addOnIds' own package-mode behavior) they
-  // only price a one-off/plain-recurring request, never a prepaid package
-  // (a one-time charge here must never be silently multiplied by visitCount).
-  const quantifiedClassification = isPackage
-    ? { priced: [], pricedTotal: 0 }
-    : classifyQuantifiedAddOns(input.quantifiedAddOns);
+  // Quantified (per-unit) add-ons from the quote — sofa seats and windows —
+  // are included on every prepaid-package visit at the same per-visit amount
+  // (never package-discounted). They enter preDiscountTotal / calculatedTotal
+  // so prepaidPackageTotal = rawCalculatedTotal × visitCount includes them.
+  // Classic flat addOnIds stay package-mode-only via visitAddOns above; outdoor
+  // selections still have no package assignment path and stay one-off-only.
+  const quantifiedClassification = classifyQuantifiedAddOns(input.quantifiedAddOns);
   const quantifiedAddOns = quantifiedClassification.priced;
   const quantifiedAddOnsTotal = quantifiedClassification.pricedTotal;
 

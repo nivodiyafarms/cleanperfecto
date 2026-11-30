@@ -644,6 +644,20 @@ describe("new hotfix selections survive persistence end-to-end", () => {
     expect(snapshot.result.quantifiedAddOnsTotal).toBe(40);
   });
 
+  it("sofa/couch cleaning survives into pricing_snapshot with the server-authored seat amount", async () => {
+    const repo = new FakeInstantQuoteRepository();
+    await submitInstantQuote(
+      rawInput({ quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 5 }] }),
+      deps({ repo })
+    );
+    const snapshot = repo.insertedRows[0].pricing_snapshot;
+    expect(snapshot.input.quantifiedAddOns).toEqual([{ id: "sofa_cleaning", quantity: 5 }]);
+    expect(snapshot.result.quantifiedAddOns).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 5, amount: 95 },
+    ]);
+    expect(snapshot.result.quantifiedAddOnsTotal).toBe(95);
+  });
+
   it("Complete package double-charge prevention survives end-to-end: includedByCompletePackage is persisted, not merely computed and discarded", async () => {
     const repo = new FakeInstantQuoteRepository();
     await submitInstantQuote(

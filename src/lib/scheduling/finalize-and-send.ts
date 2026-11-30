@@ -110,6 +110,8 @@ export async function finalizeAndSend(
   }
 
   const addOnIds = (existingPricing?.addOnIds ?? []) as AddOnId[];
+  // Preserve this-visit quantified selection from the existing snapshot
+  // (omit → estimateVisitPricing keeps snapshot / included defaults).
   let pricing = await estimateVisitPricing(repo, { serviceVisitId: input.serviceVisitId, addOnIds }, bookingRepo);
   // Captured BEFORE confirmVisitPricing (below) can overwrite it — see that
   // function's own repo method, which always sets

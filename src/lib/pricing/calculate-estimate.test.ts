@@ -330,6 +330,180 @@ describe("first-cleaning offer integration", () => {
     expect(result.firstCleaningDiscount).toBeCloseTo(129 * 0.3);
     expect(result.preDiscountTotal).toBeCloseTo(129 + 12.9 + 15 + 30);
   });
+
+  it("does not reduce sofa/couch cleaning by the first-cleaning percent discount", () => {
+    const withoutSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "1br_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-08-15T12:00:00-05:00"),
+      }),
+      TEST_OVERRIDES
+    );
+    const withSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "1br_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-08-15T12:00:00-05:00"),
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withSofa.quantifiedAddOns).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 },
+    ]);
+    expect(withSofa.quantifiedAddOnsTotal).toBe(57);
+    expect(withSofa.firstCleaningDiscount).toBe(withoutSofa.firstCleaningDiscount);
+    expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 57);
+  });
+
+  it("does not reduce sofa by November 25%, December 20%, or when no offer applies in January", () => {
+    const cases: Array<{ asOf: Date; percent: number | null }> = [
+      { asOf: new Date("2026-11-15T12:00:00-06:00"), percent: 25 },
+      { asOf: new Date("2026-12-15T12:00:00-06:00"), percent: 20 },
+      { asOf: new Date("2027-01-15T12:00:00-06:00"), percent: null },
+    ];
+    for (const { asOf, percent } of cases) {
+      const withoutSofa = calculateEstimate(
+        baseInput({
+          cleaningType: "standard",
+          sizeTier: "1br_1ba",
+          condition: "light",
+          firstCleaningEligible: true,
+          asOf,
+        }),
+        TEST_OVERRIDES
+      );
+      const withSofa = calculateEstimate(
+        baseInput({
+          cleaningType: "standard",
+          sizeTier: "1br_1ba",
+          condition: "light",
+          firstCleaningEligible: true,
+          asOf,
+          quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 2 }],
+        }),
+        TEST_OVERRIDES
+      );
+      expect(withSofa.activeFirstCleaningOfferPercent).toBe(percent);
+      expect(withSofa.firstCleaningDiscount).toBe(withoutSofa.firstCleaningDiscount);
+      expect(withSofa.quantifiedAddOnsTotal).toBe(38);
+      expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 38);
+    }
+  });
+
+  it("includes sofa on a prepaid package at $19/seat per visit with no package discount on sofa", () => {
+    const withoutSofa = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withSofa = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withSofa.quantifiedAddOns).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 },
+    ]);
+    expect(withSofa.quantifiedAddOnsTotal).toBe(57);
+    expect(withSofa.manualReviewReasons).not.toContain("SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE");
+    expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 57);
+    expect(withSofa.prepaidPackageTotal).toBeCloseTo((withoutSofa.prepaidPackageTotal ?? 0) + 57 * 6);
+    expect(withSofa.packageDiscount).toBe(withoutSofa.packageDiscount);
+  });
+
+  it("includes windows on a prepaid package (never silently $0) and keeps interior/exterior separate", () => {
+    const without = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withWindows = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+        quantifiedAddOns: [
+          { id: "interior_window_detailing", quantity: 5 },
+          { id: "exterior_window_cleaning", quantity: 5 },
+        ],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withWindows.quantifiedAddOnsTotal).toBe(100);
+    expect(withWindows.prepaidPackageTotal).toBeCloseTo((without.prepaidPackageTotal ?? 0) + 100 * 6);
+  });
+
+  it("charges 3 sofa + 5 interior + 5 exterior as $157/visit and $942 on a 6-visit package", () => {
+    const without = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+      }),
+      TEST_OVERRIDES
+    );
+    const withAll = calculateEstimate(
+      baseInput({
+        isPrepaidPackage: true,
+        visitCount: 6,
+        frequency: "weekly",
+        quantifiedAddOns: [
+          { id: "sofa_cleaning", quantity: 3 },
+          { id: "interior_window_detailing", quantity: 5 },
+          { id: "exterior_window_cleaning", quantity: 5 },
+        ],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withAll.quantifiedAddOnsTotal).toBe(157);
+    expect(withAll.calculatedTotal).toBeCloseTo(without.calculatedTotal + 157);
+    expect(withAll.prepaidPackageTotal).toBeCloseTo((without.prepaidPackageTotal ?? 0) + 942);
+  });
+
+  it("keeps sofa at full $19/seat when the $99 floor changes the applied discount", () => {
+    const withoutSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "studio_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-11-15T12:00:00-06:00"),
+      }),
+      TEST_OVERRIDES
+    );
+    const withSofa = calculateEstimate(
+      baseInput({
+        cleaningType: "standard",
+        sizeTier: "studio_1ba",
+        condition: "light",
+        firstCleaningEligible: true,
+        asOf: new Date("2026-11-15T12:00:00-06:00"),
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 1 }],
+      }),
+      TEST_OVERRIDES
+    );
+    expect(withoutSofa.minimumServiceTotalApplied).toBe(true);
+    expect(withSofa.quantifiedAddOnsTotal).toBe(19);
+    // Floor may absorb part of the cleaning discount; sofa still contributes its full line.
+    expect(withSofa.calculatedTotal).toBeGreaterThanOrEqual(withoutSofa.calculatedTotal);
+    expect(withSofa.calculatedTotal - withoutSofa.calculatedTotal).toBeLessThanOrEqual(19);
+  });
 });
 
 // ---------------------------------------------------------------------------

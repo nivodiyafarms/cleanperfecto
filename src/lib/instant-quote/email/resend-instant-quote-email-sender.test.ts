@@ -55,6 +55,7 @@ function okResult(overrides: Partial<OkResult> = {}): OkResult {
     minimumServiceTotalApplied: false,
     movePackageLevel: null,
     moveCompleteUpgradeConfigured: null,
+    quantifiedAddOns: [],
     ...overrides,
   };
 }

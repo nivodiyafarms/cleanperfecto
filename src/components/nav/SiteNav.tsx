@@ -1,6 +1,6 @@
 import Link from "next/link";
 import BrandLogo from "@/components/brand/BrandLogo";
-import { PRIMARY_NAV_LINKS } from "@/lib/site-nav";
+import { PRIMARY_NAV_LINKS, SITE_LOGO_HREF } from "@/lib/site-nav";
 
 export default function SiteNav() {
   return (
@@ -9,7 +9,7 @@ export default function SiteNav() {
         aria-label="Primary"
         className="relative mx-auto flex max-w-7xl items-center justify-between gap-3 px-6 py-4 lg:px-8"
       >
-        <a href="#hero">
+        <a href={SITE_LOGO_HREF}>
           <BrandLogo id="cp-logo-nav" />
         </a>
 

@@ -11,13 +11,10 @@ import {
 /**
  * URL query-string encoding for the post-estimate customization selection
  * carried from QuoteWizard's "Continue to Booking" link into the booking
- * page (see QuoteBookingPage). Every field is parsed here into plain JS
- * values and then run through the same field-level validators the
- * createNormalBookingCheckout server action uses (validate-customization-
- * selection.ts) — an unknown/malformed value for one field is dropped in
- * isolation, falling back to the same "not selected" default a
- * pre-existing link (with no rich customization params at all) would
- * already produce, never trusted verbatim.
+ * page (see QuoteBookingPage). Most fields fall back to "not selected" on
+ * malformed values. Quantified add-ons (windows / sofa) are strict: a
+ * present-but-invalid `windows` payload returns a clear error instead of
+ * silently dropping a bad sofa quantity.
  */
 
 export interface CustomizationSelectionSearchParams {
@@ -28,6 +25,10 @@ export interface CustomizationSelectionSearchParams {
   windows?: string | string[];
   ref?: string | string[];
 }
+
+export type ParseCustomizationSelectionResult =
+  | { ok: true; selection: AddOnSelection }
+  | { ok: false; errors: string[] };
 
 function firstValue(raw: string | string[] | undefined): string | undefined {
   return Array.isArray(raw) ? raw[0] : raw;
@@ -53,21 +54,41 @@ function parseJson(raw: string | string[] | undefined): unknown {
 }
 
 /**
- * Server-side parse — the trust boundary. Any field that is missing,
- * unrecognized, or structurally malformed silently falls back to the same
- * "nothing selected" default a pre-existing/old booking link (with no rich
- * customization params at all) would already produce, rather than being
- * rejected outright or trusted as-is.
+ * Server-side parse — the trust boundary. Unknown/malformed add-on ids,
+ * outdoor fields, etc. still fall back to "not selected". A present
+ * `windows` JSON that fails quantified validation returns `{ ok: false }`
+ * with clear errors (never silently drops a bad sofa quantity).
  */
 export function parseCustomizationSelectionParams(
   searchParams: CustomizationSelectionSearchParams
-): AddOnSelection {
+): ParseCustomizationSelectionResult {
+  const windowsRaw = firstValue(searchParams.windows);
+  let quantifiedRaw: unknown = undefined;
+  if (windowsRaw !== undefined) {
+    try {
+      quantifiedRaw = JSON.parse(windowsRaw);
+    } catch {
+      return {
+        ok: false,
+        errors: ["quantified add-ons (windows) query parameter is not valid JSON"],
+      };
+    }
+  }
+
+  const quantified = validateQuantifiedAddOns(quantifiedRaw);
+  if (!quantified.ok) {
+    return { ok: false, errors: quantified.errors };
+  }
+
   return {
-    addOnIds: parseIdList(searchParams.addOns, KNOWN_ADD_ON_IDS),
-    specialRooms: parseIdList(searchParams.specialRooms, KNOWN_SPECIAL_ROOM_IDS),
-    movePackageLevel: validateMovePackageLevel(firstValue(searchParams.movePackageLevel)),
-    outdoorSelection: validateOutdoorSelection(parseJson(searchParams.outdoor)),
-    quantifiedAddOns: validateQuantifiedAddOns(parseJson(searchParams.windows)),
+    ok: true,
+    selection: {
+      addOnIds: parseIdList(searchParams.addOns, KNOWN_ADD_ON_IDS),
+      specialRooms: parseIdList(searchParams.specialRooms, KNOWN_SPECIAL_ROOM_IDS),
+      movePackageLevel: validateMovePackageLevel(firstValue(searchParams.movePackageLevel)),
+      outdoorSelection: validateOutdoorSelection(parseJson(searchParams.outdoor)),
+      quantifiedAddOns: quantified.value,
+    },
   };
 }
 

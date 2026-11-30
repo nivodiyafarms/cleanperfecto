@@ -18,18 +18,33 @@ function buildServiceAddressLines(details: InstantQuoteEmailDetails): string[] {
   return [...lines, cityLine].filter((line) => line.trim().length > 0);
 }
 
+function formatQuantifiedLine(entry: InstantQuoteEmailDetails["quantifiedAddOns"][number]): string {
+  const unit =
+    entry.id === "sofa_cleaning"
+      ? entry.quantity === 1
+        ? "seat"
+        : "seats"
+      : entry.quantity === 1
+        ? "window"
+        : "windows";
+  return `${entry.label} — ${entry.quantity} ${unit} — ${formatMoney(entry.amount)}`;
+}
+
 function buildAddOnLines(details: InstantQuoteEmailDetails): string[] {
+  const lines: string[] = [];
   if (details.isPrepaidPackage && details.visitAddOns && details.visitAddOns.length > 0) {
-    return details.visitAddOns.map((idsForVisit, index) => {
+    for (const [index, idsForVisit] of details.visitAddOns.entries()) {
       const visitNumber = index + 1;
       const labels = idsForVisit.length > 0 ? formatAddOnIds(idsForVisit) : "None";
-      return `Visit ${visitNumber}: ${labels}`;
-    });
+      lines.push(`Visit ${visitNumber}: ${labels}`);
+    }
+  } else if (details.addOnIds.length > 0) {
+    lines.push(formatAddOnIds(details.addOnIds));
   }
-  if (details.addOnIds.length > 0) {
-    return [formatAddOnIds(details.addOnIds)];
+  for (const entry of details.quantifiedAddOns) {
+    lines.push(formatQuantifiedLine(entry));
   }
-  return ["None"];
+  return lines.length > 0 ? lines : ["None"];
 }
 
 export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {

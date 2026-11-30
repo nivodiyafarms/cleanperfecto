@@ -125,7 +125,8 @@ describe("C. package-ineligible charges remain undiscounted", () => {
     expect(withAddOn.prepaidPackageTotal! - withoutAddOn.prepaidPackageTotal!).toBeCloseTo(55);
   });
 
-  it("outdoor charges, quantified windows, and condition treatments do not price at all for a prepaid package (no per-visit assignment mechanism) — never partially discounted", () => {
+  it("outdoor charges stay unpriced on prepaid (no assignment path); quantified windows are included full-price per visit, never package-discounted", () => {
+    const withoutWindows = calculateEstimate(baseInput(), TEST_OVERRIDES);
     const result = calculateEstimate(
       baseInput({
         outdoorSelection: { trio: "small", algaeMildewTreatmentSize: "large", oilDegreaseAffectedBays: 2 },
@@ -135,8 +136,9 @@ describe("C. package-ineligible charges remain undiscounted", () => {
     );
     expect(result.outdoorCharges).toEqual([]);
     expect(result.outdoorChargesTotal).toBe(0);
-    expect(result.quantifiedAddOns).toEqual([]);
-    expect(result.quantifiedAddOnsTotal).toBe(0);
+    expect(result.quantifiedAddOnsTotal).toBe(50);
+    expect(result.calculatedTotal - withoutWindows.calculatedTotal).toBeCloseTo(50);
+    expect(result.prepaidPackageTotal! - withoutWindows.prepaidPackageTotal!).toBeCloseTo(50 * 6);
   });
 
   it("the Move Complete square-footage upgrade is added after the package discount is applied, at full price", () => {

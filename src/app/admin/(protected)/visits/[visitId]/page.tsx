@@ -27,7 +27,8 @@ import { hasCapability } from "@/lib/admin/rbac/capabilities";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { computeVisitProgressStatus, formatVisitProgressStatusLabel } from "@/lib/admin/visit-progress-status";
 import { computeVisitTaxReversalStatus } from "@/lib/admin/visit-tax-reversal-status";
-import { ADD_ON_CATALOG } from "@/lib/pricing/add-ons";
+import { ADD_ON_CATALOG, QUANTIFIED_ADD_ON_CATALOG, SOFA_CLEANING_STEPPER_LABEL } from "@/lib/pricing/add-ons";
+import type { QuantifiedAddOnId } from "@/lib/pricing/types";
 import RecordCashZellePaymentForm from "@/components/admin/RecordCashZellePaymentForm";
 import { previewServiceAmountAndTax } from "@/lib/payments/preview-service-amount-and-tax";
 import { createStripeVisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
@@ -36,9 +37,19 @@ import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-
 import { estimateDuration } from "@/lib/scheduling/duration-engine";
 import { findAvailableCleaners } from "@/lib/scheduling/find-available-cleaners";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
+import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quantified-add-ons";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
+const QUANTIFIED_ADD_ONS = Object.values(QUANTIFIED_ADD_ON_CATALOG);
+
+function defaultQuantifiedQuantity(
+  id: QuantifiedAddOnId,
+  visitPricingSnapshot: unknown,
+  bookingSnapshot: unknown
+): number {
+  return resolveDisplayedQuantifiedQuantity(id, visitPricingSnapshot, bookingSnapshot);
+}
 const RECURRING_CADENCE_OPTIONS = [
   { value: "weekly", label: "Weekly" },
   { value: "biweekly", label: "Every 2 Weeks" },
@@ -205,7 +216,6 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       {visit.assignedCleaners.length > 0 && (
         <p className="text-sm text-muted">Assigned: {visit.assignedCleaners.map((c) => c.cleanerName).join(", ")}</p>
       )}
-
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-surface p-5">
@@ -458,7 +468,9 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                 <summary className="cursor-pointer text-sm font-medium text-foreground">B. Make adjustments</summary>
                 <div className="mt-3 space-y-4">
               <div>
-                <p className="text-xs font-medium text-muted">Final scope — currently selected extras (unchecked items were removed, newly checked items were added):</p>
+                <p className="text-xs font-medium text-muted">
+                  Final scope — Add-ons / Extras (classic checkboxes plus total sofa seats / windows for this visit):
+                </p>
                 <ActionForm action={updateFinalScopeAction} className="mt-2 space-y-2">
                   <input type="hidden" name="serviceVisitId" value={visitId} />
                   <div className="flex flex-wrap gap-3">
@@ -469,6 +481,33 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                       </label>
                     ))}
                   </div>
+                  <div className="flex flex-wrap gap-4">
+                    {QUANTIFIED_ADD_ONS.map((addOn) => (
+                      <label key={addOn.id} className="flex items-center gap-2 text-sm text-foreground">
+                        <span>
+                          {addOn.id === "sofa_cleaning" ? SOFA_CLEANING_STEPPER_LABEL : addOn.label} ({formatMoney(addOn.perUnitAmount)}
+                          /{addOn.id === "sofa_cleaning" ? "seat" : "window"})
+                        </span>
+                        <input
+                          type="number"
+                          name={`quantified_${addOn.id}`}
+                          min={0}
+                          max={1000}
+                          step={1}
+                          defaultValue={defaultQuantifiedQuantity(
+                            addOn.id,
+                            visitPricing?.pricingSnapshot,
+                            bookingOrder?.pricingSnapshot
+                          )}
+                          className="w-20 rounded-lg border border-border px-2 py-1 text-sm"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted">
+                    Enter the total seats/windows for this visit. Package or plan inclusions are not charged again —
+                    only an increase creates an extra amount due.
+                  </p>
                   <button type="submit" className="rounded-lg border border-border px-4 py-1.5 text-sm font-medium text-foreground hover:bg-background-alt">
                     Update Final Scope
                   </button>
@@ -641,6 +680,29 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                 <label key={addOn.id} className="flex items-center gap-1.5 text-sm text-foreground">
                   <input type="checkbox" name="addOnIds" value={addOn.id} defaultChecked={visitPricing?.addOnIds.includes(addOn.id)} />
                   {addOn.label} ({formatMoney(addOn.amount ?? 0)})
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-4">
+              {QUANTIFIED_ADD_ONS.map((addOn) => (
+                <label key={addOn.id} className="flex items-center gap-2 text-sm text-foreground">
+                  <span>
+                    {addOn.id === "sofa_cleaning" ? SOFA_CLEANING_STEPPER_LABEL : addOn.label} ({formatMoney(addOn.perUnitAmount)}
+                    /{addOn.id === "sofa_cleaning" ? "seat" : "window"})
+                  </span>
+                  <input
+                    type="number"
+                    name={`quantified_${addOn.id}`}
+                    min={0}
+                    max={1000}
+                    step={1}
+                    defaultValue={defaultQuantifiedQuantity(
+                      addOn.id,
+                      visitPricing?.pricingSnapshot,
+                      bookingOrder?.pricingSnapshot
+                    )}
+                    className="w-20 rounded-lg border border-border px-2 py-1 text-sm"
+                  />
                 </label>
               ))}
             </div>

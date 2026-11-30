@@ -67,7 +67,8 @@ export type ManualReviewReasonCode =
   | "PATIO_BEYOND_CONFIGURED_LIMIT"
   | "GARAGE_BEYOND_CONFIGURED_LIMIT"
   | "TRIO_CAPACITY_EXCEEDED"
-  | "OIL_DEGREASE_BAYS_EXCEED_GARAGE_CAPACITY";
+  | "OIL_DEGREASE_BAYS_EXCEED_GARAGE_CAPACITY"
+  | "SOFA_NOT_AVAILABLE_ON_PREPAID_PACKAGE";
 
 export type AddOnId =
   | "inside_oven"
@@ -80,12 +81,19 @@ export type AddOnId =
   | "additional_interior_window_detailing"
   | "boxing_packing";
 
-/** Priced per unit (e.g. per pane) rather than as a flat presence/absence charge — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
-export type QuantifiedAddOnId = "interior_window_detailing" | "exterior_window_cleaning";
+/** Priced per unit (e.g. per pane or per sofa seat) — see add-ons.ts's QUANTIFIED_ADD_ON_CATALOG. */
+export type QuantifiedAddOnId =
+  | "interior_window_detailing"
+  | "exterior_window_cleaning"
+  | "sofa_cleaning";
 
 export interface QuantifiedAddOnSelection {
   id: QuantifiedAddOnId;
-  /** Count of units (e.g. windows). Must be a positive integer. */
+  /**
+   * Count of units (e.g. windows or sofa seats).
+   * Catalog/quote/checkout/package purchase: must be a positive integer ≤ MAX_QUANTIFIED_ADD_ON_QUANTITY.
+   * Visit this-visit override (pricing_snapshot only): 0 is allowed as an explicit clear for that visit.
+   */
   quantity: number;
 }
 
@@ -165,7 +173,11 @@ export interface CalculationInput {
   moveDirection?: MoveDirection;
   /** Porch/Patio/Garage/Trio + condition-treatment selections. See OutdoorSelection. */
   outdoorSelection?: OutdoorSelection;
-  /** Per-unit priced add-ons (e.g. windows). Not per-visit-assignable for a prepaid package — same one-off-only scope as addOnIds. */
+  /**
+   * Per-unit priced add-ons (windows, sofa seats). On a prepaid package these
+   * are included on every visit at the same per-visit amount (never
+   * package-discounted) — unlike classic addOnIds, which require visitAddOns.
+   */
   quantifiedAddOns?: QuantifiedAddOnSelection[];
   /**
    * Add-ons for a single, one-off cleaning (one-time or plain recurring —

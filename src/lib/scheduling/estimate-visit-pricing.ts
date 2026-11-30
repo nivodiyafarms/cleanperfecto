@@ -1,16 +1,28 @@
 import { PRICING_VERSION } from "@/lib/pricing/config";
 import { roundToCents } from "@/lib/pricing/money";
-import type { AddOnId } from "@/lib/pricing/types";
+import type { AddOnId, QuantifiedAddOnResult, QuantifiedAddOnSelection } from "@/lib/pricing/types";
 import type { BookingRepository } from "@/lib/booking/repository";
 import type { ServiceVisitPricingRow } from "./domain-types";
 import { InvalidVisitStateError } from "./errors";
 import type { SchedulingRepository } from "./repository";
 import { classifyAddOns } from "@/lib/pricing/add-ons";
+import {
+  priceVisitQuantifiedAddOns,
+  quantifiedResultsFromPricingSnapshot,
+  quantifiedSelectionFromVisitSnapshot,
+} from "./visit-quantified-add-ons";
 
 export interface EstimateVisitPricingInput {
   serviceVisitId: string;
   /** Only priced (fixed/starting_at) add-on ids — a caller with manual-quote selections should exclude them here (see request-visit-add-ons.ts, which classifies before calling this). */
   addOnIds: AddOnId[];
+  /**
+   * This-visit total quantified extras (seats/windows). When omitted, keeps
+   * whatever was already on the visit pricing snapshot, otherwise defaults to
+   * the package/plan/booking included quantities (so Finalize & Send without
+   * edits does not drop included sofa/windows).
+   */
+  quantifiedAddOns?: QuantifiedAddOnSelection[];
 }
 
 /**
@@ -34,6 +46,12 @@ export interface EstimateVisitPricingInput {
  * This function only adds each visit's OWN add-on selection on top of that
  * base, via the same add-on catalog (classifyAddOns) every other pricing
  * path uses — never a second, duplicated add-on price list.
+ *
+ * Quantified extras (sofa/windows) use the same Add-ons/Extras path: included
+ * package/plan/booking quantities are read from existing pricing_snapshot
+ * JSON; this-visit totals are stored on service_visit_pricing.pricing_snapshot;
+ * only the positive difference vs included is added to add_on_amount /
+ * amount_due_from_customer (never rewrites the original package payment).
  *
  * For a package-linked visit (service_visits.prepaid_package_id is not
  * null), base_amount is 0 (covered by the package) and
@@ -63,6 +81,12 @@ export async function estimateVisitPricing(
     throw new InvalidVisitStateError(`service_visit ${input.serviceVisitId} not found`);
   }
 
+  if (visit.status === "cancelled") {
+    throw new InvalidVisitStateError(
+      `service_visit ${input.serviceVisitId} is cancelled — add-ons can no longer be changed`
+    );
+  }
+
   const existing = await repo.findServiceVisitPricingByVisitId(input.serviceVisitId);
 
   if (visit.status === "completed" && existing?.priceStatus !== "revision_in_progress") {
@@ -84,6 +108,8 @@ export async function estimateVisitPricing(
 
   let baseAmount = 0;
   let baseProvenance: Record<string, unknown> = { baseSource: "package_covered" };
+  let includedQuantified: QuantifiedAddOnResult[] = [];
+
   if (!isPackageVisit) {
     if (visit.recurringScheduleId) {
       const scopeVersion = await repo.findActiveRecurringScopeVersion(visit.recurringScheduleId);
@@ -94,6 +120,7 @@ export async function estimateVisitPricing(
       }
       baseAmount = scopeVersion.approvedBaseAmount;
       baseProvenance = { baseSource: "recurring_scope_version", recurringScopeVersionId: scopeVersion.id };
+      includedQuantified = quantifiedResultsFromPricingSnapshot(scopeVersion.pricingSnapshot);
     } else {
       if (!visit.bookingOrderId) {
         throw new InvalidVisitStateError(
@@ -116,11 +143,25 @@ export async function estimateVisitPricing(
         bookingOrderPricingVersion: bookingOrder.pricingVersion,
         bookingOrderPricingSnapshot: bookingOrder.pricingSnapshot,
       };
+      includedQuantified = quantifiedResultsFromPricingSnapshot(bookingOrder.pricingSnapshot);
     }
+  } else {
+    // Package visit: inclusions live on the package's booking_orders.pricing_snapshot.
+    includedQuantified = await resolvePackageIncludedQuantified(repo, bookingRepo, visit.prepaidPackageId!, visit.bookingOrderId);
   }
 
   const classified = classifyAddOns(input.addOnIds);
-  const addOnAmount = roundToCents(classified.pricedTotal);
+  const classicAddOnAmount = roundToCents(classified.pricedTotal);
+
+  const thisVisitQuantified =
+    input.quantifiedAddOns !== undefined
+      ? input.quantifiedAddOns
+      : existing
+        ? quantifiedSelectionFromVisitSnapshot(existing.pricingSnapshot)
+        : includedQuantified.map((entry) => ({ id: entry.id, quantity: entry.quantity }));
+
+  const quantifiedPricing = priceVisitQuantifiedAddOns(thisVisitQuantified, includedQuantified);
+  const addOnAmount = roundToCents(classicAddOnAmount + quantifiedPricing.extraAmount);
 
   // Legacy/historical field only — read and passed straight through
   // unchanged (never dropped), but no longer compared against totalAmount
@@ -159,7 +200,16 @@ export async function estimateVisitPricing(
   return repo.upsertServiceVisitPricing({
     serviceVisitId: input.serviceVisitId,
     pricingVersion: PRICING_VERSION,
-    pricingSnapshot: { addOnIds: input.addOnIds, priced: classified.priced, baseAmount, ...baseProvenance },
+    pricingSnapshot: {
+      addOnIds: input.addOnIds,
+      priced: classified.priced,
+      quantifiedAddOns: quantifiedPricing.priced,
+      quantifiedAddOnsTotal: quantifiedPricing.pricedTotal,
+      includedQuantifiedAddOns: quantifiedPricing.included,
+      quantifiedExtraAmount: quantifiedPricing.extraAmount,
+      baseAmount,
+      ...baseProvenance,
+    },
     baseAmount,
     addOnIds: classified.priced.map((p) => p.id),
     addOnAmount,
@@ -173,4 +223,21 @@ export async function estimateVisitPricing(
     requiresCustomerApproval: false,
     previouslyApprovedAmount,
   });
+}
+
+async function resolvePackageIncludedQuantified(
+  repo: SchedulingRepository,
+  bookingRepo: BookingRepository | undefined,
+  prepaidPackageId: string,
+  visitBookingOrderId: string | null
+): Promise<QuantifiedAddOnResult[]> {
+  let bookingOrderId = visitBookingOrderId;
+  if (!bookingOrderId) {
+    const pkg = await repo.findPrepaidPackageById(prepaidPackageId);
+    bookingOrderId = pkg?.bookingOrderId ?? null;
+  }
+  if (!bookingOrderId || !bookingRepo) return [];
+  const bookingOrder = await bookingRepo.findBookingOrderById(bookingOrderId);
+  if (!bookingOrder) return [];
+  return quantifiedResultsFromPricingSnapshot(bookingOrder.pricingSnapshot);
 }

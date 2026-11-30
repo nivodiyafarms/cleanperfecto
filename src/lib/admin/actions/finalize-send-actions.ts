@@ -15,6 +15,7 @@ import { InvalidVisitStateError, SchedulingConflictError } from "@/lib/schedulin
 import { finalizeAndSend } from "@/lib/scheduling/finalize-and-send";
 import { removeCustomPricingAdjustment } from "@/lib/scheduling/remove-custom-pricing-adjustment";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
+import { parseQuantifiedAddOnsFromFormData } from "@/lib/scheduling/visit-quantified-add-ons";
 import { startVisitPricingRevision } from "@/lib/scheduling/start-visit-pricing-revision";
 import { createStripeVisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { actionError, actionOk, type ActionResult } from "./types";
@@ -44,6 +45,11 @@ export async function updateFinalScopeAction(_prevState: ActionResult | null, fo
   const addOnIds = formData.getAll("addOnIds").map(String) as AddOnId[];
   if (!serviceVisitId) return actionError("Missing visit id.");
 
+  const quantifiedParsed = parseQuantifiedAddOnsFromFormData(formData);
+  if (!quantifiedParsed.ok) {
+    return actionError(quantifiedParsed.errors[0] ?? "Invalid sofa/window quantities.");
+  }
+
   const repo = createSupabaseSchedulingRepository();
   const visit = await repo.findServiceVisitById(serviceVisitId);
   if (!visit) return actionError("Visit not found.");
@@ -54,7 +60,11 @@ export async function updateFinalScopeAction(_prevState: ActionResult | null, fo
   }
 
   try {
-    const pricing = await estimateVisitPricing(repo, { serviceVisitId, addOnIds }, createSupabaseBookingRepository());
+    const pricing = await estimateVisitPricing(
+      repo,
+      { serviceVisitId, addOnIds, quantifiedAddOns: quantifiedParsed.value },
+      createSupabaseBookingRepository()
+    );
     revalidateVisitPaths(serviceVisitId);
     return actionOk(
       pricing.totalAmount !== pricing.baseAmount
