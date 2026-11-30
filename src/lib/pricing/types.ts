@@ -89,7 +89,11 @@ export type QuantifiedAddOnId =
 
 export interface QuantifiedAddOnSelection {
   id: QuantifiedAddOnId;
-  /** Count of units (e.g. windows or sofa seats). Must be a positive integer ≤ MAX_QUANTIFIED_ADD_ON_QUANTITY. */
+  /**
+   * Count of units (e.g. windows or sofa seats).
+   * Catalog/quote/checkout/package purchase: must be a positive integer ≤ MAX_QUANTIFIED_ADD_ON_QUANTITY.
+   * Visit this-visit override (pricing_snapshot only): 0 is allowed as an explicit clear for that visit.
+   */
   quantity: number;
 }
 

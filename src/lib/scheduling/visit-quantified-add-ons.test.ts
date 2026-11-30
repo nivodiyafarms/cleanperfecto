@@ -4,6 +4,7 @@ import {
   parseQuantifiedAddOnsFromFormData,
   priceVisitQuantifiedAddOns,
   quantifiedResultsFromPricingSnapshot,
+  quantifiedSelectionFromVisitSnapshot,
   resolveDisplayedQuantifiedQuantity,
 } from "./visit-quantified-add-ons";
 
@@ -34,6 +35,16 @@ describe("priceVisitQuantifiedAddOns", () => {
     const priced = priceVisitQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 1 }], included);
     expect(priced.extraAmount).toBe(0);
   });
+
+  it("explicit this-visit 0 stores amount 0 and never invents a credit against inclusion", () => {
+    const priced = priceVisitQuantifiedAddOns([{ id: "sofa_cleaning", quantity: 0 }], included);
+    expect(priced.priced).toEqual([
+      { id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 0, amount: 0 },
+    ]);
+    expect(priced.pricedTotal).toBe(0);
+    expect(priced.includedTotal).toBe(57);
+    expect(priced.extraAmount).toBe(0);
+  });
 });
 
 describe("quantifiedResultsFromPricingSnapshot", () => {
@@ -53,14 +64,17 @@ describe("quantifiedResultsFromPricingSnapshot", () => {
 });
 
 describe("parseQuantifiedAddOnsFromFormData", () => {
-  it("accepts positive integer quantities and records explicit zeros", () => {
+  it("accepts positive integer quantities and records explicit zeros in value", () => {
     const form = new FormData();
     form.set("quantified_sofa_cleaning", "3");
     form.set("quantified_interior_window_detailing", "0");
     const parsed = parseQuantifiedAddOnsFromFormData(form);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      expect(parsed.value).toEqual([{ id: "sofa_cleaning", quantity: 3 }]);
+      expect(parsed.value).toEqual([
+        { id: "sofa_cleaning", quantity: 3 },
+        { id: "interior_window_detailing", quantity: 0 },
+      ]);
       expect(parsed.explicitIds.sort()).toEqual(["interior_window_detailing", "sofa_cleaning"]);
     }
   });
@@ -79,12 +93,18 @@ describe("mergeQuantifiedAddOnsFromFormSubmission (Fix 1)", () => {
     { id: "interior_window_detailing" as const, quantity: 2 },
   ];
 
-  it("treats explicit 0 as none for this visit (clears prior seats)", () => {
+  it("treats explicit 0 as a durable this-visit override (quantity 0, not deleted)", () => {
     const merged = mergeQuantifiedAddOnsFromFormSubmission(prior, {
-      value: [],
+      value: [
+        { id: "sofa_cleaning", quantity: 0 },
+        { id: "interior_window_detailing", quantity: 0 },
+      ],
       explicitIds: ["sofa_cleaning", "interior_window_detailing"],
     });
-    expect(merged).toEqual([]);
+    expect(merged).toEqual([
+      { id: "sofa_cleaning", quantity: 0 },
+      { id: "interior_window_detailing", quantity: 0 },
+    ]);
   });
 
   it("preserves omitted fields while applying submitted ones", () => {
@@ -102,6 +122,25 @@ describe("mergeQuantifiedAddOnsFromFormSubmission (Fix 1)", () => {
     expect(mergeQuantifiedAddOnsFromFormSubmission(prior, { value: [], explicitIds: [] })).toBeUndefined();
   });
 
+  it("omitted field after an explicit 0 keeps the explicit 0", () => {
+    const afterClear = mergeQuantifiedAddOnsFromFormSubmission(prior, {
+      value: [{ id: "sofa_cleaning", quantity: 0 }],
+      explicitIds: ["sofa_cleaning"],
+    });
+    expect(afterClear).toEqual([
+      { id: "sofa_cleaning", quantity: 0 },
+      { id: "interior_window_detailing", quantity: 2 },
+    ]);
+    const afterOmit = mergeQuantifiedAddOnsFromFormSubmission(afterClear!, {
+      value: [{ id: "interior_window_detailing", quantity: 4 }],
+      explicitIds: ["interior_window_detailing"],
+    });
+    expect(afterOmit).toEqual([
+      { id: "sofa_cleaning", quantity: 0 },
+      { id: "interior_window_detailing", quantity: 4 },
+    ]);
+  });
+
   it("prefills display quantity from visit snapshot over inclusion", () => {
     expect(
       resolveDisplayedQuantifiedQuantity(
@@ -110,5 +149,35 @@ describe("mergeQuantifiedAddOnsFromFormSubmission (Fix 1)", () => {
         { result: { quantifiedAddOns: [{ id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 }] } }
       )
     ).toBe(5);
+  });
+
+  it("prefills display 0 from visit snapshot and does not fall back to inclusion", () => {
+    expect(
+      resolveDisplayedQuantifiedQuantity(
+        "sofa_cleaning",
+        { quantifiedAddOns: [{ id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 0, amount: 0 }] },
+        { result: { quantifiedAddOns: [{ id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 }] } }
+      )
+    ).toBe(0);
+  });
+
+  it("falls back to inclusion only when the visit snapshot has no override for that id", () => {
+    expect(
+      resolveDisplayedQuantifiedQuantity(
+        "sofa_cleaning",
+        { quantifiedAddOns: [{ id: "interior_window_detailing", quantity: 2, amount: 20, label: "Interior Window Detailing" }] },
+        { result: { quantifiedAddOns: [{ id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 3, amount: 57 }] } }
+      )
+    ).toBe(3);
+  });
+});
+
+describe("quantifiedSelectionFromVisitSnapshot", () => {
+  it("round-trips an explicit this-visit 0 from pricing_snapshot JSON", () => {
+    expect(
+      quantifiedSelectionFromVisitSnapshot({
+        quantifiedAddOns: [{ id: "sofa_cleaning", label: "Sofa / Couch Cleaning", quantity: 0, amount: 0 }],
+      })
+    ).toEqual([{ id: "sofa_cleaning", quantity: 0 }]);
   });
 });

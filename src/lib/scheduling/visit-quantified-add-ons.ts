@@ -1,4 +1,5 @@
 import {
+  MAX_QUANTIFIED_ADD_ON_QUANTITY,
   QUANTIFIED_ADD_ON_CATALOG,
   classifyQuantifiedAddOns,
   validateQuantifiedAddOnSelections,
@@ -62,6 +63,18 @@ export function priceVisitQuantifiedAddOns(
   const priced: QuantifiedAddOnResult[] = [];
   for (const selection of selections) {
     const definition = QUANTIFIED_ADD_ON_CATALOG[selection.id];
+    // Explicit this-visit 0 is a durable override (stored on the visit
+    // pricing_snapshot). It must not charge extra and must not invent a
+    // credit/refund against included package/plan quantity.
+    if (selection.quantity === 0) {
+      priced.push({
+        id: selection.id,
+        label: definition.label,
+        quantity: 0,
+        amount: 0,
+      });
+      continue;
+    }
     const saved = includedById.get(selection.id);
     if (saved && saved.quantity === selection.quantity) {
       // Unchanged inclusion — keep the exact saved amount (do not reprice).
@@ -96,33 +109,42 @@ export type ParsedQuantifiedAddOnsFromFormData =
 /**
  * Parse quantified extras from FormData fields named `quantified_<id>`.
  * - Missing/blank field = omitted (not listed in `explicitIds`).
- * - Explicit `0` = none for that id (listed in `explicitIds`, absent from `value`).
+ * - Explicit `0` = this-visit override of none (listed in `explicitIds` AND
+ *   present in `value` with quantity 0 so it can be stored on the visit
+ *   pricing_snapshot and survive reload — distinct from "inherit inclusion").
  * - Positive integer = selected quantity.
- * Rejects invalid quantities via the shared validator — never silently drops a bad value.
+ * Rejects invalid quantities via the shared positive catalog validator for
+ * non-zero values — never silently drops a bad value. Catalog checkout /
+ * quote paths still use validateQuantifiedAddOnSelections directly and
+ * continue to require quantity > 0.
  */
 export function parseQuantifiedAddOnsFromFormData(formData: FormData): ParsedQuantifiedAddOnsFromFormData {
   const raw: QuantifiedAddOnSelection[] = [];
+  const explicitZeros: QuantifiedAddOnSelection[] = [];
   const explicitIds: QuantifiedAddOnId[] = [];
   for (const id of Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]) {
     const field = formData.get(`quantified_${id}`);
     if (field === null || String(field).trim() === "") continue;
     explicitIds.push(id);
     const quantity = Number(String(field).trim());
-    // Explicit 0 = none for this visit — keep in explicitIds, skip positive validation.
-    if (quantity === 0) continue;
+    // Explicit 0 = this-visit override; keep out of the positive catalog validator.
+    if (quantity === 0) {
+      explicitZeros.push({ id, quantity: 0 });
+      continue;
+    }
     raw.push({ id, quantity });
   }
   const validated = validateQuantifiedAddOnSelections(raw.length > 0 ? raw : undefined);
   if (!validated.ok) return validated;
-  return { ok: true, value: validated.value, explicitIds };
+  return { ok: true, value: [...validated.value, ...explicitZeros], explicitIds };
 }
 
 /**
  * Apply a form submission onto the prior this-visit selection.
  * - No quantified fields submitted → `undefined` (caller keeps prior / inclusions).
- * - Explicit 0 clears that id.
+ * - Explicit 0 sets that id to quantity 0 (durable visit override).
  * - Explicit positive sets that id.
- * - Omitted ids keep their prior quantity.
+ * - Omitted ids keep their prior quantity (including a prior explicit 0).
  */
 export function mergeQuantifiedAddOnsFromFormSubmission(
   prior: QuantifiedAddOnSelection[],
@@ -130,42 +152,60 @@ export function mergeQuantifiedAddOnsFromFormSubmission(
 ): QuantifiedAddOnSelection[] | undefined {
   if (parsed.explicitIds.length === 0) return undefined;
   const byId = new Map<QuantifiedAddOnId, number>(prior.map((entry) => [entry.id, entry.quantity]));
-  const submittedPositive = new Map(parsed.value.map((entry) => [entry.id, entry.quantity]));
+  const submitted = new Map(parsed.value.map((entry) => [entry.id, entry.quantity]));
   for (const id of parsed.explicitIds) {
-    const quantity = submittedPositive.get(id);
+    const quantity = submitted.get(id);
     if (quantity === undefined) byId.delete(id);
     else byId.set(id, quantity);
   }
   return Array.from(byId.entries()).map(([id, quantity]) => ({ id, quantity }));
 }
 
-/** Prefill quantity: visit this-visit snapshot first, else package/plan/booking inclusion. */
+/**
+ * Prefill quantity: visit this-visit snapshot first (including explicit 0),
+ * else package/plan/booking inclusion. Absent from the visit snapshot means
+ * inherit — never treat a missing id as both "cleared" and "inherit".
+ */
 export function resolveDisplayedQuantifiedQuantity(
   id: QuantifiedAddOnId,
   visitPricingSnapshot: unknown,
   inclusionSnapshot: unknown
 ): number {
   const fromVisit = quantifiedSelectionFromVisitSnapshot(visitPricingSnapshot).find((entry) => entry.id === id);
-  if (fromVisit) return fromVisit.quantity;
+  if (fromVisit !== undefined) return fromVisit.quantity;
   const fromInclusion = quantifiedResultsFromPricingSnapshot(inclusionSnapshot).find((entry) => entry.id === id);
   return fromInclusion?.quantity ?? 0;
 }
 
-/** Read already-persisted this-visit quantified selection from a visit pricing_snapshot. */
+/**
+ * Read already-persisted this-visit quantified selection from a visit
+ * pricing_snapshot. Allows quantity 0 (explicit this-visit clear) — the
+ * catalog validator still rejects 0 on quotes/checkout/package purchase.
+ */
 export function quantifiedSelectionFromVisitSnapshot(
   pricingSnapshot: unknown
 ): QuantifiedAddOnSelection[] {
   if (!pricingSnapshot || typeof pricingSnapshot !== "object") return [];
   const snap = pricingSnapshot as { quantifiedAddOns?: unknown };
   if (!Array.isArray(snap.quantifiedAddOns)) return [];
-  const validated = validateQuantifiedAddOnSelections(
-    snap.quantifiedAddOns.map((entry) => {
-      if (!entry || typeof entry !== "object") return entry;
-      const row = entry as { id?: unknown; quantity?: unknown };
-      return { id: row.id, quantity: row.quantity };
-    })
-  );
-  return validated.ok ? validated.value : [];
+
+  const out: QuantifiedAddOnSelection[] = [];
+  const seen = new Set<QuantifiedAddOnId>();
+  for (const entry of snap.quantifiedAddOns) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as { id?: unknown; quantity?: unknown };
+    if (typeof row.id !== "string" || !(row.id in QUANTIFIED_ADD_ON_CATALOG)) continue;
+    const id = row.id as QuantifiedAddOnId;
+    if (seen.has(id)) continue;
+    if (typeof row.quantity !== "number" || !Number.isFinite(row.quantity) || !Number.isInteger(row.quantity)) {
+      continue;
+    }
+    // Visit overrides may be 0; reject negatives and over-cap noise.
+    if (row.quantity < 0 || row.quantity > MAX_QUANTIFIED_ADD_ON_QUANTITY) continue;
+    seen.add(id);
+    out.push({ id, quantity: row.quantity });
+  }
+  return out;
 }
 
 /** Read saved included/priced quantified lines from a CalculationResult-shaped snapshot. */

@@ -25,7 +25,8 @@ async function resolvePriorQuantifiedSelection(
 ): Promise<QuantifiedAddOnSelection[]> {
   const existing = await repo.findServiceVisitPricingByVisitId(serviceVisitId);
   // Once a visit pricing row exists, its this-visit snapshot is authoritative
-  // — including an empty list after the customer cleared quantities to 0.
+  // — including an explicit quantity 0 override after the customer cleared
+  // that quantified id for this visit.
   if (existing) {
     return quantifiedSelectionFromVisitSnapshot(existing.pricingSnapshot);
   }
@@ -94,8 +95,9 @@ export async function requestVisitAddOnsAction(_prevState: ActionResult | null, 
   try {
     await assertVisitBelongsToCustomer(repo, serviceVisitId, session.customerId);
 
-    // Explicit 0 = none for that id. Omitted fields keep prior this-visit values.
-    // No quantified_* fields at all → undefined (estimate keeps prior / inclusions).
+    // Explicit 0 = durable this-visit override (quantity 0). Omitted fields keep
+    // prior this-visit values (including a prior 0). No quantified_* fields at
+    // all → undefined (estimate keeps prior / inclusions).
     const prior = await resolvePriorQuantifiedSelection(repo, bookingRepo, serviceVisitId);
     const quantifiedAddOns = mergeQuantifiedAddOnsFromFormSubmission(prior, quantifiedParsed);
 
