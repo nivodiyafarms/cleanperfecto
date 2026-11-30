@@ -3,7 +3,6 @@ import {
   ADD_ON_CATALOG,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
   QUANTIFIED_ADD_ON_CATALOG,
-  SOFA_CLEANING_PUBLIC_SHORT_LINE,
 } from "@/lib/pricing/add-ons";
 import { SPECIAL_ROOM_CONFIG, SPECIAL_ROOM_LABELS } from "@/lib/pricing/room-adjustments";
 import {
@@ -203,8 +202,9 @@ export default function StartingPrices() {
                   {addOn.note ? <p className="mt-0.5 text-xs text-muted">{addOn.note}</p> : null}
                 </li>
               ))}
-              <li>
-                <span className="font-medium text-foreground">{SOFA_CLEANING_PUBLIC_SHORT_LINE}</span>
+              <li className="flex items-baseline justify-between gap-3">
+                <span>Sofa deep cleaning</span>
+                <span className="font-medium text-foreground whitespace-nowrap">$19 per seat</span>
               </li>
             </ul>
             <p className="mt-4 text-xs text-muted">
