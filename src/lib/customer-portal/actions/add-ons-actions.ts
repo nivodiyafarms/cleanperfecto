@@ -3,13 +3,70 @@
 import { revalidatePath } from "next/cache";
 import { actionError, actionOk, type ActionResult } from "@/lib/admin/actions/types";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
-import type { AddOnId } from "@/lib/pricing/types";
+import type { AddOnId, QuantifiedAddOnSelection } from "@/lib/pricing/types";
+import type { BookingRepository } from "@/lib/booking/repository";
 import { InvalidVisitStateError } from "@/lib/scheduling/errors";
 import { requestVisitAddOns } from "@/lib/scheduling/request-visit-add-ons";
+import type { SchedulingRepository } from "@/lib/scheduling/repository";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
-import { parseQuantifiedAddOnsFromFormData } from "@/lib/scheduling/visit-quantified-add-ons";
+import {
+  mergeQuantifiedAddOnsFromFormSubmission,
+  parseQuantifiedAddOnsFromFormData,
+  quantifiedResultsFromPricingSnapshot,
+  quantifiedSelectionFromVisitSnapshot,
+} from "@/lib/scheduling/visit-quantified-add-ons";
 import { requireCustomer } from "@/lib/customer-portal/require-customer";
 import { assertVisitBelongsToCustomer, CustomerOwnershipError } from "@/lib/customer-portal/ownership";
+
+async function resolvePriorQuantifiedSelection(
+  repo: SchedulingRepository,
+  bookingRepo: BookingRepository,
+  serviceVisitId: string
+): Promise<QuantifiedAddOnSelection[]> {
+  const existing = await repo.findServiceVisitPricingByVisitId(serviceVisitId);
+  // Once a visit pricing row exists, its this-visit snapshot is authoritative
+  // — including an empty list after the customer cleared quantities to 0.
+  if (existing) {
+    return quantifiedSelectionFromVisitSnapshot(existing.pricingSnapshot);
+  }
+
+  const visit = await repo.findServiceVisitById(serviceVisitId);
+  if (!visit) return [];
+
+  if (visit.prepaidPackageId) {
+    let bookingOrderId = visit.bookingOrderId;
+    if (!bookingOrderId) {
+      const pkg = await repo.findPrepaidPackageById(visit.prepaidPackageId);
+      bookingOrderId = pkg?.bookingOrderId ?? null;
+    }
+    if (bookingOrderId) {
+      const bookingOrder = await bookingRepo.findBookingOrderById(bookingOrderId);
+      return quantifiedResultsFromPricingSnapshot(bookingOrder?.pricingSnapshot).map((entry) => ({
+        id: entry.id,
+        quantity: entry.quantity,
+      }));
+    }
+    return [];
+  }
+
+  if (visit.recurringScheduleId) {
+    const scope = await repo.findActiveRecurringScopeVersion(visit.recurringScheduleId);
+    return quantifiedResultsFromPricingSnapshot(scope?.pricingSnapshot).map((entry) => ({
+      id: entry.id,
+      quantity: entry.quantity,
+    }));
+  }
+
+  if (visit.bookingOrderId) {
+    const bookingOrder = await bookingRepo.findBookingOrderById(visit.bookingOrderId);
+    return quantifiedResultsFromPricingSnapshot(bookingOrder?.pricingSnapshot).map((entry) => ({
+      id: entry.id,
+      quantity: entry.quantity,
+    }));
+  }
+
+  return [];
+}
 
 /**
  * Customer adds extras to ONE eligible upcoming visit only — server-
@@ -21,6 +78,7 @@ import { assertVisitBelongsToCustomer, CustomerOwnershipError } from "@/lib/cust
 export async function requestVisitAddOnsAction(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
   const session = await requireCustomer();
   const repo = createSupabaseSchedulingRepository();
+  const bookingRepo = createSupabaseBookingRepository();
 
   const serviceVisitId = String(formData.get("serviceVisitId") ?? "");
   const addOnIds = formData.getAll("addOnIds").map(String) as AddOnId[];
@@ -32,18 +90,16 @@ export async function requestVisitAddOnsAction(_prevState: ActionResult | null, 
   if (!quantifiedParsed.ok) {
     return actionError(quantifiedParsed.errors[0] ?? "Invalid sofa/window quantities.");
   }
-  // Empty quantified fields mean "leave this-visit sofa/windows as-is"
-  // (defaults / inclusions / prior portal edit). A positive quantity is an
-  // explicit this-visit total. Admin Final Scope can set exact totals including zero.
-  const quantifiedAddOns = quantifiedParsed.value.length > 0 ? quantifiedParsed.value : undefined;
 
   try {
     await assertVisitBelongsToCustomer(repo, serviceVisitId, session.customerId);
-    const result = await requestVisitAddOns(
-      repo,
-      { serviceVisitId, addOnIds, quantifiedAddOns },
-      createSupabaseBookingRepository()
-    );
+
+    // Explicit 0 = none for that id. Omitted fields keep prior this-visit values.
+    // No quantified_* fields at all → undefined (estimate keeps prior / inclusions).
+    const prior = await resolvePriorQuantifiedSelection(repo, bookingRepo, serviceVisitId);
+    const quantifiedAddOns = mergeQuantifiedAddOnsFromFormSubmission(prior, quantifiedParsed);
+
+    const result = await requestVisitAddOns(repo, { serviceVisitId, addOnIds, quantifiedAddOns }, bookingRepo);
 
     revalidatePath("/my");
     revalidatePath("/my/cleanings");

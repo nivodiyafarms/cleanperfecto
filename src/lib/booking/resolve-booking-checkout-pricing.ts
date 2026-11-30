@@ -20,12 +20,29 @@ import {
 export const REVISED_ESTIMATE_ACCEPTANCE_REQUIRED_MESSAGE =
   "Your cleaning details changed the estimate from the amount on your saved quote. Please review the revised estimate and confirm it before checkout — we will never silently replace your quoted amount.";
 
+export const OUTDOOR_EXTRAS_NOT_AVAILABLE_ON_PREPAID_MESSAGE =
+  "Outdoor extras aren't available with prepaid packages. Remove them or choose pay-per-cleaning.";
+
 export type BookingCheckoutPricingFailureReason =
   | "invalid_offer_clock"
   | "december_booking_deadline_passed"
   | "december_booking_window_not_open"
   | "revised_estimate_acceptance_required"
-  | "insufficient_snapshot";
+  | "insufficient_snapshot"
+  | "outdoor_extras_not_available_on_prepaid";
+
+/** True when the quote carries porch/patio/garage (or related outdoor) extras that packages cannot price. */
+export function outdoorSelectionBlocksPrepaidPackage(selection: OutdoorSelection | undefined | null): boolean {
+  if (!selection) return false;
+  return (
+    selection.porchSqFt !== undefined ||
+    selection.patioSqFt !== undefined ||
+    selection.garageCars !== undefined ||
+    selection.trio !== undefined ||
+    selection.oilDegreaseAffectedBays !== undefined ||
+    selection.algaeMildewTreatmentSize !== undefined
+  );
+}
 
 export type BookingCheckoutPricingSource = "saved_snapshot" | "revised_estimate";
 
@@ -272,6 +289,16 @@ export interface ResolvePrepaidBookingCheckoutPricingParams {
 export function resolvePrepaidBookingCheckoutPricing(
   params: ResolvePrepaidBookingCheckoutPricingParams
 ): BookingCheckoutPricingResult {
+  // Packages zero outdoor charges in calculate-estimate — reject before checkout
+  // so porch/patio/garage are never silently taken at $0.
+  if (outdoorSelectionBlocksPrepaidPackage(params.baseInput.outdoorSelection)) {
+    return {
+      ok: false,
+      reason: "outdoor_extras_not_available_on_prepaid",
+      message: OUTDOOR_EXTRAS_NOT_AVAILABLE_ON_PREPAID_MESSAGE,
+    };
+  }
+
   const bookingNow = params.bookingNow ?? new Date();
   const offerResolved = resolveQuoteOfferAsOf(params.baseInput, {
     snapshotResult: params.snapshotResult,

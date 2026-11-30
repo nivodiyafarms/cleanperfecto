@@ -48,6 +48,7 @@ export type CreatePrepaidPackageCheckoutResult =
   | { ok: false; stage: "manual_review_required" }
   | { ok: false; stage: "offer_refresh_required"; message: string }
   | { ok: false; stage: "revised_estimate_acceptance_required"; message: string }
+  | { ok: false; stage: "outdoor_extras_not_available"; message: string }
   | { ok: false; stage: "consent_changed"; currentVersion: ConsentVersionSummary }
   | { ok: false; stage: "failed"; message: string };
 // ok:true is never returned — success ends in redirect().
@@ -105,6 +106,9 @@ export async function createPrepaidPackageCheckout(
     if (!pricing.ok) {
       if (pricing.reason === "revised_estimate_acceptance_required") {
         return { ok: false, stage: "revised_estimate_acceptance_required", message: pricing.message };
+      }
+      if (pricing.reason === "outdoor_extras_not_available_on_prepaid") {
+        return { ok: false, stage: "outdoor_extras_not_available", message: pricing.message };
       }
       return { ok: false, stage: "offer_refresh_required", message: pricing.message };
     }

@@ -37,10 +37,7 @@ import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-
 import { estimateDuration } from "@/lib/scheduling/duration-engine";
 import { findAvailableCleaners } from "@/lib/scheduling/find-available-cleaners";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
-import {
-  quantifiedResultsFromPricingSnapshot,
-  quantifiedSelectionFromVisitSnapshot,
-} from "@/lib/scheduling/visit-quantified-add-ons";
+import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quantified-add-ons";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
@@ -51,10 +48,7 @@ function defaultQuantifiedQuantity(
   visitPricingSnapshot: unknown,
   bookingSnapshot: unknown
 ): number {
-  const fromVisit = quantifiedSelectionFromVisitSnapshot(visitPricingSnapshot).find((entry) => entry.id === id);
-  if (fromVisit) return fromVisit.quantity;
-  const fromBooking = quantifiedResultsFromPricingSnapshot(bookingSnapshot).find((entry) => entry.id === id);
-  return fromBooking?.quantity ?? 0;
+  return resolveDisplayedQuantifiedQuantity(id, visitPricingSnapshot, bookingSnapshot);
 }
 const RECURRING_CADENCE_OPTIONS = [
   { value: "weekly", label: "Weekly" },

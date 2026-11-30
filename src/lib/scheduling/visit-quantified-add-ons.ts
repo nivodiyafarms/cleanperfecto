@@ -89,24 +89,66 @@ export function priceVisitQuantifiedAddOns(
   };
 }
 
+export type ParsedQuantifiedAddOnsFromFormData =
+  | { ok: true; value: QuantifiedAddOnSelection[]; explicitIds: QuantifiedAddOnId[] }
+  | { ok: false; errors: string[] };
+
 /**
- * Parse quantified extras from FormData fields named `quantified_<id>`
- * (empty/missing = omitted). Rejects invalid quantities via the shared
- * validator — never silently drops a bad value.
+ * Parse quantified extras from FormData fields named `quantified_<id>`.
+ * - Missing/blank field = omitted (not listed in `explicitIds`).
+ * - Explicit `0` = none for that id (listed in `explicitIds`, absent from `value`).
+ * - Positive integer = selected quantity.
+ * Rejects invalid quantities via the shared validator — never silently drops a bad value.
  */
-export function parseQuantifiedAddOnsFromFormData(
-  formData: FormData
-): { ok: true; value: QuantifiedAddOnSelection[] } | { ok: false; errors: string[] } {
+export function parseQuantifiedAddOnsFromFormData(formData: FormData): ParsedQuantifiedAddOnsFromFormData {
   const raw: QuantifiedAddOnSelection[] = [];
+  const explicitIds: QuantifiedAddOnId[] = [];
   for (const id of Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]) {
     const field = formData.get(`quantified_${id}`);
     if (field === null || String(field).trim() === "") continue;
+    explicitIds.push(id);
     const quantity = Number(String(field).trim());
-    // 0 means "none for this visit" — omit rather than fail positive-integer validation.
+    // Explicit 0 = none for this visit — keep in explicitIds, skip positive validation.
     if (quantity === 0) continue;
     raw.push({ id, quantity });
   }
-  return validateQuantifiedAddOnSelections(raw.length > 0 ? raw : undefined);
+  const validated = validateQuantifiedAddOnSelections(raw.length > 0 ? raw : undefined);
+  if (!validated.ok) return validated;
+  return { ok: true, value: validated.value, explicitIds };
+}
+
+/**
+ * Apply a form submission onto the prior this-visit selection.
+ * - No quantified fields submitted → `undefined` (caller keeps prior / inclusions).
+ * - Explicit 0 clears that id.
+ * - Explicit positive sets that id.
+ * - Omitted ids keep their prior quantity.
+ */
+export function mergeQuantifiedAddOnsFromFormSubmission(
+  prior: QuantifiedAddOnSelection[],
+  parsed: { value: QuantifiedAddOnSelection[]; explicitIds: QuantifiedAddOnId[] }
+): QuantifiedAddOnSelection[] | undefined {
+  if (parsed.explicitIds.length === 0) return undefined;
+  const byId = new Map<QuantifiedAddOnId, number>(prior.map((entry) => [entry.id, entry.quantity]));
+  const submittedPositive = new Map(parsed.value.map((entry) => [entry.id, entry.quantity]));
+  for (const id of parsed.explicitIds) {
+    const quantity = submittedPositive.get(id);
+    if (quantity === undefined) byId.delete(id);
+    else byId.set(id, quantity);
+  }
+  return Array.from(byId.entries()).map(([id, quantity]) => ({ id, quantity }));
+}
+
+/** Prefill quantity: visit this-visit snapshot first, else package/plan/booking inclusion. */
+export function resolveDisplayedQuantifiedQuantity(
+  id: QuantifiedAddOnId,
+  visitPricingSnapshot: unknown,
+  inclusionSnapshot: unknown
+): number {
+  const fromVisit = quantifiedSelectionFromVisitSnapshot(visitPricingSnapshot).find((entry) => entry.id === id);
+  if (fromVisit) return fromVisit.quantity;
+  const fromInclusion = quantifiedResultsFromPricingSnapshot(inclusionSnapshot).find((entry) => entry.id === id);
+  return fromInclusion?.quantity ?? 0;
 }
 
 /** Read already-persisted this-visit quantified selection from a visit pricing_snapshot. */

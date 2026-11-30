@@ -314,6 +314,8 @@ export default function BookingPaymentClient({
       } else if (result.stage === "revised_estimate_acceptance_required") {
         setPackageRevisedInvalid(true);
         setPackageError(result.message);
+      } else if (result.stage === "outdoor_extras_not_available") {
+        setPackageError(result.message);
       } else if (result.stage === "offer_refresh_required") {
         setPackageError(result.message);
       } else if (result.stage === "consent_changed") {

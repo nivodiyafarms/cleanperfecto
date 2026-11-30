@@ -533,6 +533,36 @@ describe("estimateVisitPricing — prepaid package quantified extras", () => {
     expect(still?.prepaidPackageTotal).toBe(packageTotal);
   });
 
+  it("increase → decrease → increase again keeps inclusion math and never rewrites package payment (Verify 1)", async () => {
+    const { repo, bookingRepo, visit, bookingOrder, packageTotal } = await seedPackageVisitWithIncludedSofa();
+
+    const up = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 5 }] },
+      bookingRepo
+    );
+    expect(up.amountDueFromCustomer).toBe(38);
+
+    const down = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }] },
+      bookingRepo
+    );
+    expect(down.amountDueFromCustomer).toBe(0);
+    expect(down.addOnAmount).toBe(0);
+
+    const upAgain = await estimateVisitPricing(
+      repo,
+      { serviceVisitId: visit.id, addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 6 }] },
+      bookingRepo
+    );
+    // 6 − 3 included = 3 extra seats × $19 = $57; no duplicate of prior extras.
+    expect(upAgain.amountDueFromCustomer).toBe(57);
+
+    const packageOrder = await bookingRepo.findBookingOrderById(bookingOrder.id);
+    expect(packageOrder?.prepaidPackageTotal).toBe(packageTotal);
+  });
+
   it("leaves other package visits unchanged when one visit gets extra sofa seats", async () => {
     const { repo, bookingRepo, visit, otherVisit } = await seedPackageVisitWithIncludedSofa();
 

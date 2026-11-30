@@ -1,7 +1,11 @@
 import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
+import { QUANTIFIED_ADD_ON_CATALOG } from "@/lib/pricing/add-ons";
+import type { QuantifiedAddOnId } from "@/lib/pricing/types";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
+import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quantified-add-ons";
 import { localDateOf, localTimeOf } from "@/lib/admin/format";
 import type { CalendarDate, TimeOfDay } from "@/lib/scheduling/types";
 
@@ -13,6 +17,46 @@ export interface NextVisitSummary {
   startTime: TimeOfDay;
   status: "confirmed" | "requested" | "planned";
   serviceVisitId: string | null;
+  /** Prefill values for sofa/window totals on this visit (0 when none). */
+  quantifiedQuantities: Record<QuantifiedAddOnId, number>;
+}
+
+const EMPTY_QUANTIFIED_QUANTITIES: Record<QuantifiedAddOnId, number> = Object.fromEntries(
+  (Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]).map((id) => [id, 0])
+) as Record<QuantifiedAddOnId, number>;
+
+async function resolveVisitQuantifiedQuantities(serviceVisitId: string): Promise<Record<QuantifiedAddOnId, number>> {
+  const repo = createSupabaseSchedulingRepository();
+  const bookingRepo = createSupabaseBookingRepository();
+  const visit = await repo.findServiceVisitById(serviceVisitId);
+  if (!visit) return { ...EMPTY_QUANTIFIED_QUANTITIES };
+
+  const pricing = await repo.findServiceVisitPricingByVisitId(serviceVisitId);
+  let inclusionSnapshot: unknown = null;
+
+  if (visit.prepaidPackageId) {
+    let bookingOrderId = visit.bookingOrderId;
+    if (!bookingOrderId) {
+      const pkg = await repo.findPrepaidPackageById(visit.prepaidPackageId);
+      bookingOrderId = pkg?.bookingOrderId ?? null;
+    }
+    if (bookingOrderId) {
+      const bookingOrder = await bookingRepo.findBookingOrderById(bookingOrderId);
+      inclusionSnapshot = bookingOrder?.pricingSnapshot ?? null;
+    }
+  } else if (visit.recurringScheduleId) {
+    const scope = await repo.findActiveRecurringScopeVersion(visit.recurringScheduleId);
+    inclusionSnapshot = scope?.pricingSnapshot ?? null;
+  } else if (visit.bookingOrderId) {
+    const bookingOrder = await bookingRepo.findBookingOrderById(visit.bookingOrderId);
+    inclusionSnapshot = bookingOrder?.pricingSnapshot ?? null;
+  }
+
+  const quantities = { ...EMPTY_QUANTIFIED_QUANTITIES };
+  for (const id of Object.keys(QUANTIFIED_ADD_ON_CATALOG) as QuantifiedAddOnId[]) {
+    quantities[id] = resolveDisplayedQuantifiedQuantity(id, pricing?.pricingSnapshot, inclusionSnapshot);
+  }
+  return quantities;
 }
 
 /**
@@ -40,6 +84,7 @@ export async function listNextSixVisits(customerId: string): Promise<NextVisitSu
           startTime: plan.plannedStartTime,
           status: "planned",
           serviceVisitId: null,
+          quantifiedQuantities: { ...EMPTY_QUANTIFIED_QUANTITIES },
         });
         continue;
       }
@@ -57,6 +102,7 @@ export async function listNextSixVisits(customerId: string): Promise<NextVisitSu
           startTime: usesConfirmedTime ? localTimeOf(visit.confirmedStartAt!.toISOString()) : plan.plannedStartTime,
           status: usesConfirmedTime ? "confirmed" : "requested",
           serviceVisitId: visit.id,
+          quantifiedQuantities: await resolveVisitQuantifiedQuantities(visit.id),
         });
       }
     }

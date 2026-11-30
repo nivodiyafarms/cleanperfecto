@@ -96,7 +96,8 @@ export default async function MyCleaningsPage() {
                       <label key={addOn.id} className="flex items-center gap-2 text-sm text-foreground">
                         <span>
                           {addOn.id === "sofa_cleaning" ? SOFA_CLEANING_STEPPER_LABEL : addOn.label} (
-                          {formatMoney(addOn.perUnitAmount)}/{addOn.id === "sofa_cleaning" ? "seat" : "window"})
+                          {formatMoney(addOn.perUnitAmount)}/{addOn.id === "sofa_cleaning" ? "seat" : "window"}) —
+                          Total for this visit
                         </span>
                         <input
                           type="number"
@@ -104,7 +105,7 @@ export default async function MyCleaningsPage() {
                           min={0}
                           max={1000}
                           step={1}
-                          defaultValue={0}
+                          defaultValue={visit.quantifiedQuantities[addOn.id] ?? 0}
                           className="w-20 rounded-md border border-border px-2 py-1 text-sm"
                         />
                       </label>

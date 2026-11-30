@@ -7,6 +7,7 @@ import { OFFER_ENDS_AT, OFFER_SWITCH_AT } from "@/lib/offers/first-cleaning-offe
 import {
   isPricingSnapshotSufficient,
   isUnchangedNormalBookingSelection,
+  OUTDOOR_EXTRAS_NOT_AVAILABLE_ON_PREPAID_MESSAGE,
   resolveNormalBookingCheckoutPricing,
   resolvePrepaidBookingCheckoutPricing,
 } from "./resolve-booking-checkout-pricing";
@@ -232,6 +233,59 @@ describe("Gap 2 — December expires_at is creation + 30 minutes", () => {
       bookingNow: new Date(OFFER_ENDS_AT.getTime() + 60_000),
     });
     expect(afterCutoff.ok).toBe(false);
+  });
+
+  it("blocks prepaid checkout when porch/patio/garage outdoor extras are on the quote (Fix 2)", () => {
+    const outdoorCases = [
+      { porchSqFt: 80 },
+      { patioSqFt: 150 },
+      { garageCars: 2 },
+      { trio: "small" as const },
+    ];
+    for (const outdoorSelection of outdoorCases) {
+      const input = baseInput({
+        outdoorSelection,
+        quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+        firstCleaningEligible: true,
+      });
+      const saved = snapshotFor(input);
+      const blocked = resolvePrepaidBookingCheckoutPricing({
+        baseInput: input,
+        snapshotResult: saved,
+        frequency: "weekly",
+        firstCleaningEligible: true,
+        revisedEstimateAccepted: true,
+        bookingNow: new Date("2026-11-20T12:00:00-06:00"),
+      });
+      expect(blocked.ok).toBe(false);
+      if (blocked.ok) return;
+      expect(blocked.reason).toBe("outdoor_extras_not_available_on_prepaid");
+      expect(blocked.message).toBe(OUTDOOR_EXTRAS_NOT_AVAILABLE_ON_PREPAID_MESSAGE);
+    }
+  });
+
+  it("still allows prepaid checkout with sofa/windows and no outdoor extras", () => {
+    const input = baseInput({
+      quantifiedAddOns: [
+        { id: "sofa_cleaning", quantity: 3 },
+        { id: "interior_window_detailing", quantity: 5 },
+        { id: "exterior_window_cleaning", quantity: 5 },
+      ],
+      firstCleaningEligible: true,
+    });
+    const saved = snapshotFor(input);
+    const pricing = resolvePrepaidBookingCheckoutPricing({
+      baseInput: input,
+      snapshotResult: saved,
+      frequency: "weekly",
+      firstCleaningEligible: true,
+      revisedEstimateAccepted: true,
+      bookingNow: new Date("2026-11-20T12:00:00-06:00"),
+    });
+    expect(pricing.ok).toBe(true);
+    if (!pricing.ok) return;
+    expect(pricing.result.quantifiedAddOnsTotal).toBe(157);
+    expect(pricing.result.outdoorChargesTotal).toBe(0);
   });
 });
 
