@@ -6,6 +6,7 @@ import { HOMEPAGE_BANNER_HEADLINE, REWARDS_PAGE_HREF } from "@/lib/referrals/cop
 import { SITE_CONTACT } from "@/lib/site-contact";
 import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
 import HeroVideoBackground from "./HeroVideoBackground";
+import { HolidayHeroAccents, HolidayHeroLine } from "./HolidayHeroTouch";
 
 function TagIcon() {
   return (
@@ -85,6 +86,7 @@ export default async function Hero() {
       className="relative isolate overflow-hidden px-6 pt-28 pb-12 min-h-[700px] lg:flex lg:h-[88vh] lg:min-h-[760px] lg:items-center lg:px-8 lg:pt-8 lg:pb-8"
     >
       <HeroVideoBackground />
+      <HolidayHeroAccents nowIso={nowIso} />
 
       <div className="relative mx-auto w-full max-w-7xl">
         <div className="max-w-xl text-left">
@@ -100,6 +102,8 @@ export default async function Hero() {
               <span className="font-semibold text-primary underline underline-offset-2">Learn more</span>
             </Link>
           </p>
+
+          <HolidayHeroLine nowIso={nowIso} />
 
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
             From lived-in to{" "}

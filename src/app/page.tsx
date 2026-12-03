@@ -15,10 +15,10 @@ import ServiceArea from "@/components/sections/ServiceArea";
 import QuoteSection from "@/components/sections/QuoteSection";
 import SiteFooter from "@/components/footer/SiteFooter";
 
-// Offer copy is request-time via Hero's connection() + server nowIso.
-// No long ISR window around Dec 1 / Jan 1 midnights. Residual lag: only
-// the brief client tick after hydration if the visitor's clock differs
-// from the server by a second or two.
+// Offer copy and the seasonal holiday hero touch are request-time via Hero's
+// connection() + server nowIso. No long ISR window around Dec 1 / Jan 1 / Jan 8
+// midnights. Residual lag: only the brief client sync after hydration if the
+// visitor's clock differs from the server by a second or two.
 
 export default function Home() {
   return (
