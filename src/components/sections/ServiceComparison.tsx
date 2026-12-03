@@ -115,7 +115,10 @@ export default function ServiceComparison() {
             </p>
           </GlassPanel>
 
-          <GlassPanel className="border-primary/30 p-8">
+          <GlassPanel
+            id="deep-cleaning"
+            className="scroll-mt-28 border-primary/30 p-8 sm:scroll-mt-24"
+          >
             <h3 className="text-xl font-semibold text-foreground">Deep Cleaning</h3>
             <p className="mt-2 text-muted">
               An intensive, detail-first clean for built-up dirt, grime, and
