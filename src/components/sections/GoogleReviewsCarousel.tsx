@@ -152,7 +152,7 @@ export default function GoogleReviewsCarousel({
   return (
     <section
       aria-label="Featured Google reviews"
-      className="overflow-x-hidden px-6 pt-10 pb-8 sm:pt-12 sm:pb-10 lg:px-8 lg:pt-14 lg:pb-12"
+      className="overflow-x-hidden px-6 pt-14 pb-0 sm:pt-16 lg:px-8 lg:pt-18"
     >
       <div className="mx-auto min-w-0 max-w-7xl">
         <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-end sm:justify-between sm:text-left">

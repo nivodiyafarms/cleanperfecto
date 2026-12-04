@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useSelection } from "@/components/SelectionProvider";
-import { COMMERCIAL_PROPERTY_TYPE_IDS, PROPERTY_TYPES } from "@/lib/property-types";
+import { PROPERTY_TYPES } from "@/lib/property-types";
 import { SERVICES } from "@/lib/services";
 import PropertyImage from "./PropertyImage";
 import PropertyTypeSelector from "./PropertyTypeSelector";
@@ -15,7 +14,6 @@ export default function HeroInteractive() {
     PROPERTY_TYPES.find((type) => type.id === propertyType) ?? PROPERTY_TYPES[0];
   const activeService =
     SERVICES.find((service) => service.id === serviceId) ?? SERVICES[0];
-  const isCommercial = COMMERCIAL_PROPERTY_TYPE_IDS.includes(propertyType);
 
   return (
     <div className="flex flex-col items-center gap-6 sm:items-start lg:w-full lg:max-w-4xl">
@@ -46,19 +44,6 @@ export default function HeroInteractive() {
             </li>
           ))}
         </ul>
-      </div>
-
-      <div className="flex flex-col items-center gap-2 sm:items-start">
-        <Link
-          href={isCommercial ? "#quote" : "/quote"}
-          className="inline-flex items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
-        >
-          {isCommercial ? "Request a Commercial Quote" : "Get My Cleaning Quote"}
-        </Link>
-        <p className="max-w-xs text-center text-xs text-muted sm:text-left">
-          Pricing depends on property size, condition, service type, and
-          frequency.
-        </p>
       </div>
 
       <p className="sr-only" role="status" aria-live="polite">
