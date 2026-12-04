@@ -100,7 +100,7 @@ interface RequiredConsentCheckboxProps {
  * Consent" is a separate control that only opens the read-only dialog; it
  * never toggles or implies acceptance of the checkbox itself.
  */
-function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValidationError }: RequiredConsentCheckboxProps) {
+export function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValidationError }: RequiredConsentCheckboxProps) {
   return (
     <div className="mt-4">
       <label htmlFor={id} className="flex items-start gap-3 text-sm text-foreground">
@@ -114,13 +114,23 @@ function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValid
         />
         <span>{COMBINED_CONSENT_CHECKBOX_COPY}</span>
       </label>
-      <button
-        type="button"
-        onClick={onViewTerms}
-        className="mt-1.5 ml-7 text-xs font-medium text-secondary underline decoration-secondary/40 underline-offset-2"
-      >
-        View Terms &amp; Consent
-      </button>
+      <div className="mt-1.5 ml-7 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <button
+          type="button"
+          onClick={onViewTerms}
+          className="text-xs font-medium text-secondary underline decoration-secondary/40 underline-offset-2"
+        >
+          View Terms &amp; Consent
+        </button>
+        <Link
+          href="/terms"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-sm text-xs font-medium text-secondary underline decoration-secondary/40 underline-offset-2 hover:decoration-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary"
+        >
+          Terms of Service
+        </Link>
+      </div>
       {showValidationError && (
         <p role="alert" className="mt-1.5 ml-7 text-xs font-medium text-red-700">
           Please check the box above to continue.
