@@ -141,7 +141,7 @@ export default function RealResultsSection() {
     setPlaying((prev) => (prev[i] === value ? prev : prev.map((p, k) => (k === i ? value : p))));
 
   return (
-    <section id="real-results" aria-labelledby="real-results-heading" className="bg-background px-6 py-10 sm:py-12 lg:px-8 lg:py-14">
+    <section id="real-results" aria-labelledby="real-results-heading" className="bg-background px-6 pt-10 pb-0 sm:pt-12 lg:px-8 lg:pt-14">
       <div className="mx-auto max-w-7xl">
         <div className="mx-auto max-w-2xl text-center">
           <h2 id="real-results-heading" className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">

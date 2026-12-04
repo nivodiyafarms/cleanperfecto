@@ -4,7 +4,7 @@ export default function CleaningServiceSelector() {
   return (
     <section
       aria-labelledby="find-service-heading"
-      className="px-6 pt-10 pb-8 sm:pt-12 sm:pb-10 lg:px-8 lg:pt-14 lg:pb-12"
+      className="px-6 pt-14 pb-8 sm:pt-16 sm:pb-10 lg:px-8 lg:pt-18 lg:pb-12"
     >
       <div className="mx-auto max-w-7xl">
         <div className="mx-auto max-w-2xl text-center">
