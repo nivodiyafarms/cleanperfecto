@@ -311,15 +311,6 @@ export default function StartingPrices() {
           service frequency. Your final rate will be confirmed before
           service.
         </p>
-
-        <div className="mt-8 flex justify-center">
-          <Link
-            href="/quote"
-            className="inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground transition-colors hover:bg-secondary"
-          >
-            Get My Cleaning Quote
-          </Link>
-        </div>
       </div>
     </section>
   );
