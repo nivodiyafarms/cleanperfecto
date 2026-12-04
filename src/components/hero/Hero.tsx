@@ -2,10 +2,10 @@ import { connection } from "next/server";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
-import { HOMEPAGE_BANNER_HEADLINE, REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
 import HeroVideoBackground from "./HeroVideoBackground";
+import { HolidayHeroAccents } from "./HolidayHeroTouch";
 
 function TagIcon() {
   return (
@@ -85,21 +85,11 @@ export default async function Hero() {
       className="relative isolate overflow-hidden px-6 pt-28 pb-12 min-h-[700px] lg:flex lg:h-[88vh] lg:min-h-[760px] lg:items-center lg:px-8 lg:pt-8 lg:pb-8"
     >
       <HeroVideoBackground />
+      <HolidayHeroAccents nowIso={nowIso} />
 
       <div className="relative mx-auto w-full max-w-7xl">
         <div className="max-w-xl text-left">
-          <FirstCleaningOfferBadge nowIso={nowIso} />
-
-          {isDecember && (
-            <p className="mt-2 text-xs text-white/75">Book during December 2026 · New customers</p>
-          )}
-
-          <p className="mt-3 text-sm text-white/85">
-            <Link href={REWARDS_PAGE_HREF} className="underline-offset-2 hover:underline">
-              {HOMEPAGE_BANNER_HEADLINE}{" "}
-              <span className="font-semibold text-primary underline underline-offset-2">Learn more</span>
-            </Link>
-          </p>
+          <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
 
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
             From lived-in to{" "}

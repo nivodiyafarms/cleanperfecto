@@ -79,6 +79,7 @@ describe("referral copy", () => {
   it("places the homepage banner under the hero, the offers link in the footer, and the terms section on the terms page", () => {
     const home = readFileSync("src/app/page.tsx", "utf8");
     const hero = readFileSync("src/components/hero/Hero.tsx", "utf8");
+    const offerBadge = readFileSync("src/components/hero/FirstCleaningOfferBadge.tsx", "utf8");
     const rewards = readFileSync("src/app/rewards/page.tsx", "utf8");
     const termsPage = readFileSync("src/app/terms/page.tsx", "utf8");
     const footer = readFileSync("src/components/footer/SiteFooter.tsx", "utf8");
@@ -91,10 +92,10 @@ describe("referral copy", () => {
     expect(home).not.toContain("offer_time_override");
     expect(home).not.toContain("resolveOfferTime");
     expect(home).not.toContain("ReferralOffer");
-    expect(hero).toContain("HOMEPAGE_BANNER_HEADLINE");
-    expect(hero).toContain("REWARDS_PAGE_HREF");
-    expect(hero).toContain("Learn more");
-    expect(hero.indexOf("<FirstCleaningOfferBadge")).toBeLessThan(hero.indexOf("{HOMEPAGE_BANNER_HEADLINE}"));
+    expect(hero).toContain('<FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />');
+    expect(offerBadge).toContain("HOMEPAGE_BANNER_HEADLINE");
+    expect(offerBadge).toContain("REWARDS_PAGE_HREF");
+    expect(offerBadge).toContain("Learn more");
 
     expect(rewards).toContain("REWARDS_PAGE_BULLETS");
     expect(rewards).toContain("SEE_FULL_TERMS_LABEL");
