@@ -2,11 +2,10 @@ import { connection } from "next/server";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
-import { HOMEPAGE_BANNER_HEADLINE, REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
 import HeroVideoBackground from "./HeroVideoBackground";
-import { HolidayHeroAccents, HolidayHeroLine } from "./HolidayHeroTouch";
+import { HolidayHeroAccents } from "./HolidayHeroTouch";
 
 function TagIcon() {
   return (
@@ -90,20 +89,7 @@ export default async function Hero() {
 
       <div className="relative mx-auto w-full max-w-7xl">
         <div className="max-w-xl text-left">
-          <FirstCleaningOfferBadge nowIso={nowIso} />
-
-          {isDecember && (
-            <p className="mt-2 text-xs text-white/75">Book during December 2026 · New customers</p>
-          )}
-
-          <p className="mt-3 text-sm text-white/85">
-            <Link href={REWARDS_PAGE_HREF} className="underline-offset-2 hover:underline">
-              {HOMEPAGE_BANNER_HEADLINE}{" "}
-              <span className="font-semibold text-primary underline underline-offset-2">Learn more</span>
-            </Link>
-          </p>
-
-          <HolidayHeroLine nowIso={nowIso} />
+          <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
 
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
             From lived-in to{" "}

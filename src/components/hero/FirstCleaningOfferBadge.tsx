@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   DECEMBER_BOOKING_DEADLINE_COPY,
@@ -11,6 +12,7 @@ import {
   getCountdownParts,
   type ActiveFirstCleaningOffer,
 } from "@/lib/offers/first-cleaning-offer";
+import { HOMEPAGE_BANNER_HEADLINE, REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 
 const LAUNCH_SUPPORTING_TEXT = "Launch Month Special · Ends August 31";
 const STANDARD_SUPPORTING_TEXT = "New customers · Standard, Deep & Move-In/Move-Out";
@@ -35,6 +37,8 @@ function computeSnapshot(asOfMs: number): OfferSnapshot {
 interface FirstCleaningOfferBadgeProps {
   /** Server-rendered instant (ISO string) used to seed the first client render so hydration never mismatches. */
   nowIso: string;
+  /** "homepage" renders the simplified hero offer box with the referral link inside and keeps referral visible after expiry. */
+  variant?: "default" | "homepage";
 }
 
 /**
@@ -43,9 +47,13 @@ interface FirstCleaningOfferBadgeProps {
  * then re-evaluates the active offer every second against the visitor's
  * own clock, which also makes offer-phase transitions (and the countdown
  * reaching zero) happen live without a redeploy. When no offer is active,
- * renders nothing.
+ * renders nothing in default mode, or keeps the referral message visible in
+ * homepage mode.
  */
-export default function FirstCleaningOfferBadge({ nowIso }: FirstCleaningOfferBadgeProps) {
+export default function FirstCleaningOfferBadge({
+  nowIso,
+  variant = "default",
+}: FirstCleaningOfferBadgeProps) {
   const [snapshot, setSnapshot] = useState<OfferSnapshot>(() =>
     computeSnapshot(new Date(nowIso).getTime())
   );
@@ -58,6 +66,63 @@ export default function FirstCleaningOfferBadge({ nowIso }: FirstCleaningOfferBa
   }, []);
 
   const { offer, asOfMs } = snapshot;
+
+  if (variant === "homepage") {
+    const isDecember = offer?.offerType === "december";
+    const countdownText =
+      offer && offer.showCountdown && offer.expiresAt
+        ? formatCountdown(getCountdownParts(new Date(asOfMs), offer.expiresAt))
+        : null;
+    const deadlineLabel =
+      offer?.offerType === "launch"
+        ? DEADLINE_LABEL_LAUNCH
+        : offer?.offerType === "standard"
+          ? DEADLINE_LABEL_STANDARD
+          : DEADLINE_LABEL_DECEMBER;
+    const homepageEndsLabel =
+      offer?.offerType === "launch"
+        ? "Ends August 31, 11:59 PM CT"
+        : offer?.offerType === "standard"
+          ? "Ends November 30, 11:59 PM CT"
+          : "Ends Dec 31, 11:59 PM CT";
+
+    return (
+      <div
+        className={
+          isDecember
+            ? "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/50 bg-foreground/50 px-5 py-3 shadow-[inset_0_0_0_1px_rgba(88,199,201,0.25)] backdrop-blur-sm sm:py-3.5"
+            : "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/40 bg-foreground/50 px-5 py-3 backdrop-blur-sm sm:py-3.5"
+        }
+      >
+        {offer && (
+          <>
+            <p className="text-sm font-semibold leading-snug text-white sm:text-base">
+              Get {offer.percent}% off your first cleaning
+            </p>
+            {countdownText && (
+              <p className="text-xs font-medium tabular-nums text-white/85">
+                <span aria-hidden="true">
+                  {homepageEndsLabel} · {countdownText}
+                </span>
+                <span className="sr-only">{deadlineLabel}</span>
+              </p>
+            )}
+          </>
+        )}
+
+        <p className="text-xs text-white/85 sm:text-sm">
+          {HOMEPAGE_BANNER_HEADLINE}{" "}
+          <Link
+            href={REWARDS_PAGE_HREF}
+            className="font-semibold text-primary underline underline-offset-2 hover:text-primary/85"
+          >
+            Learn more
+          </Link>
+        </p>
+      </div>
+    );
+  }
+
   if (!offer) {
     return null;
   }
