@@ -215,7 +215,7 @@ export const DECEMBER_OFFER_HEADLINE =
 export const DECEMBER_OFFER_SUPPORTING = "Book during December 2026.";
 
 export const DECEMBER_OFFER_QUALIFICATION =
-  "New customers. $99 minimum service total. Discount applies to eligible cleaning charges; excludes add-ons. See terms.";
+  "New customers. $99 minimum service total. Discount applies to eligible cleaning charges; excludes add-ons.";
 
 export const DECEMBER_TERMS_BOOKING_WINDOW =
   "For new customers who start an eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot combine with other offers.";

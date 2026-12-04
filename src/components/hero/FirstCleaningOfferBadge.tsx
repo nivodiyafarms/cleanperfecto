@@ -24,6 +24,8 @@ const DEADLINE_LABEL_DECEMBER = DECEMBER_BOOKING_DEADLINE_COPY;
 // below the advertised percentage, so the badge must never imply every job
 // gets the full percentage off.
 const MINIMUM_SERVICE_TOTAL_NOTE = "*$99 minimum service total applies.";
+// Anchor on /terms for the first-cleaning offer section (id exists on the terms page).
+const FIRST_CLEANING_OFFER_TERMS_HREF = "/terms#first-cleaning-offer";
 
 interface OfferSnapshot {
   asOfMs: number;
@@ -190,7 +192,18 @@ export default function FirstCleaningOfferBadge({
       )}
 
       {isDecember ? (
-        <p className="text-[11px] leading-snug text-white/65">{DECEMBER_OFFER_QUALIFICATION}</p>
+        <p className="text-[11px] leading-snug text-white/65">
+          {DECEMBER_OFFER_QUALIFICATION}{" "}
+          <Link
+            href={FIRST_CLEANING_OFFER_TERMS_HREF}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-sm font-medium text-primary underline underline-offset-2 hover:text-primary/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            See terms
+          </Link>
+          .
+        </p>
       ) : (
         <p className="text-[11px] text-white/60">{MINIMUM_SERVICE_TOTAL_NOTE}</p>
       )}

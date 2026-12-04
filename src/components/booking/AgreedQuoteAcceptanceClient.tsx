@@ -160,9 +160,19 @@ export default function AgreedQuoteAcceptanceClient({
           <input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} className="mt-0.5" />
           {COMBINED_CONSENT_CHECKBOX_COPY}
         </label>
-        <button type="button" onClick={() => setTermsOpen(true)} className="mt-2 text-xs text-secondary hover:underline">
-          View Terms &amp; Consent
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button type="button" onClick={() => setTermsOpen(true)} className="text-xs text-secondary hover:underline">
+            View Terms &amp; Consent
+          </button>
+          <Link
+            href="/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-sm text-xs font-medium text-secondary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary"
+          >
+            Terms of Service
+          </Link>
+        </div>
         {showValidationError && !consentChecked && (
           <p role="alert" className="mt-2 text-sm text-red-600">
             Please agree to the Service Terms, Cancellation &amp; Rescheduling Policy, and Payment Authorization to continue.

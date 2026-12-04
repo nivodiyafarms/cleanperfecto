@@ -54,6 +54,21 @@ describe("FirstCleaningOfferBadge", () => {
       expect(html).toContain("$99 minimum service total");
     });
 
+    it("links the December 'See terms' text to the first-cleaning-offer section of /terms in a new tab", () => {
+      const html = renderToStaticMarkup(
+        createElement(FirstCleaningOfferBadge, {
+          nowIso: "2026-12-15T18:00:00.000Z",
+        })
+      );
+
+      const link = html.match(/<a [^>]*>See terms<\/a>/);
+      expect(link, "See terms should be a link").not.toBeNull();
+      expect(link![0]).toContain('href="/terms#first-cleaning-offer"');
+      expect(link![0]).toContain('target="_blank"');
+      expect(link![0]).toContain('rel="noopener noreferrer"');
+      expect(html).toContain("excludes add-ons. ");
+    });
+
     it("renders nothing at and after Jan 1 2027 00:00 CT", () => {
       const html = renderToStaticMarkup(
         createElement(FirstCleaningOfferBadge, {
