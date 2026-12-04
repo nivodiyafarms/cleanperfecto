@@ -157,11 +157,8 @@ export default function GoogleReviewsCarousel({
       <div className="mx-auto min-w-0 max-w-7xl">
         <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-end sm:justify-between sm:text-left">
           <div>
-            <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Featured Google Reviews</h2>
-            <p className="mt-2 text-muted">
-              A curated selection from our verified Google Business Profile. Google determines which reviews are available to show
-              here — this is not every review, and not necessarily the newest.
-            </p>
+            <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">What our customers say</h2>
+            <p className="mt-2 text-muted">Selected Google reviews.</p>
           </div>
           <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm text-foreground">
             <GoogleMonogram />
