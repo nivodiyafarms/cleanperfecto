@@ -1,5 +1,11 @@
 import Link from "next/link";
 import {
+  formatCatalogAddOnPrice,
+  formatSofaSeatPrice,
+  formatSpecialRoomHomepagePrice,
+  formatWindowPanePrice,
+} from "@/lib/add-on-display";
+import {
   ADD_ON_CATALOG,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
   QUANTIFIED_ADD_ON_CATALOG,
@@ -56,7 +62,7 @@ const INDOOR_ADD_ONS = (
   const def = ADD_ON_CATALOG[id];
   return {
     label: def.label,
-    price: def.kind === "starting_at" ? `Starting at $${def.amount}` : `$${def.amount}`,
+    price: formatCatalogAddOnPrice(def),
   };
 });
 
@@ -64,10 +70,12 @@ const QUANTIFIED_WINDOW_ADD_ONS = (["interior_window_detailing", "exterior_windo
   const def = QUANTIFIED_ADD_ON_CATALOG[id];
   return {
     label: def.label,
-    price: `$${def.perUnitAmount!} each`,
+    price: formatWindowPanePrice(def.perUnitAmount),
     note: id === "exterior_window_cleaning" ? EXTERIOR_WINDOW_CUSTOMER_NOTE : undefined,
   };
 });
+
+const SOFA_SEAT_PRICE = formatSofaSeatPrice(QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.perUnitAmount);
 
 function formatSizeBands(config: SizeBand<string>[]) {
   return config.map((band, index) => {
@@ -153,6 +161,10 @@ export default function StartingPrices() {
           <p className="mt-2 text-sm text-muted">
             Based on property size, condition, and requested scope.
           </p>
+          <p className="mt-2 text-sm text-muted">
+            Choose Basic, or upgrade to Complete with fridge, oven and cabinet
+            interior cleaning for an additional package charge.
+          </p>
         </div>
 
         <div className="mt-10 text-center">
@@ -176,7 +188,7 @@ export default function StartingPrices() {
                 <li key={room.label} className="flex items-baseline justify-between gap-3">
                   <span>{room.label}</span>
                   <span className="font-medium text-foreground whitespace-nowrap">
-                    ${room.standard} Standard / ${room.deepOrMove} Deep or Move
+                    {formatSpecialRoomHomepagePrice(room.standard, room.deepOrMove)}
                   </span>
                 </li>
               ))}
@@ -204,7 +216,7 @@ export default function StartingPrices() {
               ))}
               <li className="flex items-baseline justify-between gap-3">
                 <span>Sofa deep cleaning</span>
-                <span className="font-medium text-foreground whitespace-nowrap">$19 per seat</span>
+                <span className="font-medium text-foreground whitespace-nowrap">{SOFA_SEAT_PRICE}</span>
               </li>
             </ul>
             <p className="mt-4 text-xs text-muted">
