@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import HeroInteractive from "./HeroInteractive";
 import { SelectionProvider } from "@/components/SelectionProvider";
 import { PROPERTY_TYPES } from "@/lib/property-types";
-import { SERVICES } from "@/lib/services";
+import { DEFAULT_SERVICE_ID, SERVICES } from "@/lib/services";
 
 function renderHeroInteractive() {
   return renderToStaticMarkup(createElement(SelectionProvider, null, createElement(HeroInteractive)));
@@ -31,5 +31,16 @@ describe("HeroInteractive", () => {
     expect(html).not.toContain("Request a Commercial Quote");
     expect(html).not.toContain("Pricing depends on property size");
     expect(html).not.toContain('href="/quote"');
+  });
+
+  it("shows add-ons wording, the active service note, and the add-ons link", () => {
+    const html = renderHeroInteractive();
+    const defaultService = SERVICES.find((service) => service.id === DEFAULT_SERVICE_ID)!;
+
+    expect(html).toContain("Pay for what you need. Select your add-ons, priced separately.");
+    expect(html).toContain(defaultService.addOnsNote);
+    expect(html).toContain("Add-on prices start from the amounts shown.");
+    expect(html).toContain("View add-ons &amp; prices");
+    expect(html).toContain('href="/add-ons"');
   });
 });

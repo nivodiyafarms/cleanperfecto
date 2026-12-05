@@ -5,6 +5,11 @@ export interface Service {
   name: string;
   description: string;
   included: string[];
+  /**
+   * Service-specific add-on note shown under the included list in the
+   * homepage service selector detail card (HeroInteractive only).
+   */
+  addOnsNote: string;
   /** Screen-reader description of what the interactive property illustrates for this service. */
   visualState: string;
 }
@@ -21,6 +26,8 @@ export const SERVICES: Service[] = [
       "Kitchen & bathroom refresh",
       "Trash removal",
     ],
+    addOnsNote:
+      "Oven, fridge and cabinet interior cleaning are available as optional extras.",
     visualState:
       "The home appears fresh, polished, and organized with a soft clean glow.",
   },
@@ -36,6 +43,8 @@ export const SERVICES: Service[] = [
       "Detailed bathroom surfaces",
       "Interior window refresh (up to 5 panes)",
     ],
+    addOnsNote:
+      "Includes up to 5 reachable interior window panes. Oven, fridge and cabinet interior cleaning are optional extras.",
     visualState:
       "Detailed hotspots glow across baseboards, doors, handles, and bathroom surfaces.",
   },
@@ -50,6 +59,8 @@ export const SERVICES: Service[] = [
       "Detailed cabinet exteriors",
       "Move-ready final walkthrough",
     ],
+    addOnsNote:
+      "Choose Basic, or upgrade to Complete for fridge, oven and cabinet interior cleaning.",
     visualState:
       "Furniture fades away, revealing a fully emptied and reset property.",
   },
@@ -64,6 +75,8 @@ export const SERVICES: Service[] = [
       "Priority booking",
       "Loyalty pricing",
     ],
+    addOnsNote:
+      "Choose extras to suit your routine. Your agreed cleaning scope confirms what's included.",
     visualState:
       "A subtle recurring cycle ring appears around the property, marking scheduled visits.",
   },

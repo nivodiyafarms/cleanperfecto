@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useSelection } from "@/components/SelectionProvider";
 import { PROPERTY_TYPES } from "@/lib/property-types";
 import { SERVICES } from "@/lib/services";
@@ -44,6 +45,19 @@ export default function HeroInteractive() {
             </li>
           ))}
         </ul>
+        <div className="mt-3 space-y-1 text-xs text-muted">
+          <p>Pay for what you need. Select your add-ons, priced separately.</p>
+          <p>{activeService.addOnsNote}</p>
+          <p>Add-on prices start from the amounts shown.</p>
+          <p>
+            <Link
+              href="/add-ons"
+              className="font-medium text-secondary underline-offset-2 hover:underline"
+            >
+              View add-ons &amp; prices
+            </Link>
+          </p>
+        </div>
       </div>
 
       <p className="sr-only" role="status" aria-live="polite">
