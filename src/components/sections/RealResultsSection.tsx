@@ -152,7 +152,7 @@ export default function RealResultsSection() {
 
         <div
           ref={scrollerRef}
-          className="-mx-6 mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-6 px-6 pb-2 [scrollbar-width:none] md:mx-auto md:grid md:max-w-5xl md:grid-cols-3 md:gap-6 md:overflow-visible md:px-0 lg:mt-10"
+          className="-mx-6 mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-6 px-6 pb-2 [scrollbar-width:none] md:mx-auto md:grid md:max-w-5xl md:grid-cols-3 md:gap-6 md:overflow-visible md:px-0 lg:mt-10 lg:max-w-7xl lg:grid-cols-6 lg:gap-4"
           aria-roledescription="carousel"
           aria-label="Before and after videos"
         >
