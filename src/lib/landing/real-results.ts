@@ -29,6 +29,24 @@ export const REAL_RESULTS: readonly RealResult[] = [
     src: "/videos/results/results-bathtub.mp4",
     poster: "/videos/results/results-bathtub.jpg",
   },
+  {
+    id: "toilet-hinge",
+    caption: "Toilet hinge · Detail cleaning",
+    src: "/videos/results/results-toilet-hinge.mp4",
+    poster: "/videos/results/results-toilet-hinge.jpg",
+  },
+  {
+    id: "window-sill",
+    caption: "Window sill and track · Deep clean",
+    src: "/videos/results/results-window-sill.mp4",
+    poster: "/videos/results/results-window-sill.jpg",
+  },
+  {
+    id: "behind-stove",
+    caption: "Behind the stove · Deep clean",
+    src: "/videos/results/results-behind-stove.mp4",
+    poster: "/videos/results/results-behind-stove.jpg",
+  },
 ];
 
 /** Pick the single card that should play: the most-visible one at or above the threshold. */

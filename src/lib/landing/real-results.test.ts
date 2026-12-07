@@ -10,9 +10,17 @@ describe("real results content", () => {
       "Glass stovetop · Deep clean",
       "Shower glass · Soap scum removal",
       "Bathtub · Deep cleaning",
+      "Toilet hinge · Detail cleaning",
+      "Window sill and track · Deep clean",
+      "Behind the stove · Deep clean",
     ]);
     expect(TIKTOK_URL).toBe("https://www.tiktok.com/@cleanperfecto6");
     expect(FACEBOOK_URL).toBe("https://www.facebook.com/share/1DTNrpKxMc/");
+  });
+
+  it("shows six clips with unique ids", () => {
+    expect(REAL_RESULTS).toHaveLength(6);
+    expect(new Set(REAL_RESULTS.map((r) => r.id)).size).toBe(6);
   });
 
   it("points at media files that exist in public/", () => {
