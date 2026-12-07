@@ -12,6 +12,12 @@ export const FACEBOOK_URL = "https://www.facebook.com/share/1DTNrpKxMc/";
 
 export const REAL_RESULTS: readonly RealResult[] = [
   {
+    id: "behind-stove",
+    caption: "Behind the stove · Deep clean",
+    src: "/videos/results/results-behind-stove.mp4",
+    poster: "/videos/results/results-behind-stove.jpg",
+  },
+  {
     id: "stovetop",
     caption: "Glass stovetop · Deep clean",
     src: "/videos/results/results-stovetop.mp4",
@@ -40,12 +46,6 @@ export const REAL_RESULTS: readonly RealResult[] = [
     caption: "Window sill and track · Deep clean",
     src: "/videos/results/results-window-sill.mp4",
     poster: "/videos/results/results-window-sill.jpg",
-  },
-  {
-    id: "behind-stove",
-    caption: "Behind the stove · Deep clean",
-    src: "/videos/results/results-behind-stove.mp4",
-    poster: "/videos/results/results-behind-stove.jpg",
   },
 ];
 

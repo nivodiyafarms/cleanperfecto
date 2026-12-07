@@ -7,12 +7,12 @@ describe("real results content", () => {
   it("has the approved heading, captions and links", () => {
     expect(REAL_RESULTS_HEADING).toBe("Real homes. Real results.");
     expect(REAL_RESULTS.map((r) => r.caption)).toEqual([
+      "Behind the stove · Deep clean",
       "Glass stovetop · Deep clean",
       "Shower glass · Soap scum removal",
       "Bathtub · Deep cleaning",
       "Toilet hinge · Detail cleaning",
       "Window sill and track · Deep clean",
-      "Behind the stove · Deep clean",
     ]);
     expect(TIKTOK_URL).toBe("https://www.tiktok.com/@cleanperfecto6");
     expect(FACEBOOK_URL).toBe("https://www.facebook.com/share/1DTNrpKxMc/");
