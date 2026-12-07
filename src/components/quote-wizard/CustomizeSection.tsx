@@ -2,6 +2,12 @@
 
 import { useEffect, useState } from "react";
 import {
+  formatCatalogAddOnPrice,
+  formatFromAmount,
+  formatSofaSeatPrice,
+  formatWindowPanePrice,
+} from "@/lib/add-on-display";
+import {
   ADD_ON_CATALOG,
   COMPLETE_MOVE_PACKAGE_ADD_ONS,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
@@ -19,6 +25,7 @@ import {
   PORCH_CONFIG,
   TRIO_CONFIG,
 } from "@/lib/pricing/outdoor-add-ons";
+import { SPECIAL_ROOM_CONFIG } from "@/lib/pricing/room-adjustments";
 import type {
   AddOnId,
   AlgaeMildewTreatmentSize,
@@ -61,10 +68,7 @@ const SPECIAL_ROOM_OPTIONS: { id: SpecialRoomId; label: string }[] = [
 ];
 
 function addOnPriceLabel(id: AddOnId): string {
-  const definition = ADD_ON_CATALOG[id];
-  if (definition.kind === "fixed") return `+$${definition.amount}`;
-  if (definition.kind === "starting_at") return `Starting at $${definition.amount}`;
-  return "Price to be confirmed";
+  return formatCatalogAddOnPrice(ADD_ON_CATALOG[id]);
 }
 
 interface ToggleChipProps {
@@ -446,7 +450,10 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
       <div className="flex flex-col gap-6 rounded-3xl border border-border bg-white p-5 sm:p-6">
         <div>
           <p className="text-base font-semibold text-foreground">Optional Extras</p>
-          <p className="mt-1 text-sm text-muted">Add any extra services you need. All selections are optional.</p>
+          <p className="mt-1 text-sm text-muted">
+            Pay for what you need. Select your add-ons, priced separately.
+          </p>
+          <p className="mt-1 text-sm text-muted">Prices start from the amounts shown.</p>
         </div>
 
         <div>
@@ -489,7 +496,9 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
           <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount} each`}
+              priceLabel={formatWindowPanePrice(
+                QUANTIFIED_ADD_ON_CATALOG.interior_window_detailing.perUnitAmount,
+              )}
               quantity={quantifiedQuantity(selection, "interior_window_detailing")}
               max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) =>
@@ -498,7 +507,9 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
             />
             <QuantityStepper
               label={QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.label}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount} each`}
+              priceLabel={formatWindowPanePrice(
+                QUANTIFIED_ADD_ON_CATALOG.exterior_window_cleaning.perUnitAmount,
+              )}
               quantity={quantifiedQuantity(selection, "exterior_window_cleaning")}
               max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) =>
@@ -508,7 +519,7 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
             />
             <QuantityStepper
               label={SOFA_CLEANING_STEPPER_LABEL}
-              priceLabel={`$${QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.perUnitAmount} each`}
+              priceLabel={formatSofaSeatPrice(QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.perUnitAmount)}
               quantity={quantifiedQuantity(selection, "sofa_cleaning")}
               max={MAX_QUANTIFIED_ADD_ON_QUANTITY}
               onChange={(qty) => updateSelection((prev) => setQuantifiedQuantity(prev, "sofa_cleaning", qty))}
@@ -657,8 +668,8 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
 }
 
 function addOnPriceLabelForSpecialRoom(cleaningType: WizardFormState["cleaningType"]): string {
-  if (cleaningType === "standard") return "+$15";
-  return "+$20";
+  const amount = SPECIAL_ROOM_CONFIG[cleaningType].game_room!;
+  return formatFromAmount(amount);
 }
 
 function sqFtToSize<T extends string>(sqFt: number | undefined, map: Record<T | "custom", number>): T | "custom" | null {

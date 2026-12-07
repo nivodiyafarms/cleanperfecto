@@ -3,11 +3,15 @@ import Link from "next/link";
 import SiteFooter from "@/components/footer/SiteFooter";
 import SiteNav from "@/components/nav/SiteNav";
 import {
+  formatCatalogAddOnPrice,
+  formatSofaPublicShortLine,
+  formatWindowPanePrice,
+} from "@/lib/add-on-display";
+import {
   ADD_ON_CATALOG,
   EXTERIOR_WINDOW_CUSTOMER_NOTE,
   QUANTIFIED_ADD_ON_CATALOG,
   SOFA_CLEANING_DETAIL_COPY,
-  SOFA_CLEANING_PUBLIC_SHORT_LINE,
 } from "@/lib/pricing/add-ons";
 import {
   ALGAE_MILDEW_CONFIG,
@@ -71,9 +75,7 @@ const ALGAE_MILDEW_TIERS = (["small", "medium", "large"] as const).map((size) =>
 }));
 
 function priceLabelForIndoor(id: (typeof INDOOR_PRICED_IDS)[number]): string {
-  const def = ADD_ON_CATALOG[id];
-  if (def.kind === "starting_at") return `Starting at $${def.amount}`;
-  return `$${def.amount}`;
+  return formatCatalogAddOnPrice(ADD_ON_CATALOG[id]);
 }
 
 export default function AddOnsPage() {
@@ -117,12 +119,16 @@ export default function AddOnsPage() {
           <ul className="mt-4 space-y-3 text-base text-foreground">
             <li className="flex items-baseline justify-between gap-4 border-b border-border pb-3">
               <span>{interiorWindow.label}</span>
-              <span className="shrink-0 font-medium whitespace-nowrap">${interiorWindow.perUnitAmount} each</span>
+              <span className="shrink-0 font-medium whitespace-nowrap">
+                {formatWindowPanePrice(interiorWindow.perUnitAmount)}
+              </span>
             </li>
             <li className="border-b border-border pb-3">
               <div className="flex items-baseline justify-between gap-4">
                 <span>{exteriorWindow.label}</span>
-                <span className="shrink-0 font-medium whitespace-nowrap">${exteriorWindow.perUnitAmount} each</span>
+                <span className="shrink-0 font-medium whitespace-nowrap">
+                  {formatWindowPanePrice(exteriorWindow.perUnitAmount)}
+                </span>
               </div>
               <p className="mt-1 text-sm text-muted">{EXTERIOR_WINDOW_CUSTOMER_NOTE}</p>
             </li>
@@ -133,7 +139,9 @@ export default function AddOnsPage() {
           <h2 id="sofa-addons-heading" className="text-xl font-semibold text-foreground">
             Sofa / couch cleaning
           </h2>
-          <p className="mt-2 text-sm font-medium text-foreground">{SOFA_CLEANING_PUBLIC_SHORT_LINE}</p>
+          <p className="mt-2 text-sm font-medium text-foreground">
+            {formatSofaPublicShortLine(QUANTIFIED_ADD_ON_CATALOG.sofa_cleaning.perUnitAmount)}
+          </p>
           <p className="mt-3 text-base text-foreground">{SOFA_CLEANING_DETAIL_COPY}</p>
         </section>
 

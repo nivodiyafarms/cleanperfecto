@@ -37,6 +37,12 @@ export default function ServicesGrid() {
                   </li>
                 ))}
               </ul>
+              {service.id === "move" ? (
+                <p className="mt-4 text-sm text-muted">
+                  Choose Basic, or upgrade to Complete with fridge, oven and
+                  cabinet interior cleaning for an additional package charge.
+                </p>
+              ) : null}
             </GlassPanel>
           ))}
         </div>

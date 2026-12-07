@@ -1,4 +1,5 @@
 import GlassPanel from "@/components/ui/GlassPanel";
+import Link from "next/link";
 
 const STANDARD_CATEGORIES = [
   {
@@ -66,6 +67,19 @@ function ItemGrid({ items }: { items: string[] }) {
   );
 }
 
+function AddOnsPageLink() {
+  return (
+    <p className="mt-2 text-xs">
+      <Link
+        href="/add-ons"
+        className="font-medium text-secondary underline-offset-2 hover:underline"
+      >
+        View add-ons &amp; prices
+      </Link>
+    </p>
+  );
+}
+
 export default function ServiceComparison() {
   return (
     <section
@@ -113,6 +127,7 @@ export default function ServiceComparison() {
             <p className="mt-4 text-xs text-muted">
               Additional Interior Window Detailing — Available by quote
             </p>
+            <AddOnsPageLink />
           </GlassPanel>
 
           <GlassPanel
@@ -133,6 +148,7 @@ export default function ServiceComparison() {
             <p className="mt-4 text-xs text-muted">
               Additional window detailing is available by quote.
             </p>
+            <AddOnsPageLink />
           </GlassPanel>
         </div>
       </div>
