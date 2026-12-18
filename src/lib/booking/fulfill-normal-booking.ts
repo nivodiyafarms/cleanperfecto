@@ -61,10 +61,12 @@ export async function fulfillNormalBooking(
 
   if (schedulingRepo) {
     const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
-    if (!bookingOrder || bookingOrder.bookingType !== "normal") {
-      return { transitioned: false, status: bookingOrder?.status ?? null };
-    }
-    if (bookingOrder.requestedDate && bookingOrder.requestedStartTime) {
+    if (
+      bookingOrder &&
+      bookingOrder.bookingType === "normal" &&
+      bookingOrder.requestedDate &&
+      bookingOrder.requestedStartTime
+    ) {
       customerId = bookingOrder.customerId;
       const { visitId, recurringScheduleId } = await createRequestedVisitFromBooking(schedulingRepo, {
         bookingOrderId: bookingOrder.id,
