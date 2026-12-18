@@ -3,6 +3,7 @@ import { formatSavedFirstCleaningDiscountLine } from "@/lib/offers/first-cleanin
 import type { QuantifiedAddOnResult } from "@/lib/pricing/types";
 import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
+import { isPayAfterServiceBooking } from "../cancellation-policy";
 import type { BookingEmailDetails } from "./booking-email-details";
 
 function formatMoney(amount: number): string {
@@ -51,6 +52,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     formatRequestedStartTime(bookingOrder.requestedStartTime) ??
     (bookingOrder.requestedTimeWindow ? TIME_WINDOW_LABELS[bookingOrder.requestedTimeWindow] : "your preferred time");
 
+  const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
   const quantifiedLines = quantifiedAddOnLinesFromSnapshot(
     bookingOrder.pricingSnapshot?.result?.quantifiedAddOns
@@ -68,7 +70,12 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     ...(quantifiedLines.length > 0 ? ["", "Optional extras:", ...quantifiedLines.map((line) => `- ${line}`)] : []),
     "",
     ...offer.text,
-    "Your payment method has been securely saved with Stripe. Your card has NOT been charged today.",
+    ...(payAfterService
+      ? [
+          "We've received your booking request!",
+          "No payment is required today. We'll confirm your appointment and send your final total after your cleaning.",
+        ]
+      : ["Your payment method has been securely saved with Stripe. Your card has NOT been charged today."]),
     "",
     "Our team will follow up to confirm availability for your requested date and time.",
   ];
@@ -85,7 +92,12 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
     ...offer.html,
-    "<p>Your payment method has been securely saved with Stripe. <strong>Your card has NOT been charged today.</strong></p>",
+    ...(payAfterService
+      ? [
+          "<p><strong>We&#39;ve received your booking request!</strong></p>",
+          "<p>No payment is required today. We&#39;ll confirm your appointment and send your final total after your cleaning.</p>",
+        ]
+      : ["<p>Your payment method has been securely saved with Stripe. <strong>Your card has NOT been charged today.</strong></p>"]),
     "<p>Our team will follow up to confirm availability for your requested date and time.</p>",
   ].join("");
 

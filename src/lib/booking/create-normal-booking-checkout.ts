@@ -10,7 +10,10 @@ import { captureAuditHeaders } from "@/lib/consent/capture-audit-headers";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 import { ConsentVersionChangedError, InvalidConsentStateError } from "@/lib/consent/errors";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
-import { CANCELLATION_POLICY_VERSION, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
+import { CANCELLATION_POLICY_VERSION, PAY_AFTER_SERVICE_AUTHORIZATION_COPY, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
+import { fulfillNormalBooking } from "./fulfill-normal-booking";
+import { createSupabaseAgreedQuoteInvitationRepository } from "@/lib/instant-quote/supabase-agreed-quote-invitation-repository";
+import { createSupabaseConsentRepository as createConsentRepoForFulfillment } from "@/lib/consent/consent-repository";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { getQuoteForBooking } from "./get-quote-for-booking";
 import {
@@ -67,7 +70,10 @@ export type CreateNormalBookingCheckoutResult =
 export async function createNormalBookingCheckout(
   raw: NormalBookingSelectionInput
 ): Promise<CreateNormalBookingCheckoutResult> {
-  const errors = validateNormalBookingSelection(raw);
+  // Phase 1: the card-less "Book now. Pay after your cleaning." path is the
+  // website's primary booking path. It never touches Stripe.
+  const payAfterService = raw.paymentPath === "pay_after_service";
+  const errors = validateNormalBookingSelection(raw, { requirePaymentMethodSaveAuthorization: !payAfterService });
   if (errors.length > 0) {
     return { ok: false, stage: "validation", errors };
   }
@@ -91,10 +97,14 @@ export async function createNormalBookingCheckout(
 
   let sessionUrl: string;
   try {
-    // Every normal booking creates a setup-mode Checkout Session (no
+    // The original card-save path creates a setup-mode Checkout Session (no
     // charge) — checked before any state mutation below so a disabled
-    // PAYMENT_MODE never leaves a half-created booking order behind.
-    assertCanCreateStripeSetup();
+    // PAYMENT_MODE never leaves a half-created booking order behind. The
+    // card-less path creates no Stripe session, so it is deliberately NOT
+    // gated on Stripe availability (external_only / disabled still allow it).
+    if (!payAfterService) {
+      assertCanCreateStripeSetup();
+    }
 
     // Wall-clock for audit timestamps + December booking-window enforcement.
     // Unchanged quotes keep validated saved dollars; revised estimates require
@@ -208,7 +218,7 @@ export async function createNormalBookingCheckout(
       // this booking's Payment Authorization, not just a version tag. See
       // 20260827090400's migration comment for why this exists alongside
       // cancellationPolicyVersion rather than replacing it.
-      paymentAuthorizationTextSnapshot: SAVED_PAYMENT_AUTHORIZATION_COPY,
+      paymentAuthorizationTextSnapshot: payAfterService ? PAY_AFTER_SERVICE_AUTHORIZATION_COPY : SAVED_PAYMENT_AUTHORIZATION_COPY,
       // Booking-level evidence closing the last gap: which Service Terms
       // version applied, and the exact cancellation wording shown — both
       // server-derived, never accepted from raw client input.
@@ -219,6 +229,36 @@ export async function createNormalBookingCheckout(
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 
+    if (payAfterService) {
+      // Defense in depth: this action only ever inserts bookingType
+      // "normal", but a prepaid package must never be fulfilled without
+      // its upfront payment.
+      if (bookingOrder.bookingType !== "normal" || calculationInput.isPrepaidPackage) {
+        return { ok: false, stage: "failed", message: GENERIC_ERROR_MESSAGE };
+      }
+      // A retry of an already-fulfilled booking (double click, lost
+      // response) must not re-run anything destructive; fulfillment is
+      // itself idempotent. A booking that was previously sent to Stripe
+      // card setup (awaiting_payment_method) is completed here too.
+      // Always re-run: fulfillment is idempotent, and re-running it on an
+      // already pending_confirmation booking safely repairs a linked
+      // agreed-quote invitation whose completion failed earlier, without
+      // creating another visit or re-sending emails.
+      if (bookingOrder.status !== "cancelled") {
+        const schedulingRepo = createSupabaseSchedulingRepository();
+        await fulfillNormalBooking(
+          {
+            repo,
+            schedulingRepo,
+            consentRepo: createConsentRepoForFulfillment(),
+            agreedQuoteInvitationRepo: createSupabaseAgreedQuoteInvitationRepository(),
+          },
+          bookingOrder.id,
+          { fromStatuses: ["draft", "awaiting_payment_method"] }
+        );
+      }
+      sessionUrl = `${getSiteUrl()}/booking/${bookingOrder.id}`;
+    } else {
     const stripe = getStripeClient();
     const stripeCustomerId = await resolveStripeCustomerId(
       stripe,
@@ -272,6 +312,7 @@ export async function createNormalBookingCheckout(
     // transition (findActivePaymentAttempt above already reused that
     // attempt's session in that case).
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    }
   } catch (error) {
     if (error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };

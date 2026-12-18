@@ -358,6 +358,10 @@ export default function VisitPaymentFlow({ serviceVisitId, stripeChargesAvailabl
         {needsPaymentMethod ? (
           <div className="space-y-2">
             <p className="text-sm text-muted">No saved payment method on file.</p>
+            <p className="text-sm text-muted">
+              To pay online, you&apos;ll be asked to save a card securely with Stripe first, then confirm your payment. You can also pay by cash or Zelle — contact
+              CleanPerfecto and no card is needed for those.
+            </p>
             <button onClick={handleAddPaymentMethod} disabled={processing} className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-background-alt disabled:opacity-50">
               Add payment method
             </button>

@@ -49,8 +49,10 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     ...(quantifiedLines.length > 0 ? ["", "--- Quantified extras ---", ...quantifiedLines] : []),
     "",
     "--- Payment ---",
-    "Payment method securely saved via Stripe. No charge has been collected.",
-    "Status: pending confirmation — CleanPerfecto must confirm availability.",
+    "Payment: Pay after service",
+    `Card on file: ${details.cardOnFile ? "Yes" : "No"}`,
+    "No charge has been collected.",
+    "Status: Awaiting confirmation",
   ];
   const text = textLines.join("\n");
 
@@ -75,8 +77,10 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
     "<h3>Payment</h3>",
-    "<p>Payment method securely saved via Stripe. No charge has been collected.</p>",
-    "<p><strong>Status:</strong> pending confirmation — CleanPerfecto must confirm availability.</p>",
+    "<p>Payment: Pay after service</p>",
+    `<p>Card on file: ${details.cardOnFile ? "Yes" : "No"}</p>`,
+    "<p>No charge has been collected.</p>",
+    "<p><strong>Status:</strong> Awaiting confirmation</p>",
   ].join("");
 
   return { subject, text, html };

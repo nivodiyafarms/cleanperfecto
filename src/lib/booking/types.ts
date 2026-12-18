@@ -130,6 +130,12 @@ export interface NormalBookingSelectionInput {
   outdoorSelection?: OutdoorSelection;
   quantifiedAddOns?: QuantifiedAddOnSelection[];
   paymentMethodSaveAuthorized: boolean;
+  /**
+   * "pay_after_service" books WITHOUT saving a card (Phase 1: book now, pay
+   * after the cleaning). Omitted or "save_card" keeps the original Stripe
+   * setup-mode checkout. Never accepted for prepaid packages.
+   */
+  paymentPath?: "save_card" | "pay_after_service";
   /** Required clickwrap acceptance of Service Terms + Cancellation/Rescheduling Policy + Payment Authorization — see BookingConsentCheckbox. */
   consentAccepted: boolean;
   /** The consent_versions.id actually rendered to the customer alongside the checkbox — validated server-side against the current active version, never trusted blindly. See acceptConsentClickwrap. */

@@ -10,6 +10,8 @@ import { estimateDuration } from "@/lib/scheduling/duration-engine";
 import { findAvailableCleaners } from "@/lib/scheduling/find-available-cleaners";
 import { findAvailableStartTimes } from "@/lib/scheduling/find-available-start-times";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
+import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
+import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
 
 interface RequestDetailPageProps {
   params: Promise<{ visitId: string }>;
@@ -64,7 +66,10 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
 
   return (
     <div className="max-w-3xl">
-      <h1 className="text-xl font-semibold text-foreground">Request — {visit.customerName}</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold text-foreground">Request — {visit.customerName}</h1>
+        <CardOnFileBadge cardOnFile={await customerHasCardOnFile(visit.customerId)} />
+      </div>
       <p className="mt-1 text-sm text-muted">
         {formatCadenceLabel(visit.cleaningType)}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}

@@ -46,6 +46,10 @@ export async function acceptAgreedQuoteAction(_prevState: AcceptAgreedQuoteActio
     requestedStartTime,
     paymentMethod,
     referralCode: formData.get("referralCode") ? String(formData.get("referralCode")) : undefined,
+    // Phase 1: non-prepaid agreed quotes are booked without a card. Set
+    // server-side (never from the form); prepaid packages ignore it and
+    // still pay up front through Stripe Checkout.
+    paymentPath: "pay_after_service",
   });
 
   if (result.stage === "claim_failed") {

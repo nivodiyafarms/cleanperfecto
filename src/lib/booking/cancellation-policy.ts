@@ -62,6 +62,24 @@ export const SAVED_PAYMENT_AUTHORIZATION_COPY =
   "By agreeing below, I authorize CleanPerfecto to securely keep my payment method on file and charge the applicable cancellation, rescheduling, or no-access fee described in the Cancellation & Rescheduling Policy without requiring additional authorization at the time the fee is assessed. CleanPerfecto will provide notice or a receipt for any such charge.\n\nRegular cleaning charges are not automatically charged after service. After the cleaning, I will receive my Final Total for review and payment.";
 
 /**
+ * Pay Per Cleaning payment-terms copy for the card-less "Book now. Pay
+ * after your cleaning." booking path (Phase 1). Deliberately authorizes NO
+ * saved payment method and NO automatic charge: there is no card on file
+ * to charge, so cancellation/rescheduling/no-access fees are described as
+ * owed under the policy and collected separately (Stripe payment link,
+ * cash, or Zelle), never as an off-session charge. Frozen verbatim into
+ * booking_orders.payment_authorization_text_snapshot for these bookings,
+ * which is also how the booking status page and emails recognize a
+ * card-less booking (see isPayAfterServiceBooking).
+ */
+export const PAY_AFTER_SERVICE_AUTHORIZATION_COPY =
+  "No credit card is required to book. After your cleaning, I will receive my Final Total for review and payment, and I will pay it by secure online payment link, cash, or Zelle. Saving a card with CleanPerfecto is optional and is never required to book.\n\nBy agreeing below, I also agree to the Cancellation & Rescheduling Policy, including any applicable cancellation, rescheduling, or no-access fee, which CleanPerfecto will collect separately and provide notice or a receipt for.";
+
+/** The required checkbox label for the card-less booking path (Pay Per Cleaning, website and agreed-quote). Prepaid packages keep COMBINED_CONSENT_CHECKBOX_COPY. */
+export const PAY_AFTER_SERVICE_CHECKBOX_COPY =
+  "I agree to the Terms of Service, Cancellation & Rescheduling Policy, and payment terms.";
+
+/**
  * The single required clickwrap checkbox label covering Terms +
  * Cancellation/Rescheduling/No-Access Policy + payment-method authorization
  * as ONE combined electronic acceptance — owner-approved wording
@@ -105,4 +123,14 @@ export function formatCancellationPolicySnapshot(forPrepaidPackage: boolean): st
     lines.push(PREPAID_PACKAGE_CANCELLATION_NOTE);
   }
   return lines.join("\n");
+}
+
+/**
+ * True when a booking was created through the card-less pay-after-service
+ * path — recognized from the verbatim authorization copy frozen on the
+ * booking at creation. Historical bookings (saved-card copy, prepaid copy,
+ * or null) return false, so their pages and emails are unchanged.
+ */
+export function isPayAfterServiceBooking(paymentAuthorizationTextSnapshot: string | null | undefined): boolean {
+  return paymentAuthorizationTextSnapshot === PAY_AFTER_SERVICE_AUTHORIZATION_COPY;
 }
