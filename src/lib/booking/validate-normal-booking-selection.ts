@@ -12,7 +12,15 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  * like this one cannot live there. No behavior change from when this was
  * inline; only the module boundary moved.
  */
-export function validateNormalBookingSelection(raw: NormalBookingSelectionInput): string[] {
+export function validateNormalBookingSelection(
+  raw: NormalBookingSelectionInput,
+  options: { requirePaymentMethodSaveAuthorization?: boolean } = {}
+): string[] {
+  // The saved-payment-method authorization is only meaningful when the
+  // customer is actually saving a card. The card-less pay-after-service
+  // path passes requirePaymentMethodSaveAuthorization: false; the default
+  // keeps the original Stripe setup path's requirement unchanged.
+  const requirePaymentMethodSaveAuthorization = options.requirePaymentMethodSaveAuthorization ?? true;
   const errors: string[] = [];
   if (!raw.clientRequestId) errors.push("Missing request id.");
   if (!NORMAL_FREQUENCIES.includes(raw.frequency)) errors.push("Please choose a valid cleaning frequency.");
@@ -20,7 +28,7 @@ export function validateNormalBookingSelection(raw: NormalBookingSelectionInput)
   if (!isWithinOperatingHours(raw.requestedStartTime)) {
     errors.push("Please choose a preferred start time between 8:00 AM and 5:00 PM.");
   }
-  if (!raw.paymentMethodSaveAuthorized) {
+  if (requirePaymentMethodSaveAuthorization && !raw.paymentMethodSaveAuthorized) {
     errors.push(
       "Please authorize CleanPerfecto to securely save your payment method and accept the cancellation/rescheduling policy to continue."
     );

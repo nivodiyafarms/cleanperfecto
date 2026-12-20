@@ -6,6 +6,8 @@ import {
   COMBINED_CONSENT_CHECKBOX_COPY,
   NO_ACCESS_FEE_REPLACEMENT_NOTE,
   PREPAID_PACKAGE_CANCELLATION_NOTE,
+  PAY_AFTER_SERVICE_AUTHORIZATION_COPY,
+  PAY_AFTER_SERVICE_CHECKBOX_COPY,
   PREPAID_PAYMENT_AUTHORIZATION_COPY,
   SAVED_PAYMENT_AUTHORIZATION_COPY,
 } from "@/lib/booking/cancellation-policy";
@@ -33,7 +35,9 @@ export default function TermsPage() {
       </LegalSection>
 
       <LegalSection id="acceptance" title="How you accept">
-        <p>During booking, one checkbox covers the service agreement, the cancellation and rescheduling policy, and the payment authorization for that booking:</p>
+        <p>During booking, one checkbox covers the service agreement, the cancellation and rescheduling policy, and the payment terms for that booking. For a pay-per-cleaning booking:</p>
+        <p className="rounded-2xl bg-background-alt p-4 text-sm leading-relaxed sm:text-base">{PAY_AFTER_SERVICE_CHECKBOX_COPY}</p>
+        <p>For a prepaid package:</p>
         <p className="rounded-2xl bg-background-alt p-4 text-sm leading-relaxed sm:text-base">{COMBINED_CONSENT_CHECKBOX_COPY}</p>
         <p>You can also accept the service agreement in your account by typing your legal name.</p>
       </LegalSection>
@@ -53,8 +57,16 @@ export default function TermsPage() {
       </LegalSection>
 
       <LegalSection id="payment-authorization" title="Payment authorization">
-        <p>Pay per cleaning:</p>
+        <p>Pay per cleaning — book now, pay after your cleaning:</p>
+        <p className="whitespace-pre-wrap rounded-2xl bg-background-alt p-4 text-sm leading-relaxed sm:text-base">{PAY_AFTER_SERVICE_AUTHORIZATION_COPY}</p>
+        <p>
+          Saving a card is optional. If you choose to save a card for future payments, this is the authorization that applies to the saved card:
+        </p>
         <p className="whitespace-pre-wrap rounded-2xl bg-background-alt p-4 text-sm leading-relaxed sm:text-base">{SAVED_PAYMENT_AUTHORIZATION_COPY}</p>
+        <p>
+          To pay online after your cleaning, a card is saved at that time so the payment can be completed securely. You can also pay by cash or Zelle, and no card is saved for
+          those payments.
+        </p>
         <p>Prepaid package:</p>
         <p className="whitespace-pre-wrap rounded-2xl bg-background-alt p-4 text-sm leading-relaxed sm:text-base">{PREPAID_PAYMENT_AUTHORIZATION_COPY}</p>
       </LegalSection>

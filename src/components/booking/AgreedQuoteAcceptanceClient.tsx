@@ -10,7 +10,8 @@ import {
   NO_ACCESS_FEE_REPLACEMENT_NOTE,
   PREPAID_PACKAGE_CANCELLATION_NOTE,
   PREPAID_PAYMENT_AUTHORIZATION_COPY,
-  SAVED_PAYMENT_AUTHORIZATION_COPY,
+  PAY_AFTER_SERVICE_AUTHORIZATION_COPY,
+  PAY_AFTER_SERVICE_CHECKBOX_COPY,
 } from "@/lib/booking/cancellation-policy";
 import { OPERATING_HOURS_END, OPERATING_HOURS_START } from "@/lib/booking/operating-hours";
 import type { ConsentVersionSummary } from "@/lib/booking/types";
@@ -60,7 +61,7 @@ export default function AgreedQuoteAcceptanceClient({
 
   const isPrepaidPackage = calculationInput.isPrepaidPackage;
   const needsDatePicker = !isPrepaidPackage && !agreedRequestedDate;
-  const amountDueNowLabel = isPrepaidPackage ? formatMoney(calculationResult.prepaidPackageTotal ?? calculationResult.calculatedTotal) : "$0.00 — payment method saved only";
+  const amountDueNowLabel = isPrepaidPackage ? formatMoney(calculationResult.prepaidPackageTotal ?? calculationResult.calculatedTotal) : "$0.00 — pay after your cleaning";
 
   const scopeAddOns = isPrepaidPackage ? calculationResult.packageManualQuoteAddOns : calculationResult.manualQuoteAddOns;
 
@@ -155,10 +156,17 @@ export default function AgreedQuoteAcceptanceClient({
         </section>
       )}
 
+      {!isPrepaidPackage && (
+        <section className="rounded-2xl border border-border bg-surface p-6">
+          <p className="text-sm font-semibold text-foreground">Book now. Pay after your cleaning.</p>
+          <p className="mt-1 text-sm text-muted">No credit card required to book. We&apos;ll send your final total after your cleaning.</p>
+        </section>
+      )}
+
       <section className="rounded-2xl border border-border bg-surface p-6">
         <label className="flex items-start gap-3 text-sm text-foreground">
           <input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} className="mt-0.5" />
-          {COMBINED_CONSENT_CHECKBOX_COPY}
+          {isPrepaidPackage ? COMBINED_CONSENT_CHECKBOX_COPY : PAY_AFTER_SERVICE_CHECKBOX_COPY}
         </label>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
           <button type="button" onClick={() => setTermsOpen(true)} className="text-xs text-secondary hover:underline">
@@ -189,7 +197,7 @@ export default function AgreedQuoteAcceptanceClient({
           isLegallyReviewed={activeConsentVersion.isLegallyReviewed}
           cancellationPolicyTiers={CANCELLATION_POLICY_TIERS}
           feeReplacementNote={NO_ACCESS_FEE_REPLACEMENT_NOTE}
-          paymentAuthorizationCopy={isPrepaidPackage ? PREPAID_PAYMENT_AUTHORIZATION_COPY : SAVED_PAYMENT_AUTHORIZATION_COPY}
+          paymentAuthorizationCopy={isPrepaidPackage ? PREPAID_PAYMENT_AUTHORIZATION_COPY : PAY_AFTER_SERVICE_AUTHORIZATION_COPY}
           packageCancellationNote={isPrepaidPackage ? PREPAID_PACKAGE_CANCELLATION_NOTE : undefined}
         />
       )}
@@ -217,7 +225,7 @@ export default function AgreedQuoteAcceptanceClient({
 
       <form action={handleSubmit}>
         <button type="submit" disabled={pending} className="w-full rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
-          {pending ? "Processing…" : resuming ? "Resume" : "Accept & Continue"}
+          {pending ? "Processing…" : isPrepaidPackage ? (resuming ? "Resume" : "Accept & Continue") : "Request My Booking"}
         </button>
         {!pending && state && !state.ok && (
           <p role="alert" className="mt-2 text-sm text-red-600">

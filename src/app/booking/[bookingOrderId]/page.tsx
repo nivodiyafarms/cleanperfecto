@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
+import { canCreateStripeSetup } from "@/lib/config/payment-capabilities";
+import { isPayAfterServiceBooking } from "@/lib/booking/cancellation-policy";
 import { NORMAL_FREQUENCY_LABELS, PREPAID_FREQUENCY_LABELS } from "@/lib/booking/labels";
 import type { PrepaidFrequency } from "@/lib/booking/types";
 import { formatSavedFirstCleaningDiscountLine } from "@/lib/offers/first-cleaning-offer";
@@ -39,7 +42,10 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
   let body: string;
 
   if (isNormal) {
-    if (bookingOrder.status === "pending_confirmation") {
+    if (bookingOrder.status === "pending_confirmation" && isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot)) {
+      heading = "We've received your booking request!";
+      body = `No payment is required today. We'll confirm your appointment and send your final total after your cleaning. CleanPerfecto will confirm availability for your requested ${NORMAL_FREQUENCY_LABELS[bookingOrder.frequency]} cleaning.`;
+    } else if (bookingOrder.status === "pending_confirmation") {
       heading = "Booking request received";
       body = `Your payment method has been securely saved. Your card has not been charged. CleanPerfecto will confirm availability for your requested ${NORMAL_FREQUENCY_LABELS[bookingOrder.frequency]} cleaning.`;
     } else {
@@ -76,6 +82,21 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
     }
   }
 
+  // Optional, and only AFTER the booking request succeeded: abandoning this
+  // Stripe card-setup flow can never prevent or undo the booking. Shown only
+  // for a confirmed-received card-less booking, only when Stripe setup is
+  // available, and only when the customer has no saved card already.
+  let showAddCardLink = false;
+  if (
+    isNormal &&
+    bookingOrder.status === "pending_confirmation" &&
+    isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot) &&
+    canCreateStripeSetup()
+  ) {
+    const customer = await repo.getCustomerForStripe(bookingOrder.customerId);
+    showAddCardLink = !customer?.stripeDefaultPaymentMethodId;
+  }
+
   const snapshotResult = bookingOrder.pricingSnapshot?.result;
   const savedOfferLine =
     snapshotResult?.discountProgram === "first_cleaning" &&
@@ -94,6 +115,17 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">{heading}</h1>
         <p className="mt-4 text-muted">{body}</p>
         {savedOfferLine && <p className="mt-3 text-sm text-muted">{savedOfferLine}</p>}
+        {showAddCardLink && (
+          <p className="mt-6 text-sm">
+            <Link
+              href={`/booking/${bookingOrder.id}/add-card`}
+              className="font-medium text-secondary underline underline-offset-2"
+            >
+              Add a card for future payments
+            </Link>
+            <span className="mt-1 block text-xs text-muted">Optional. You can also pay by secure payment link, cash, or Zelle after your cleaning.</span>
+          </p>
+        )}
         <p className="mt-6 text-sm text-muted">
           Questions? Contact CleanPerfecto at{" "}
           <a href={SITE_CONTACT.phoneHref} className="font-medium text-secondary underline underline-offset-2">

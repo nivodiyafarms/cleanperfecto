@@ -40,7 +40,7 @@ function fakeDetails(): BookingEmailDetails {
     cancellationPolicyTextSnapshot: "test cancellation policy snapshot",
   };
 
-  return { bookingOrder, customerName: "Jamie Customer", customerEmail: "jamie@example.com", customerPhone: "+14695551234" };
+  return { bookingOrder, customerName: "Jamie Customer", customerEmail: "jamie@example.com", customerPhone: "+14695551234", cardOnFile: false };
 }
 
 describe("normal booking emails", () => {
@@ -53,7 +53,7 @@ describe("normal booking emails", () => {
 
   it("the admin email states the payment status as pending confirmation, never paid", () => {
     const { text } = buildNormalBookingAdminEmail(fakeDetails());
-    expect(text).toMatch(/pending confirmation/i);
+    expect(text).toMatch(/Status: Awaiting confirmation/);
     expect(text.toLowerCase()).not.toContain("paid");
   });
 

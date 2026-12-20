@@ -11,7 +11,9 @@ import { createSupabaseConsentRepository } from "@/lib/consent/consent-repositor
 import { ConsentVersionChangedError, InvalidConsentStateError } from "@/lib/consent/errors";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
 import { applyAchIncentive } from "./ach-incentive";
-import { CANCELLATION_POLICY_VERSION, PREPAID_PAYMENT_AUTHORIZATION_COPY, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
+import { CANCELLATION_POLICY_VERSION, PAY_AFTER_SERVICE_AUTHORIZATION_COPY, PREPAID_PAYMENT_AUTHORIZATION_COPY, SAVED_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
+import { fulfillNormalBooking } from "./fulfill-normal-booking";
+import { createSupabaseConsentRepository as createConsentRepoForFulfillment } from "@/lib/consent/consent-repository";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
@@ -43,6 +45,12 @@ export interface AgreedQuoteAcceptanceInput {
   /** Required only when the invitation's booking is a prepaid package. */
   paymentMethod?: PaymentMethodType;
   referralCode?: string;
+  /**
+   * "pay_after_service" (Phase 1): a non-prepaid agreed quote is booked
+   * WITHOUT saving a card. Ignored for prepaid packages, which always pay
+   * up front. Omitted keeps the original Stripe setup-mode checkout.
+   */
+  paymentPath?: "save_card" | "pay_after_service";
 }
 
 export type AgreedQuoteClaimFailureReason = "not_found" | "wrong_customer" | "expired" | "cancelled" | "superseded" | "completed" | "unknown";
@@ -127,9 +135,13 @@ export async function createAgreedQuoteBookingCheckout(
 
   let sessionUrl: string;
   try {
+    // Card-less only ever applies to a NON-prepaid agreed quote. A prepaid
+    // package always goes through the upfront payment-mode checkout.
+    const payAfterService = !isPrepaidPackage && input.paymentPath === "pay_after_service";
+
     if (isPrepaidPackage) {
       assertCanCreateStripeCharge();
-    } else {
+    } else if (!payAfterService) {
       assertCanCreateStripeSetup();
     }
 
@@ -194,7 +206,11 @@ export async function createAgreedQuoteBookingCheckout(
       requestedTimeWindow: null,
       requestedStartTime: isPrepaidPackage ? null : requestedStartTime,
       cancellationPolicyVersion: CANCELLATION_POLICY_VERSION,
-      paymentAuthorizationTextSnapshot: isPrepaidPackage ? PREPAID_PAYMENT_AUTHORIZATION_COPY : SAVED_PAYMENT_AUTHORIZATION_COPY,
+      paymentAuthorizationTextSnapshot: isPrepaidPackage
+        ? PREPAID_PAYMENT_AUTHORIZATION_COPY
+        : payAfterService
+          ? PAY_AFTER_SERVICE_AUTHORIZATION_COPY
+          : SAVED_PAYMENT_AUTHORIZATION_COPY,
       consentVersionId: consentAcceptance.consentVersionId,
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(isPrepaidPackage),
       referralCodeId: referral.referralCodeId,
@@ -212,6 +228,37 @@ export async function createAgreedQuoteBookingCheckout(
       return { ok: false, stage: "failed", message: "This offer was just cancelled. Please contact CleanPerfecto for help." };
     }
 
+    if (payAfterService) {
+      // Defense in depth: never fulfill a prepaid package card-lessly.
+      if (bookingOrder.bookingType !== "normal") {
+        return { ok: false, stage: "failed", message: GENERIC_ERROR_MESSAGE };
+      }
+      // Same shared fulfillment as the website card-less path and the
+      // Stripe setup webhook: requested visit (+ recurring plans), booking
+      // -> pending_confirmation, invitation -> completed (only after the
+      // booking is fulfilled), confirmation emails, Service Consent request.
+      // Idempotent, so a retry after a partial failure is safe. Accepts
+      // 'awaiting_payment_method' too, so an invitation whose customer
+      // previously started (and abandoned) Stripe card setup can finish
+      // card-lessly on the same booking order.
+      if (bookingOrder.status !== "cancelled") {
+        await fulfillNormalBooking(
+          {
+            repo: bookingRepo,
+            schedulingRepo: createSupabaseSchedulingRepository(),
+            consentRepo: createConsentRepoForFulfillment(),
+            agreedQuoteInvitationRepo: invitationRepo,
+          },
+          bookingOrder.id,
+          { fromStatuses: ["draft", "awaiting_payment_method"] }
+        );
+      }
+      // Relative on purpose: the browser stays on whatever host served the
+      // booking page (Preview, production, or localhost). An absolute
+      // getSiteUrl() URL would send Preview customers to localhost when
+      // NEXT_PUBLIC_SITE_URL is unset there.
+      sessionUrl = `/booking/${bookingOrder.id}`;
+    } else {
     const stripe = getStripeClient();
     const stripeCustomerId = await resolveStripeCustomerId(
       stripe,
@@ -258,6 +305,7 @@ export async function createAgreedQuoteBookingCheckout(
       });
 
       await bookingRepo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    }
     }
   } catch (error) {
     if (error instanceof RuntimeConfigurationError) {

@@ -8,10 +8,11 @@ import { createPrepaidPackageCheckout } from "@/lib/booking/create-prepaid-packa
 import {
   CANCELLATION_POLICY_TIERS,
   COMBINED_CONSENT_CHECKBOX_COPY,
+  PAY_AFTER_SERVICE_AUTHORIZATION_COPY,
+  PAY_AFTER_SERVICE_CHECKBOX_COPY,
   NO_ACCESS_FEE_REPLACEMENT_NOTE,
   PREPAID_PACKAGE_CANCELLATION_NOTE,
   PREPAID_PAYMENT_AUTHORIZATION_COPY,
-  SAVED_PAYMENT_AUTHORIZATION_COPY,
 } from "@/lib/booking/cancellation-policy";
 import type { AchPackagePricing } from "@/lib/booking/ach-package-options";
 import { NORMAL_FREQUENCY_LABELS, PREPAID_FREQUENCY_LABELS } from "@/lib/booking/labels";
@@ -87,6 +88,8 @@ interface BookingPaymentClientProps {
 }
 
 interface RequiredConsentCheckboxProps {
+  /** Checkbox label; defaults to the original combined consent copy (prepaid packages). */
+  label?: string;
   id: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -100,7 +103,7 @@ interface RequiredConsentCheckboxProps {
  * Consent" is a separate control that only opens the read-only dialog; it
  * never toggles or implies acceptance of the checkbox itself.
  */
-export function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValidationError }: RequiredConsentCheckboxProps) {
+export function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, showValidationError, label }: RequiredConsentCheckboxProps) {
   return (
     <div className="mt-4">
       <label htmlFor={id} className="flex items-start gap-3 text-sm text-foreground">
@@ -112,7 +115,7 @@ export function RequiredConsentCheckbox({ id, checked, onChange, onViewTerms, sh
           aria-invalid={showValidationError}
           className="mt-0.5 h-4 w-4 rounded border-border text-secondary focus:ring-primary/50"
         />
-        <span>{COMBINED_CONSENT_CHECKBOX_COPY}</span>
+        <span>{label ?? COMBINED_CONSENT_CHECKBOX_COPY}</span>
       </label>
       <div className="mt-1.5 ml-7 flex flex-wrap items-center gap-x-4 gap-y-1">
         <button
@@ -150,7 +153,6 @@ export default function BookingPaymentClient({
   futureRecurringOptions,
   packageOptions,
   achPackageOptions,
-  stripeSetupAvailable,
   stripeChargeAvailable,
   activeConsentVersion,
   initialReferralCode = "",
@@ -256,7 +258,8 @@ export default function BookingPaymentClient({
         movePackageLevel: selection.movePackageLevel,
         outdoorSelection: selection.outdoorSelection,
         quantifiedAddOns: selection.quantifiedAddOns,
-        paymentMethodSaveAuthorized: normalConsentChecked,
+        paymentMethodSaveAuthorized: false,
+        paymentPath: "pay_after_service",
         consentAccepted: normalConsentChecked,
         presentedConsentVersionId: consentVersion.id,
         revisedEstimateAccepted: normalIsRevisedEstimate ? normalRevisedAccepted : undefined,
@@ -457,12 +460,7 @@ export default function BookingPaymentClient({
           </div>
         )}
 
-        {!stripeSetupAvailable ? (
-          <div className="mt-6 rounded-2xl border border-border bg-background-alt p-4 text-sm text-muted">
-            Online booking is temporarily unavailable. Please contact CleanPerfecto at {SITE_CONTACT.phoneDisplay} to
-            schedule.
-          </div>
-        ) : (
+        {/* Phase 1: booking without a card never depends on Stripe availability. */}
         <>
         <div className="mt-6 grid gap-5 sm:grid-cols-2">
           <div>
@@ -497,10 +495,9 @@ export default function BookingPaymentClient({
         </div>
 
         <div className="mt-6">
-          <p className="text-sm font-semibold text-foreground">Secure your booking</p>
+          <p className="text-sm font-semibold text-foreground">Book now. Pay after your cleaning.</p>
           <p className="mt-1 text-sm text-muted">
-            Save a payment method today. You won&apos;t be charged now. We&apos;ll confirm your exact price and
-            appointment before your cleaning.
+            No credit card required to book. We&apos;ll send your final total after your cleaning.
           </p>
         </div>
 
@@ -539,6 +536,7 @@ export default function BookingPaymentClient({
           onChange={setNormalConsentChecked}
           onViewTerms={() => setNormalTermsOpen(true)}
           showValidationError={normalConsentInvalid}
+          label={PAY_AFTER_SERVICE_CHECKBOX_COPY}
         />
         {consentVersion && (
           <TermsConsentDialog
@@ -549,7 +547,7 @@ export default function BookingPaymentClient({
             isLegallyReviewed={consentVersion.isLegallyReviewed}
             cancellationPolicyTiers={CANCELLATION_POLICY_TIERS}
             feeReplacementNote={NO_ACCESS_FEE_REPLACEMENT_NOTE}
-            paymentAuthorizationCopy={SAVED_PAYMENT_AUTHORIZATION_COPY}
+            paymentAuthorizationCopy={PAY_AFTER_SERVICE_AUTHORIZATION_COPY}
           />
         )}
 
@@ -569,10 +567,9 @@ export default function BookingPaymentClient({
           disabled={normalSubmitting}
           className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-60 sm:w-auto"
         >
-          {normalSubmitting ? "Please wait…" : "Secure My Booking"}
+          {normalSubmitting ? "Please wait…" : "Request My Booking"}
         </button>
         </>
-        )}
       </GlassPanel>
 
       {/* B. Prepay 6 Cleanings & Save an Extra 10% */}

@@ -39,6 +39,8 @@ import { findAvailableCleaners } from "@/lib/scheduling/find-available-cleaners"
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
 import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quantified-add-ons";
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
+import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
+import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
 const QUANTIFIED_ADD_ONS = Object.values(QUANTIFIED_ADD_ON_CATALOG);
@@ -189,11 +191,14 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
     : [];
   const { pendingTaxReversals, hasSucceededTaxReversal } = computeVisitTaxReversalStatus(taxReversalReconciliations);
 
+  const cardOnFile = await customerHasCardOnFile(visit.customerId);
+
   return (
     <div className="max-w-3xl">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold text-foreground">Visit — {visit.customerName}</h1>
         <StatusBadge status={visit.status} />
+        <CardOnFileBadge cardOnFile={cardOnFile} />
         <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted">
           {formatVisitProgressStatusLabel(progressStatus)}
         </span>

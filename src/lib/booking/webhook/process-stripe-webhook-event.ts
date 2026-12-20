@@ -1,14 +1,11 @@
 import type Stripe from "stripe";
 import type { AgreedQuoteInvitationRepository } from "@/lib/instant-quote/agreed-quote-invitation-repository";
-import { bootstrapRecurringVisitPlansFromDirectVisit } from "@/lib/scheduling/bootstrap-recurring-visit-plans-from-direct-visit";
-import { createRequestedVisitFromBooking } from "@/lib/scheduling/create-requested-visit-from-booking";
 import type { SchedulingRepository } from "@/lib/scheduling/repository";
-import type { RecurringCadence } from "@/lib/scheduling/types";
 import { roundToCents } from "@/lib/pricing/money";
 import { enqueueConsentRequest } from "@/lib/consent/enqueue-consent-request";
 import type { ConsentRepository } from "@/lib/consent/consent-repository";
 import { type PaymentMode, resolvePaymentMode } from "@/lib/config/runtime-env";
-import { sendNormalBookingConfirmationEmails } from "../email/send-normal-booking-confirmation-emails";
+import { fulfillNormalBooking } from "../fulfill-normal-booking";
 import { sendPrepaidPackageSuccessEmails } from "../email/send-prepaid-package-success-emails";
 import type { BookingRepository } from "../repository";
 import type { PrepaidFrequency } from "../types";
@@ -138,9 +135,6 @@ async function handleSetupSessionCompleted(
     stripeSetupIntentId: setupIntentId,
   });
 
-  let customerId: string | null = null;
-  let directVisitId: string | null = null;
-
   // Payments V1: capture the resulting PaymentMethod regardless of whether
   // schedulingRepo is wired — best-effort, never blocks the existing
   // booking-confirmation flow below.
@@ -149,81 +143,18 @@ async function handleSetupSessionCompleted(
     await capturePaymentMethodFromSetupIntent(stripe, repo, bookingOrderForPaymentMethod.customerId, setupIntent).catch(() => {});
   }
 
-  if (schedulingRepo) {
-    const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
-    if (bookingOrder && bookingOrder.bookingType === "normal" && bookingOrder.requestedDate && bookingOrder.requestedStartTime) {
-      customerId = bookingOrder.customerId;
-      const { visitId, recurringScheduleId } = await createRequestedVisitFromBooking(schedulingRepo, {
-        bookingOrderId: bookingOrder.id,
-        customerId: bookingOrder.customerId,
-        quoteRequestId: bookingOrder.quoteRequestId,
-        cleaningType: bookingOrder.cleaningType,
-        frequency: bookingOrder.frequency,
-        requestedDate: bookingOrder.requestedDate,
-        requestedStartTime: bookingOrder.requestedStartTime,
-        serviceAddressLine1: bookingOrder.serviceAddressLine1,
-        serviceAddressLine2: bookingOrder.serviceAddressLine2,
-        serviceCity: bookingOrder.serviceCity,
-        serviceState: bookingOrder.serviceState,
-        serviceAddressIdentity: bookingOrder.serviceAddressIdentity,
-      });
-      directVisitId = visitId;
-
-      // Recurring frequency only — one_time bookings get no recurring_schedule
-      // at all (createRequestedVisitFromBooking returns null for those), so
-      // there is no universal next-six calendar to seed. Seeds the
-      // customer/admin calendar's first six slots (slot #1 already 'linked'
-      // to the direct visit just created above) — never creates any
-      // additional real service_visits.
-      if (recurringScheduleId) {
-        await bootstrapRecurringVisitPlansFromDirectVisit(schedulingRepo, {
-          recurringScheduleId,
-          customerId: bookingOrder.customerId,
-          cadence: bookingOrder.frequency as RecurringCadence,
-          firstDate: bookingOrder.requestedDate,
-          firstStartTime: bookingOrder.requestedStartTime,
-          directServiceVisitId: visitId,
-        });
-      }
-    }
-  }
-
-  const changed = await repo.updateBookingOrderStatus(bookingOrderId, "awaiting_payment_method", "pending_confirmation");
-
-  // Agreed-quote invitation completion hook — run UNCONDITIONALLY on every
-  // delivery that reaches this point, never gated behind `changed`.
-  // `changed` exists only to avoid re-sending duplicate confirmation
-  // emails on a webhook retry; nesting this inside it would let a
-  // delivery that updates booking_orders but then crashes before reaching
-  // this line leave the invitation stuck at 'checkout_in_progress' forever
-  // once a retry finds `changed === false`. Deliberately NOT best-effort/
-  // swallowed: a failure here must propagate (throw) so the existing
-  // claim/process/mark-failed webhook machinery — and the
-  // retry-stuck-webhook-events cron sweep behind it — actually retries
-  // this exact delivery until it succeeds, rather than silently leaving
-  // the invitation stuck. markAgreedQuoteInvitationCompletedByBookingOrderId's
-  // own `WHERE status = 'checkout_in_progress'` makes every call here a
-  // safe no-op once already applied, and a no-op (zero rows) for the
-  // overwhelming majority of bookings that never came from an agreed
-  // quote at all.
-  if (agreedQuoteInvitationRepo) {
-    await agreedQuoteInvitationRepo.markAgreedQuoteInvitationCompletedByBookingOrderId(bookingOrderId, new Date());
-  }
-
-  if (changed) {
-    // Best-effort, same convention as the rest of the codebase (Promise
-    // rejection here must never turn a successful setup into a failed
-    // webhook delivery / Stripe retry loop).
-    await sendNormalBookingConfirmationEmails(repo, bookingOrderId).catch(() => {});
-
-    // Consent request — "send after booking confirmation," using the real
-    // direct visit as its informational link. Idempotent via
-    // customer_consents' own unique constraint, so a Stripe retry (this
-    // whole branch re-running) can never create a duplicate request.
-    if (schedulingRepo && consentRepo && customerId) {
-      await enqueueConsentRequest(consentRepo, schedulingRepo, { customerId, serviceVisitId: directVisitId }).catch(() => {});
-    }
-  }
+  // Visit creation, the awaiting_payment_method -> pending_confirmation
+  // transition, agreed-quote completion, confirmation emails and the
+  // Service Consent request all live in the shared fulfillment used by the
+  // card-less booking path too (see fulfill-normal-booking.ts). Only
+  // 'awaiting_payment_method' is accepted here, exactly as before: a
+  // booking already fulfilled card-lessly (pending_confirmation) is left
+  // untouched by a delayed/stale setup webhook, so nothing is duplicated.
+  await fulfillNormalBooking(
+    { repo, schedulingRepo, consentRepo, agreedQuoteInvitationRepo },
+    bookingOrderId,
+    { fromStatuses: ["awaiting_payment_method"] }
+  );
 }
 
 /**

@@ -7,6 +7,8 @@ import { requireAdmin } from "@/lib/admin/require-admin";
 import { hasCapability } from "@/lib/admin/rbac/capabilities";
 import { createSupabaseAgreedQuoteInvitationRepository } from "@/lib/instant-quote/supabase-agreed-quote-invitation-repository";
 import { cancelAgreedQuoteInvitationAction, renewAgreedQuoteInvitationAction, resendAgreedQuoteInvitationAction } from "@/lib/admin/actions/agreed-quote-actions";
+import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
+import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
 
 interface PageProps {
   params: Promise<{ invitationId: string }>;
@@ -32,7 +34,10 @@ export default async function AdminAgreedQuoteDetailPage({ params }: PageProps) 
       <Link href="/admin/agreed-quotes" className="text-sm text-muted hover:text-foreground">
         ← Agreed Quotes
       </Link>
-      <h1 className="mt-2 text-xl font-semibold text-foreground">{invitation.customerName}</h1>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold text-foreground">{invitation.customerName}</h1>
+        <CardOnFileBadge cardOnFile={await customerHasCardOnFile(invitation.customerId)} />
+      </div>
       <p className="text-sm text-muted">{invitation.customerEmail ?? "No email on file"}</p>
 
       <div className="mt-6 rounded-2xl border border-border bg-surface p-6">

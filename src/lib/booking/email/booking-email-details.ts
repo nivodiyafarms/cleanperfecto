@@ -6,6 +6,8 @@ export interface BookingEmailDetails {
   customerName: string;
   customerEmail: string | null;
   customerPhone: string | null;
+  /** The customer's ACTUAL saved payment method on file right now (customers.stripe_default_payment_method_id), never inferred from which booking option was used. */
+  cardOnFile: boolean;
 }
 
 /**
@@ -30,5 +32,6 @@ export async function loadBookingEmailDetails(
     customerName: customer.name,
     customerEmail: customer.email,
     customerPhone: customer.phone,
+    cardOnFile: Boolean(customer.stripeDefaultPaymentMethodId),
   };
 }
