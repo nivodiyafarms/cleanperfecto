@@ -1,6 +1,7 @@
 "use client";
 
 import CustomizeSection from "./CustomizeSection";
+import { hasAnyExtras } from "./extras-selection";
 import type { AddOnSelection } from "./map-form-to-raw-input";
 import type { WizardFormState } from "./wizard-types";
 
@@ -16,8 +17,14 @@ interface ExtrasStepProps {
   error?: string | null;
   validationErrors?: string[];
   onBack: () => void;
+  /** Submits the quote with the current Step 3 selection (empty when nothing is selected). */
   onGetQuote: () => void;
-  onSkip: () => void;
+}
+
+/** Label of the single Step 3 primary button. */
+export function extrasStepPrimaryLabel(selection: AddOnSelection, editing: boolean): string {
+  if (editing) return "Update My Quote";
+  return hasAnyExtras(selection) ? "Get My Quote" : "Skip & Get My Quote";
 }
 
 /** Step 3 — dedicated Optional Extras screen. */
@@ -32,9 +39,8 @@ export default function ExtrasStep({
   validationErrors,
   onBack,
   onGetQuote,
-  onSkip,
 }: ExtrasStepProps) {
-  const primaryLabel = editing ? "Update My Quote" : "Get My Quote";
+  const primaryLabel = extrasStepPrimaryLabel(selection, editing);
   return (
     <div className="mx-auto max-w-2xl" data-testid="extras-step">
       <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Optional Extras</h1>
@@ -62,32 +68,24 @@ export default function ExtrasStep({
         />
       </div>
 
-      <div className="mt-8 flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={onGetQuote}
-          disabled={submitting}
-          className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-semibold text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-70"
-        >
-          {submitting ? (editing ? "Updating your quote…" : "Calculating your estimate…") : primaryLabel}
-        </button>
-        {!editing && (
-          <button
-            type="button"
-            onClick={onSkip}
-            disabled={submitting}
-            className="inline-flex min-h-12 w-full items-center justify-center rounded-full border-2 border-secondary bg-white px-8 py-3 text-base font-semibold text-secondary transition-colors hover:bg-secondary/10 disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            Skip &amp; Get My Quote
-          </button>
-        )}
+      {/* Same action bar as Step 2: Back + one primary button. */}
+      <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
         <button
           type="button"
           onClick={onBack}
           disabled={submitting}
-          className="inline-flex min-h-12 w-full items-center justify-center rounded-full border border-border px-6 py-3 text-sm font-medium text-foreground transition-colors hover:border-secondary disabled:opacity-60 sm:w-auto sm:self-start"
+          className="inline-flex min-h-12 items-center justify-center rounded-full border border-border px-6 py-3 text-sm font-medium text-foreground transition-colors hover:border-secondary disabled:opacity-60"
         >
           Back
+        </button>
+        <button
+          type="button"
+          onClick={onGetQuote}
+          disabled={submitting}
+          data-testid="extras-step-primary"
+          className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-semibold text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-70 sm:flex-none"
+        >
+          {submitting ? (editing ? "Updating your quote…" : "Calculating your estimate…") : primaryLabel}
         </button>
       </div>
     </div>

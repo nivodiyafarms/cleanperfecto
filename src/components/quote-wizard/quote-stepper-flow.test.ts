@@ -4,10 +4,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import QuoteProgressStepper, { QUOTE_STEPS } from "./QuoteProgressStepper";
-import ExtrasStep from "./ExtrasStep";
+import ExtrasStep, { extrasStepPrimaryLabel } from "./ExtrasStep";
 import EstimateExtrasSummary from "./EstimateExtrasSummary";
 import CustomizeSection from "./CustomizeSection";
-import { EMPTY_ADD_ON_SELECTION } from "./map-form-to-raw-input";
+import { EMPTY_ADD_ON_SELECTION, type AddOnSelection } from "./map-form-to-raw-input";
 import { DEFAULT_WIZARD_FORM_STATE } from "./wizard-types";
 
 const read = (relative: string) => readFileSync(join(__dirname, relative), "utf8");
@@ -73,25 +73,32 @@ describe("3-step wizard → Step 4 flow", () => {
     expect(withoutReferral).not.toContain("submitQuote(");
   });
 
-  it("Step 3 is a dedicated Optional Extras screen with Get My Quote, Skip & Get My Quote and Back", () => {
-    const html = renderToStaticMarkup(
+  const renderStep3 = (selection: AddOnSelection, editing = false) =>
+    renderToStaticMarkup(
       createElement(ExtrasStep, {
         formState: DEFAULT_WIZARD_FORM_STATE,
-        selection: EMPTY_ADD_ON_SELECTION,
+        selection,
         onSelectionChange: () => {},
-        editing: false,
+        editing,
         submitting: false,
         onBack: () => {},
         onGetQuote: () => {},
-        onSkip: () => {},
       }),
     );
+  /** Text of the Step 3 action-bar buttons, in DOM order. */
+  const actionButtons = (html: string) => {
+    const bar = html.slice(html.lastIndexOf("flex-col-reverse"));
+    return [...bar.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+  };
+
+  it("Step 3 is a dedicated Optional Extras screen with a Step 2-style action bar (Back + one primary button)", () => {
+    const html = renderStep3(EMPTY_ADD_ON_SELECTION);
     expect(html).toContain('data-testid="extras-step"');
     expect(html).toContain(">Optional Extras</h1>");
     expect(html).toContain("Pay for what you need. Select your add-ons, priced separately.");
-    expect(html).toContain("Get My Quote");
-    expect(html).toContain("Skip &amp; Get My Quote");
-    expect(html).toContain(">Back</button>");
+    expect(actionButtons(html)).toEqual(["Back", "Skip &amp; Get My Quote"]);
+    expect(html.match(/data-testid="extras-step-primary"/g)?.length).toBe(1);
+    expect(html).not.toContain("border-2 border-secondary"); // no second outlined Skip button
     expect(html).not.toContain('data-testid="wizard-optional-extras"'); // not nested/collapsed inside another step
     expect(html.split("Pay for what you need. Select your add-ons, priced separately.").length - 1).toBe(1);
     // Nothing preselected by default.
@@ -101,10 +108,43 @@ describe("3-step wizard → Step 4 flow", () => {
     expect(wizard).toContain("const [wizardExtras, setWizardExtras] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);");
   });
 
-  it("Skip submits with no extras; editing from Step 4 re-prices without re-submitting", () => {
-    const skip = wizard.slice(wizard.indexOf("function handleSkipExtras"), wizard.indexOf("function handleEditExtras"));
-    expect(skip).toContain("submitQuote(formState, EMPTY_ADD_ON_SELECTION)");
-    const getQuote = wizard.slice(wizard.indexOf("function handleGetQuoteFromExtras"), wizard.indexOf("function handleSkipExtras"));
+  it("Step 3 primary button reads Skip & Get My Quote with 0 extras and Get My Quote once any extra is selected", () => {
+    const none: AddOnSelection = { addOnIds: [], specialRooms: [], outdoorSelection: { porchSqFt: undefined }, quantifiedAddOns: [] };
+    expect(actionButtons(renderStep3(none))).toEqual(["Back", "Skip &amp; Get My Quote"]);
+    expect(extrasStepPrimaryLabel(none, false)).toBe("Skip & Get My Quote");
+
+    const cases: AddOnSelection[] = [
+      { addOnIds: ["inside_refrigerator" as AddOnSelection["addOnIds"][number]] },
+      { addOnIds: [], specialRooms: ["game_room" as NonNullable<AddOnSelection["specialRooms"]>[number]] },
+      { addOnIds: [], quantifiedAddOns: [{ id: "sofa_cleaning" as NonNullable<AddOnSelection["quantifiedAddOns"]>[number]["id"], quantity: 2 }] },
+      { addOnIds: [], quantifiedAddOns: [{ id: "interior_window_detailing" as NonNullable<AddOnSelection["quantifiedAddOns"]>[number]["id"], quantity: 3 }] },
+      { addOnIds: [], outdoorSelection: { trio: "medium" as NonNullable<AddOnSelection["outdoorSelection"]>["trio"] } },
+      { addOnIds: [], outdoorSelection: { oilDegreaseAffectedBays: 1 } },
+      { addOnIds: [], outdoorSelection: { algaeMildewTreatmentSize: "small" as NonNullable<AddOnSelection["outdoorSelection"]>["algaeMildewTreatmentSize"] } },
+      { addOnIds: [], movePackageLevel: "complete" },
+    ];
+    for (const selection of cases) {
+      expect(actionButtons(renderStep3(selection))).toEqual(["Back", "Get My Quote"]);
+    }
+
+    // Unselecting everything switches the label back.
+    expect(extrasStepPrimaryLabel({ addOnIds: ["inside_refrigerator" as AddOnSelection["addOnIds"][number]] }, false)).toBe("Get My Quote");
+    expect(extrasStepPrimaryLabel({ addOnIds: [] }, false)).toBe("Skip & Get My Quote");
+    expect(actionButtons(renderStep3({ addOnIds: [], quantifiedAddOns: [] }))).toEqual(["Back", "Skip &amp; Get My Quote"]);
+  });
+
+  it("Step 3 while editing from Step 4 keeps Update My Quote beside Back, whatever is selected", () => {
+    expect(actionButtons(renderStep3(EMPTY_ADD_ON_SELECTION, true))).toEqual(["Back", "Update My Quote"]);
+    expect(actionButtons(renderStep3({ addOnIds: ["inside_refrigerator" as AddOnSelection["addOnIds"][number]] }, true))).toEqual([
+      "Back",
+      "Update My Quote",
+    ]);
+  });
+
+  it("Step 3 primary submits the current selection (empty = no extras); editing from Step 4 re-prices without re-submitting", () => {
+    expect(wizard).not.toContain("handleSkipExtras");
+    const getQuote = wizard.slice(wizard.indexOf("function handleGetQuoteFromExtras"), wizard.indexOf("function handleEditExtras"));
+    expect(getQuote).toContain("void submitQuote(formState);");
     expect(getQuote).toContain("refreshRevisedEstimate(next, result.quoteId)");
     expect(getQuote).not.toContain("submitInstantQuoteRequest");
     expect(wizard).toContain("requireSavedQuoteContext: true");

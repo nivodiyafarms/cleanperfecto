@@ -274,13 +274,6 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     void submitQuote(formState);
   }
 
-  function handleSkipExtras() {
-    if (submitting) return;
-    // Skip ignores any extras chosen on Step 3 and submits with none.
-    setWizardExtras(EMPTY_ADD_ON_SELECTION);
-    void submitQuote(formState, EMPTY_ADD_ON_SELECTION);
-  }
-
   function handleEditExtras() {
     setWizardExtras(selection);
     setExtrasStepKey((k) => k + 1);
@@ -404,7 +397,6 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
           validationErrors={submitError && submitError.stage === "validation" ? submitError.errors : undefined}
           onBack={handleBackFromExtras}
           onGetQuote={handleGetQuoteFromExtras}
-          onSkip={handleSkipExtras}
         />
       )}
     </div>
