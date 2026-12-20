@@ -1,5 +1,6 @@
 import { getAddOnLabel, getConditionLabel, getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml, sanitizeForEmailHeader } from "./html-safety";
+import { formatExtraLines } from "@/lib/quote/extras-lines";
 import type { InstantQuoteEmailDetails } from "./build-email-details";
 
 function formatMoney(amount: number): string {
@@ -57,7 +58,11 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
   const subject = `New Instant Quote — ${sanitizeForEmailHeader(details.name)} — ${estimateLabel}`;
 
   const addressLines = buildServiceAddressLines(details);
-  const addOnLines = buildAddOnLines(details);
+  // Itemized extras from the saved snapshot (classic add-ons, Game/Media
+  // Room, sofa/windows with quantities, outdoor extras). Prepaid packages
+  // keep their per-visit listing.
+  const addOnLines =
+    !details.isPrepaidPackage && details.extras ? formatExtraLines(details.extras) : buildAddOnLines(details);
 
   const packageStatus = details.isPrepaidPackage
     ? `Prepaid package — ${details.visitCount} visits`

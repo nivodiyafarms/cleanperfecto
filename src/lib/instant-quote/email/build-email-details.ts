@@ -1,4 +1,5 @@
-import type { QuantifiedAddOnResult } from "@/lib/pricing/types";
+import type { CalculationInput, CalculationResult, QuantifiedAddOnResult } from "@/lib/pricing/types";
+import { extrasLinesFromSnapshot, type ExtraLine } from "@/lib/quote/extras-lines";
 import type { SubmitInstantQuoteResult } from "../submit-instant-quote";
 import type { InstantQuoteManualReviewReasonCode, InstantQuoteRawInput } from "../types";
 
@@ -36,6 +37,8 @@ export interface InstantQuoteEmailDetails {
   visitAddOns: InstantQuoteRawInput["visitAddOns"] | null;
   /** Server-priced quantified extras from the estimate result — never re-priced in the email. */
   quantifiedAddOns: QuantifiedAddOnResult[];
+  /** Every selected optional extra, itemized from the saved pricing snapshot (server-priced). */
+  extras?: ExtraLine[];
 
   preferredDate: string | null;
   message: string | null;
@@ -56,9 +59,16 @@ export interface InstantQuoteEmailDetails {
   manualReviewReasons: InstantQuoteManualReviewReasonCode[];
 }
 
+/** The saved pricing snapshot, when the caller has it (submitInstantQuote returns it). */
+export interface InstantQuoteEmailSnapshot {
+  input: CalculationInput;
+  result: CalculationResult;
+}
+
 export function buildInstantQuoteEmailDetails(
   rawInput: InstantQuoteRawInput,
-  result: Extract<SubmitInstantQuoteResult, { ok: true }>
+  result: Extract<SubmitInstantQuoteResult, { ok: true }>,
+  snapshot?: InstantQuoteEmailSnapshot | null
 ): InstantQuoteEmailDetails {
   return {
     quoteId: result.quoteId,
@@ -81,6 +91,9 @@ export function buildInstantQuoteEmailDetails(
     addOnIds: rawInput.addOnIds,
     visitAddOns: rawInput.visitAddOns ?? null,
     quantifiedAddOns: result.quantifiedAddOns ?? [],
+    extras: snapshot
+      ? extrasLinesFromSnapshot(snapshot)
+      : undefined,
 
     preferredDate: rawInput.preferredDate?.trim() || null,
     message: rawInput.message?.trim() || null,

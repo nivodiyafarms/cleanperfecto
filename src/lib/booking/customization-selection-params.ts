@@ -23,6 +23,8 @@ export interface CustomizationSelectionSearchParams {
   movePackageLevel?: string | string[];
   outdoor?: string | string[];
   windows?: string | string[];
+  /** "1" when the customer continued from the post-estimate customization — marks an explicit (possibly empty) revised selection. */
+  extras?: string | string[];
   ref?: string | string[];
 }
 

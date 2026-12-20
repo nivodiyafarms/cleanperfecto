@@ -5,6 +5,22 @@ import {
 import { SITE_CONTACT } from "@/lib/site-contact";
 import { getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml } from "./html-safety";
+import { formatExtraLines, type ExtraLine } from "@/lib/quote/extras-lines";
+
+function extrasText(extras: ExtraLine[] | undefined): string[] {
+  if (!extras) return [];
+  return ["Optional extras:", ...formatExtraLines(extras).map((line) => `- ${line}`), ""];
+}
+
+function extrasHtml(extras: ExtraLine[] | undefined): string[] {
+  if (!extras) return [];
+  return [
+    "<p><strong>Optional extras:</strong></p>",
+    "<ul>",
+    ...formatExtraLines(extras).map((line) => `<li>${escapeHtml(line)}</li>`),
+    "</ul>",
+  ];
+}
 import type { InstantQuoteEmailDetails } from "./build-email-details";
 
 function firstName(name: string): string {
@@ -99,6 +115,7 @@ function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
     "",
     ...summaryLines,
     "",
+    ...extrasText(details.extras),
     `Request reference: ${details.quoteId}`,
     "",
     "CleanPerfecto",
@@ -116,6 +133,7 @@ function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...summaryLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
+    ...extrasHtml(details.extras),
     `<p><strong>Request reference:</strong> ${escapeHtml(details.quoteId)}</p>`,
     "<p>CleanPerfecto<br/>Where Clean Meets Perfection</p>",
     `<p>Questions? Call or text ${escapeHtml(SITE_CONTACT.phoneDisplay)}.</p>`,
@@ -142,6 +160,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
+    ...extrasText(details.extras),
     ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
@@ -164,6 +183,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
+    ...extrasHtml(details.extras),
     ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,
@@ -201,6 +221,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
+    ...extrasText(details.extras),
     ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
@@ -223,6 +244,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
+    ...extrasHtml(details.extras),
     ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,

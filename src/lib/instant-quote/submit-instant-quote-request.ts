@@ -67,7 +67,7 @@ export async function submitInstantQuoteRequest(
   // established for the legacy flow in quote-request-emails.ts).
   try {
     const emailSender = createResendInstantQuoteEmailSender();
-    const details = buildInstantQuoteEmailDetails(rawInput, result);
+    const details = buildInstantQuoteEmailDetails(rawInput, result, result.pricingSnapshot);
     const hasCustomerEmail = details.email !== null;
 
     // Admin notification is always attempted regardless of whether the

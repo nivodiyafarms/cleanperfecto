@@ -14,6 +14,8 @@ import {
 import type { ReferralCodeCheckResult } from "@/lib/referrals/check-referral-code-status";
 import { validateStepTwo } from "./step-validation";
 import type { WizardFormState } from "./wizard-types";
+import { LEAD_SOURCE_OPTIONS } from "./lead-source-options";
+import type { LeadSource } from "@/lib/instant-quote/types";
 
 const fieldClass =
   "w-full rounded-xl border border-border bg-white px-4 py-3 text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/50";
@@ -32,15 +34,18 @@ interface StepTwoContactProps {
   showContinueWithoutReferral: boolean;
   onReferralBlur: () => void;
   onContinueWithoutReferral: () => void;
+  /** Optional, collapsible Optional Extras shown before submission — adds no required step. */
+  extrasSlot?: import("react").ReactNode;
 }
 
-const FIELD_FOCUS_ORDER = ["firstName", "phone", "email", "addressLine1", "city"] as const;
+const FIELD_FOCUS_ORDER = ["firstName", "phone", "email", "addressLine1", "city", "leadSource"] as const;
 const FIELD_ID: Record<(typeof FIELD_FOCUS_ORDER)[number], string> = {
   firstName: "wizard-first-name",
   phone: "wizard-phone",
   email: "wizard-email",
   addressLine1: "wizard-address-line1",
   city: "wizard-city",
+  leadSource: "wizard-lead-source",
 };
 
 export default function StepTwoContact({
@@ -55,6 +60,7 @@ export default function StepTwoContact({
   showContinueWithoutReferral,
   onReferralBlur,
   onContinueWithoutReferral,
+  extrasSlot,
 }: StepTwoContactProps) {
   const errors = validateStepTwo(formState);
 
@@ -72,12 +78,6 @@ export default function StepTwoContact({
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm font-medium text-muted">Step 2 of 2</p>
-        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-border">
-          <div className="h-full w-full rounded-full bg-primary" />
-        </div>
-      </div>
 
       <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
         Where should we send your estimate?
@@ -249,11 +249,41 @@ export default function StepTwoContact({
           </div>
         </div>
 
+        <div className="sm:col-span-2">
+          <label htmlFor={FIELD_ID.leadSource} className={labelClass}>
+            How did you hear about us?
+          </label>
+          <select
+            id={FIELD_ID.leadSource}
+            name="lead-source"
+            value={formState.leadSource}
+            onChange={(event) => onFieldChange("leadSource", event.target.value as LeadSource | "")}
+            aria-invalid={showErrors && Boolean(errors.leadSource) ? true : undefined}
+            aria-describedby={showErrors && errors.leadSource ? "wizard-lead-source-error" : undefined}
+            required
+            className={`${fieldClass} sm:max-w-sm ${formState.leadSource ? "" : "text-muted"}`}
+          >
+            <option value="">Select an option...</option>
+            {LEAD_SOURCE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id} className="text-foreground">
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {showErrors && errors.leadSource && (
+            <p id="wizard-lead-source-error" className={errorClass}>
+              {errors.leadSource}
+            </p>
+          )}
+        </div>
+
         <div>
           <p className={labelClass}>State</p>
           <div className={`${fieldClass} flex items-center text-muted`}>Texas (TX)</div>
         </div>
       </div>
+
+      {extrasSlot}
 
       <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
         <button
@@ -270,7 +300,7 @@ export default function StepTwoContact({
           disabled={submitting || referralChecking}
           className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-semibold text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-70 sm:flex-none"
         >
-          {submitting ? "Calculating your estimate…" : "Get My Personalized Estimate"}
+          {referralChecking ? "Checking referral code…" : "Continue"}
         </button>
       </div>
     </div>

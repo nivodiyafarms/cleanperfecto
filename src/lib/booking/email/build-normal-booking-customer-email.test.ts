@@ -68,9 +68,9 @@ describe("normal booking emails", () => {
       } as never,
     };
     const customer = buildNormalBookingCustomerEmail(details);
-    expect(customer.text).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
-    expect(customer.html).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
+    expect(customer.text).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
+    expect(customer.html).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
     const admin = buildNormalBookingAdminEmail(details);
-    expect(admin.text).toContain("Sofa / Couch Cleaning: 3 seats — $57.00");
+    expect(admin.text).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
   });
 });

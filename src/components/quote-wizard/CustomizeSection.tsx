@@ -40,8 +40,9 @@ import type {
 } from "@/lib/pricing/types";
 import { previewInstantQuoteCustomization } from "@/lib/instant-quote/preview-instant-quote-customization";
 import type { InstantQuoteCustomizationPreviewResult } from "@/lib/instant-quote/preview-instant-quote-customization-result";
-import type { LeadSource } from "@/lib/instant-quote/types";
 import { mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
+import { reconcileExtrasForCleaningType } from "./extras-selection";
+import { isStepTwoValid } from "./step-validation";
 import { DEFAULT_POST_ESTIMATE_DETAILS, type PostEstimateDetails, type WizardFormState } from "./wizard-types";
 
 /** Indoor add-ons shown as simple presence/absence toggles (not folded into Complete, not quantity-based, not manual-quote). */
@@ -51,15 +52,6 @@ const STANDALONE_INDOOR_ADD_ON_IDS: AddOnId[] = [
   "refrigerator_oven_bundle",
   "inside_cabinets_drawers",
   "extra_pet_hair_removal",
-];
-
-const LEAD_SOURCE_OPTIONS: { id: LeadSource; label: string }[] = [
-  { id: "google", label: "Google" },
-  { id: "facebook_instagram", label: "Facebook / Instagram" },
-  { id: "referral", label: "Friend / Referral" },
-  { id: "apartment_flyer_business_card", label: "Apartment / Flyer / Business Card" },
-  { id: "returning_customer", label: "Returning Customer" },
-  { id: "other", label: "Other" },
 ];
 
 const SPECIAL_ROOM_OPTIONS: { id: SpecialRoomId; label: string }[] = [
@@ -210,6 +202,18 @@ interface CustomizationSelection {
   quantifiedAddOns: QuantifiedAddOnSelection[];
 }
 
+function fromAddOnSelection(initial: AddOnSelection | undefined, cleaningType: WizardFormState["cleaningType"]): CustomizationSelection {
+  if (!initial) return EMPTY_SELECTION;
+  const reconciled = reconcileExtrasForCleaningType(initial, cleaningType);
+  return {
+    addOnIds: [...reconciled.addOnIds],
+    specialRooms: [...(reconciled.specialRooms ?? [])],
+    movePackageLevel: reconciled.movePackageLevel ?? "basic",
+    outdoorSelection: { ...(reconciled.outdoorSelection ?? {}) },
+    quantifiedAddOns: (reconciled.quantifiedAddOns ?? []).map((entry) => ({ ...entry })),
+  };
+}
+
 const EMPTY_SELECTION: CustomizationSelection = {
   addOnIds: [],
   specialRooms: [],
@@ -253,6 +257,21 @@ interface CustomizeSectionProps {
   quoteId?: string;
   /** Notified with the full customization selection (in the same AddOnSelection shape the pricing engine boundary already uses) on every change, so the parent can carry it into the "Continue to Booking" handoff — see QuoteWizard.tsx. This selection is not persisted to quote_requests; it only exists as this component's local state until the customer proceeds to booking. */
   onSelectionChange?: (selection: AddOnSelection) => void;
+  /**
+   * Extras the customer already chose in the quote wizard before the
+   * estimate. Prefills this section so the original selections are kept
+   * (never lost, never charged twice — the booking prices this full
+   * selection once). Omit for an empty start.
+   */
+  initialSelection?: AddOnSelection;
+  /**
+   * "wizard": the optional, collapsible Optional Extras shown on the contact
+   * step BEFORE the quote is submitted. Adds no required step. No saved
+   * quote exists yet, so previews use the unsaved-estimate path, and only
+   * once the contact details needed for a preview are valid. The lead-source
+   * / notes block is not shown.
+   */
+  variant?: "post_estimate" | "wizard" | "extras_step" | "lead_source_only";
 }
 
 /**
@@ -270,8 +289,17 @@ interface CustomizeSectionProps {
  * preferred-date field (real scheduling is part of that same future
  * milestone) — see wizard-types.ts.
  */
-export default function CustomizeSection({ formState, quoteId, onSelectionChange }: CustomizeSectionProps) {
-  const [selection, setSelection] = useState<CustomizationSelection>(EMPTY_SELECTION);
+export default function CustomizeSection({
+  formState,
+  quoteId,
+  onSelectionChange,
+  initialSelection,
+  variant = "post_estimate",
+}: CustomizeSectionProps) {
+  const isWizard = variant === "wizard" || variant === "extras_step";
+  const leadSourceOnly = variant === "lead_source_only";
+  const [initial] = useState<CustomizationSelection>(() => fromAddOnSelection(initialSelection, formState.cleaningType));
+  const [selection, setSelection] = useState<CustomizationSelection>(initial);
   const [preview, setPreview] = useState<InstantQuoteCustomizationPreviewResult | null>(null);
   const [previewPending, setPreviewPending] = useState(false);
   const [basicPreview, setBasicPreview] = useState<InstantQuoteCustomizationPreviewResult | null>(null);
@@ -281,11 +309,21 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
   const isMove = formState.cleaningType === "move";
 
   async function requestPreview(next: CustomizationSelection) {
+    // Wizard (pre-submission) variant: the preview needs valid contact
+    // details (name + email or phone). Until they are filled in, the
+    // catalog prices shown on each extra are enough — skip the round trip
+    // instead of showing a validation failure.
+    if (isWizard && !quoteId && !isStepTwoValid(formState)) {
+      setPreview(null);
+      return;
+    }
     // Post-save customize must carry quoteId so preview shares checkout's
     // locked offer context. Without it, refuse rather than use a live clock.
     const previewOptions = quoteId
       ? { quoteId, requireSavedQuoteContext: true as const }
-      : { requireSavedQuoteContext: true as const };
+      : isWizard
+        ? {}
+        : { requireSavedQuoteContext: true as const };
 
     setPreviewPending(true);
     try {
@@ -327,6 +365,23 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
   // Show the Move Basic/Complete comparison as soon as this section mounts
   // for a Move-In/Move-Out request, without waiting for the customer to
   // touch an extra first.
+  // Prefill: show the updated estimate for the wizard's original extras as
+  // soon as this post-estimate section mounts.
+  useEffect(() => {
+    if (isWizard || isMove) return;
+    const hasInitial =
+      initial.addOnIds.length > 0 ||
+      initial.specialRooms.length > 0 ||
+      initial.quantifiedAddOns.length > 0 ||
+      Object.keys(initial.outdoorSelection).length > 0;
+    if (!hasInitial) return;
+    const timer = setTimeout(() => {
+      void requestPreview(initial);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!isMove) return;
     // Deferred to a macrotask so the preview's own setState calls never run
@@ -436,9 +491,9 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
   const trioSelected = Boolean(outdoor.trio);
   const knownGarageCapacity = trioSelected ? TRIO_CONFIG[outdoor.trio as TrioSize].garageCars : outdoor.garageCars;
 
-  return (
-    <div className="mt-8 flex flex-col gap-6">
-      {isMove && (
+  const content = (
+    <div className={`${isWizard || leadSourceOnly ? "" : "mt-8"} flex flex-col gap-6`}>
+      {!leadSourceOnly && isMove && (
         <MovePackagePicker
           selectedLevel={selection.movePackageLevel}
           onSelect={selectMovePackageLevel}
@@ -447,13 +502,18 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
         />
       )}
 
+      {!leadSourceOnly && (
       <div className="flex flex-col gap-6 rounded-3xl border border-border bg-white p-5 sm:p-6">
         <div>
-          <p className="text-base font-semibold text-foreground">Optional Extras</p>
-          <p className="mt-1 text-sm text-muted">
-            Pay for what you need. Select your add-ons, priced separately.
-          </p>
-          <p className="mt-1 text-sm text-muted">Prices start from the amounts shown.</p>
+          {variant !== "extras_step" && (
+            <>
+              <p className="text-base font-semibold text-foreground">Optional Extras</p>
+              <p className="mt-1 text-sm text-muted">
+                Pay for what you need. Select your add-ons, priced separately.
+              </p>
+            </>
+          )}
+          <p className={`${variant === "extras_step" ? "" : "mt-1 "}text-sm text-muted`}>Prices start from the amounts shown.</p>
         </div>
 
         <div>
@@ -625,28 +685,11 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
 
         <PreviewSummary preview={preview} pending={previewPending} selection={selection} isMove={isMove} />
       </div>
+      )}
 
+      {!isWizard && (
       <div className="rounded-3xl border border-border bg-white p-5 sm:p-6">
-        <label htmlFor="wizard-lead-source" className="block text-base font-semibold text-foreground">
-          How did you hear about us?
-        </label>
-        <select
-          id="wizard-lead-source"
-          value={postEstimate.leadSource}
-          onChange={(event) =>
-            setPostEstimate((prev) => ({ ...prev, leadSource: event.target.value as LeadSource | "" }))
-          }
-          className="mt-3 w-full rounded-xl border border-border bg-white px-4 py-3 text-foreground focus:ring-2 focus:ring-primary/50 focus:outline-none sm:max-w-sm"
-        >
-          <option value="">Select one (optional)</option>
-          {LEAD_SOURCE_OPTIONS.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-
-        <div className="mt-5">
+        <div>
           <label htmlFor="wizard-notes" className="mb-2 block text-sm font-medium text-foreground">
             Anything else we should know? <span className="font-normal text-muted">(optional)</span>
           </label>
@@ -663,7 +706,35 @@ export default function CustomizeSection({ formState, quoteId, onSelectionChange
           Our team will follow up to confirm your final scope and booking details.
         </p>
       </div>
+      )}
     </div>
+  );
+
+  if (variant === "extras_step" || leadSourceOnly) return content;
+  if (!isWizard) return content;
+
+  const selectedCount =
+    selection.addOnIds.length +
+    selection.specialRooms.length +
+    selection.quantifiedAddOns.filter((entry) => entry.quantity > 0).length +
+    Object.values(selection.outdoorSelection).filter((value) => value !== undefined).length +
+    (isMove && selection.movePackageLevel === "complete" ? 1 : 0);
+
+  return (
+    <details className="mt-6 rounded-3xl border border-border bg-white" data-testid="wizard-optional-extras">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-foreground">Optional Extras</span>
+          <span className="block text-xs text-muted">
+            {selectedCount > 0
+              ? `${selectedCount} selected — tap to change`
+              : "Add-ons, special rooms, windows, sofa & outdoor — optional"}
+          </span>
+        </span>
+        <span aria-hidden="true" className="shrink-0 text-lg text-muted">+</span>
+      </summary>
+      <div className="border-t border-border px-3 pb-4 sm:px-4">{content}</div>
+    </details>
   );
 }
 

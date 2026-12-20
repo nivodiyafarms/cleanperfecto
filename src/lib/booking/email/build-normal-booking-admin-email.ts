@@ -2,7 +2,7 @@ import { escapeHtml, sanitizeForEmailHeader } from "@/lib/instant-quote/email/ht
 import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import type { BookingEmailDetails } from "./booking-email-details";
-import { quantifiedAddOnLinesFromSnapshot } from "./build-normal-booking-customer-email";
+import { extrasLinesFromSnapshot, formatExtraLines } from "@/lib/quote/extras-lines";
 
 /** Legacy fallback for booking_orders rows created before the specific start-time picker (requestedTimeWindow) — see format-start-time.ts. */
 const TIME_WINDOW_LABELS: Record<string, string> = { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
@@ -24,9 +24,9 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     formatRequestedStartTime(bookingOrder.requestedStartTime) ??
     (bookingOrder.requestedTimeWindow ? TIME_WINDOW_LABELS[bookingOrder.requestedTimeWindow] : "Not provided");
 
-  const quantifiedLines = quantifiedAddOnLinesFromSnapshot(
-    bookingOrder.pricingSnapshot?.result?.quantifiedAddOns
-  );
+  // Final booked selection, itemized from the booking's own saved snapshot:
+  // classic add-ons, Game/Media Room, sofa/windows, outdoor extras.
+  const extrasLines = formatExtraLines(extrasLinesFromSnapshot(bookingOrder.pricingSnapshot));
 
   const textLines = [
     subject,
@@ -46,7 +46,9 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: $${bookingOrder.calculatedTotal.toFixed(2)}`,
-    ...(quantifiedLines.length > 0 ? ["", "--- Quantified extras ---", ...quantifiedLines] : []),
+    "",
+    "--- Optional extras (as booked) ---",
+    ...extrasLines,
     "",
     "--- Payment ---",
     "Payment: Pay after service",
@@ -74,8 +76,9 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> $${bookingOrder.calculatedTotal.toFixed(2)}</li>`,
-    ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
+    "<h3>Optional extras (as booked)</h3>",
+    `<ul>${extrasLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
     "<h3>Payment</h3>",
     "<p>Payment: Pay after service</p>",
     `<p>Card on file: ${details.cardOnFile ? "Yes" : "No"}</p>`,

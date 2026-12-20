@@ -6,6 +6,9 @@ import { checkReferralCodeAction } from "@/lib/referrals/check-referral-code-act
 import type { ReferralCodeCheckResult } from "@/lib/referrals/check-referral-code-status";
 import { createReferralCodeCheckTracker } from "@/lib/referrals/referral-code-feedback";
 import { submitInstantQuoteRequest } from "@/lib/instant-quote/submit-instant-quote-request";
+import { previewInstantQuoteCustomization } from "@/lib/instant-quote/preview-instant-quote-customization";
+import type { ExtraLine } from "@/lib/quote/extras-lines";
+import type { InstantQuoteCustomizationPreviewAutomatic } from "@/lib/instant-quote/preview-instant-quote-customization-result";
 import type {
   InstantQuoteRequestAutomaticEstimate,
   InstantQuoteRequestManualReview,
@@ -13,13 +16,17 @@ import type {
 import { encodeCustomizationSelectionParams } from "@/lib/booking/customization-selection-params";
 import CustomizeSection from "./CustomizeSection";
 import EstimateResult from "./EstimateResult";
+import EstimateExtrasSummary from "./EstimateExtrasSummary";
+import ExtrasStep from "./ExtrasStep";
+import QuoteProgressStepper from "./QuoteProgressStepper";
 import { EMPTY_ADD_ON_SELECTION, mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
+import { reconcileExtrasForCleaningType } from "./extras-selection";
 import { isStepOneValid, isStepTwoValid } from "./step-validation";
 import StepOneCleaning from "./StepOneCleaning";
 import StepTwoContact from "./StepTwoContact";
 import { DEFAULT_WIZARD_FORM_STATE, type WizardFormState } from "./wizard-types";
 
-type WizardPhase = "step1" | "step2" | "result";
+type WizardPhase = "step1" | "step2" | "step3" | "result";
 
 type SubmitError = { stage: "validation"; errors: string[] } | { stage: "failed"; message: string };
 
@@ -44,7 +51,21 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
   const [result, setResult] = useState<
     InstantQuoteRequestAutomaticEstimate | InstantQuoteRequestManualReview | null
   >(null);
+  /** Extras chosen on Step 3 (Optional Extras). Nothing is preselected by default. */
+  const [wizardExtras, setWizardExtras] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);
+  /** The extras the saved quote was submitted with (Step 3 → Step 4). */
+  const [submittedExtras, setSubmittedExtras] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);
+  /** Current Step 4 selection carried into "Continue to Booking". Starts as the submitted extras. */
   const [selection, setSelection] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);
+  /** True while Step 3 is being used to edit extras from the Step 4 estimate. */
+  const [editingExtras, setEditingExtras] = useState(false);
+  /** Server-priced extras + estimate for an edited Step 4 selection (null = unchanged from submission). */
+  /** Full server preview so the discount, "before discount" range and total all stay consistent. */
+  const [revised, setRevised] = useState<InstantQuoteCustomizationPreviewAutomatic | null>(null);
+  const [revisedPending, setRevisedPending] = useState(false);
+  const [revisedError, setRevisedError] = useState<string | null>(null);
+  /** Forces the Step 3 controls to remount with the current selection. */
+  const [extrasStepKey, setExtrasStepKey] = useState(0);
   const [referralFeedback, setReferralFeedback] = useState<ReferralCodeCheckResult | null>(null);
   const [referralChecking, setReferralChecking] = useState(false);
   const [showContinueWithoutReferral, setShowContinueWithoutReferral] = useState(false);
@@ -109,6 +130,11 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
       setShowContinueWithoutReferral(false);
     }
     setFormState((prev) => ({ ...prev, [key]: value }));
+    if (key === "cleaningType") {
+      // Changing cleaning type reconciles extras chosen earlier (e.g. the
+      // Move Complete package only exists for Move-In/Move-Out).
+      setWizardExtras((prev) => reconcileExtrasForCleaningType(prev, value as WizardFormState["cleaningType"]));
+    }
   }
 
   function handleContinueFromStepOne() {
@@ -125,16 +151,23 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     void runReferralCheck(formState.referralCode);
   }
 
-  async function submitQuote(current: WizardFormState) {
+  async function submitQuote(current: WizardFormState, extrasOverride?: AddOnSelection) {
     setSubmitting(true);
     setSubmitError(null);
 
-    const rawInput = mapWizardFormToRawInput(current);
+    const extras = reconcileExtrasForCleaningType(extrasOverride ?? wizardExtras, current.cleaningType);
+    const rawInput = mapWizardFormToRawInput(current, extras);
 
     try {
       const response = await submitInstantQuoteRequest(rawInput);
       if (response.success) {
         setResult(response);
+        setWizardExtras(extras);
+        setSubmittedExtras(extras);
+        setSelection(extras);
+        setRevised(null);
+        setRevisedError(null);
+        setEditingExtras(false);
         setPhase("result");
       } else if (response.stage === "validation") {
         setSubmitError({ stage: "validation", errors: response.errors });
@@ -170,7 +203,10 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
       setShowContinueWithoutReferral(false);
     }
 
-    await submitQuote(formState);
+    // Step 2 → Step 3: nothing is saved yet. The quote is submitted only
+    // when leaving Step 3 (Get My Quote / Skip & Get My Quote).
+    setSubmitError(null);
+    setPhase("step3");
   }
 
   function handleContinueWithoutReferral() {
@@ -179,38 +215,132 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     setShowContinueWithoutReferral(false);
     const cleared: WizardFormState = { ...formState, referralCode: "" };
     setFormState(cleared);
-    void submitQuote(cleared);
+    setSubmitError(null);
+    setPhase("step3");
+  }
+
+  function selectionsEqual(a: AddOnSelection, b: AddOnSelection): boolean {
+    const norm = (s: AddOnSelection) =>
+      JSON.stringify({
+        addOnIds: [...s.addOnIds].sort(),
+        specialRooms: [...(s.specialRooms ?? [])].sort(),
+        movePackageLevel: s.movePackageLevel ?? "basic",
+        outdoorSelection: Object.fromEntries(Object.entries(s.outdoorSelection ?? {}).filter(([, v]) => v !== undefined).sort()),
+        quantifiedAddOns: [...(s.quantifiedAddOns ?? [])].sort((x, y) => x.id.localeCompare(y.id)),
+      });
+    return norm(a) === norm(b);
+  }
+
+  async function refreshRevisedEstimate(next: AddOnSelection, quoteId: string) {
+    if (selectionsEqual(next, submittedExtras)) {
+      setRevised(null);
+      setRevisedError(null);
+      return;
+    }
+    setRevisedPending(true);
+    setRevisedError(null);
+    try {
+      const preview = await previewInstantQuoteCustomization(mapWizardFormToRawInput(formState, next), {
+        quoteId,
+        requireSavedQuoteContext: true,
+      });
+      if (preview.success && preview.estimateType === "instant_range") {
+        setRevised(preview);
+      } else if (preview.success) {
+        setRevisedError(preview.customerMessage);
+      } else if (preview.stage === "validation") {
+        setRevisedError(preview.errors.join(" "));
+      } else {
+        setRevisedError(preview.message);
+      }
+    } catch {
+      setRevisedError("We couldn't update your estimate right now. Please try again.");
+    } finally {
+      setRevisedPending(false);
+    }
+  }
+
+  function handleGetQuoteFromExtras() {
+    if (submitting) return;
+    if (editingExtras && result?.success) {
+      const next = reconcileExtrasForCleaningType(wizardExtras, formState.cleaningType);
+      setWizardExtras(next);
+      setSelection(next);
+      setEditingExtras(false);
+      setPhase("result");
+      void refreshRevisedEstimate(next, result.quoteId);
+      return;
+    }
+    void submitQuote(formState);
+  }
+
+  function handleEditExtras() {
+    setWizardExtras(selection);
+    setExtrasStepKey((k) => k + 1);
+    setEditingExtras(true);
+    setSubmitError(null);
+    setPhase("step3");
+  }
+
+  function handleBackFromExtras() {
+    if (editingExtras) {
+      // Cancel the edit: keep the Step 4 selection as it was.
+      setWizardExtras(selection);
+      setEditingExtras(false);
+      setPhase("result");
+      return;
+    }
+    setPhase("step2");
   }
 
   function handleEditDetails() {
     setResult(null);
     setSubmitError(null);
-    setSelection(EMPTY_ADD_ON_SELECTION);
+    // Keep the extras so they are not lost when the customer edits details
+    // and goes through the steps again (they are re-submitted from Step 3).
+    setWizardExtras(selection);
     setPhase("step1");
   }
 
   if (phase === "result" && result) {
-    const selectionQuery = encodeCustomizationSelectionParams(selection).toString();
+    // Always mark the link as an explicit post-estimate selection so the
+    // booking page honors a revision that removed every extra.
+    const selectionParams = encodeCustomizationSelectionParams(selection);
+    selectionParams.set("extras", "1");
     const bookingHref =
-      result.success && result.quoteId
-        ? `/quote/${result.quoteId}/booking${selectionQuery ? `?${selectionQuery}` : ""}`
-        : undefined;
+      result.success && result.quoteId ? `/quote/${result.quoteId}/booking?${selectionParams.toString()}` : undefined;
+
+    const shownResult =
+      revised && result.estimateType === "instant_range"
+        ? { ...result, ...revised, quoteId: result.quoteId }
+        : result;
+    const shownExtras: ExtraLine[] | undefined =
+      revised ? revised.extras : result.estimateType === "instant_range" ? result.extras : undefined;
 
     return (
-      <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
-        <EstimateResult result={result} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
-          <CustomizeSection
-            formState={formState}
-            quoteId={result.success ? result.quoteId : undefined}
-            onSelectionChange={setSelection}
-          />
+      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-20 lg:px-8">
+        <QuoteProgressStepper current={4} />
+        <EstimateResult result={shownResult} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
+          {revised && result.estimateType === "instant_range" && (
+            <p className="mt-3 text-xs text-muted">
+              Updated for your edited extras. You&apos;ll review and accept this revised total before booking.
+            </p>
+          )}
+          {revisedError && (
+            <p role="alert" className="mt-3 text-sm text-red-700">
+              {revisedError}
+            </p>
+          )}
+          <EstimateExtrasSummary extras={shownExtras} pending={revisedPending} onEditExtras={handleEditExtras} />
+          <CustomizeSection variant="lead_source_only" formState={formState} />
         </EstimateResult>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-20 lg:px-8">
+      <QuoteProgressStepper current={phase === "step1" ? 1 : phase === "step2" ? 2 : 3} />
       {phase === "step1" && (
         <StepOneCleaning
           formState={formState}
@@ -252,6 +382,22 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
             onContinueWithoutReferral={handleContinueWithoutReferral}
           />
         </div>
+      )}
+
+      {phase === "step3" && (
+        <ExtrasStep
+          key={extrasStepKey}
+          formState={formState}
+          selection={wizardExtras}
+          onSelectionChange={setWizardExtras}
+          quoteId={editingExtras && result?.success ? result.quoteId : undefined}
+          editing={editingExtras}
+          submitting={submitting}
+          error={submitError && submitError.stage === "failed" ? submitError.message : null}
+          validationErrors={submitError && submitError.stage === "validation" ? submitError.errors : undefined}
+          onBack={handleBackFromExtras}
+          onGetQuote={handleGetQuoteFromExtras}
+        />
       )}
     </div>
   );

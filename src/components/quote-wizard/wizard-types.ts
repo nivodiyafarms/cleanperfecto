@@ -41,6 +41,8 @@ export interface WizardFormState {
   addressLine2: string;
   city: string;
   referralCode: string;
+  /** Required "How did you hear about us?" answer; "" = not selected yet. Saved to quote_requests.lead_source. */
+  leadSource: LeadSource | "";
 }
 
 export const DEFAULT_WIZARD_FORM_STATE: WizardFormState = {
@@ -61,6 +63,7 @@ export const DEFAULT_WIZARD_FORM_STATE: WizardFormState = {
   addressLine2: "",
   city: "",
   referralCode: "",
+  leadSource: "",
 };
 
 /**
