@@ -40,7 +40,6 @@ import type {
 } from "@/lib/pricing/types";
 import { previewInstantQuoteCustomization } from "@/lib/instant-quote/preview-instant-quote-customization";
 import type { InstantQuoteCustomizationPreviewResult } from "@/lib/instant-quote/preview-instant-quote-customization-result";
-import type { LeadSource } from "@/lib/instant-quote/types";
 import { mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
 import { reconcileExtrasForCleaningType } from "./extras-selection";
 import { isStepTwoValid } from "./step-validation";
@@ -53,15 +52,6 @@ const STANDALONE_INDOOR_ADD_ON_IDS: AddOnId[] = [
   "refrigerator_oven_bundle",
   "inside_cabinets_drawers",
   "extra_pet_hair_removal",
-];
-
-const LEAD_SOURCE_OPTIONS: { id: LeadSource; label: string }[] = [
-  { id: "google", label: "Google" },
-  { id: "facebook_instagram", label: "Facebook / Instagram" },
-  { id: "referral", label: "Friend / Referral" },
-  { id: "apartment_flyer_business_card", label: "Apartment / Flyer / Business Card" },
-  { id: "returning_customer", label: "Returning Customer" },
-  { id: "other", label: "Other" },
 ];
 
 const SPECIAL_ROOM_OPTIONS: { id: SpecialRoomId; label: string }[] = [
@@ -699,26 +689,7 @@ export default function CustomizeSection({
 
       {!isWizard && (
       <div className="rounded-3xl border border-border bg-white p-5 sm:p-6">
-        <label htmlFor="wizard-lead-source" className="block text-base font-semibold text-foreground">
-          How did you hear about us?
-        </label>
-        <select
-          id="wizard-lead-source"
-          value={postEstimate.leadSource}
-          onChange={(event) =>
-            setPostEstimate((prev) => ({ ...prev, leadSource: event.target.value as LeadSource | "" }))
-          }
-          className="mt-3 w-full rounded-xl border border-border bg-white px-4 py-3 text-foreground focus:ring-2 focus:ring-primary/50 focus:outline-none sm:max-w-sm"
-        >
-          <option value="">Select one (optional)</option>
-          {LEAD_SOURCE_OPTIONS.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-
-        <div className="mt-5">
+        <div>
           <label htmlFor="wizard-notes" className="mb-2 block text-sm font-medium text-foreground">
             Anything else we should know? <span className="font-normal text-muted">(optional)</span>
           </label>

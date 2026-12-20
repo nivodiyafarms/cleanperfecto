@@ -1,4 +1,5 @@
 import { normalizePhone } from "@/lib/instant-quote/normalize-phone";
+import { isLeadSource } from "./lead-source-options";
 
 // Client-side pre-checks only, for immediate inline feedback — never
 // authoritative. The server (validateInstantQuoteInput, called inside
@@ -30,6 +31,8 @@ export interface StepTwoContactInput {
   email: string;
   addressLine1: string;
   city: string;
+  /** Required "How did you hear about us?" selection ("" = not selected). */
+  leadSource?: string;
 }
 
 export interface StepTwoErrors {
@@ -38,6 +41,7 @@ export interface StepTwoErrors {
   email?: string;
   addressLine1?: string;
   city?: string;
+  leadSource?: string;
 }
 
 export function validateStepTwo(input: StepTwoContactInput): StepTwoErrors {
@@ -65,6 +69,10 @@ export function validateStepTwo(input: StepTwoContactInput): StepTwoErrors {
 
   if (input.city.trim().length === 0) {
     errors.city = "City is required.";
+  }
+
+  if (!input.leadSource || !isLeadSource(input.leadSource)) {
+    errors.leadSource = "Please tell us how you heard about us.";
   }
 
   return errors;

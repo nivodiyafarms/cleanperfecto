@@ -14,6 +14,8 @@ import {
 import type { ReferralCodeCheckResult } from "@/lib/referrals/check-referral-code-status";
 import { validateStepTwo } from "./step-validation";
 import type { WizardFormState } from "./wizard-types";
+import { LEAD_SOURCE_OPTIONS } from "./lead-source-options";
+import type { LeadSource } from "@/lib/instant-quote/types";
 
 const fieldClass =
   "w-full rounded-xl border border-border bg-white px-4 py-3 text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/50";
@@ -36,13 +38,14 @@ interface StepTwoContactProps {
   extrasSlot?: import("react").ReactNode;
 }
 
-const FIELD_FOCUS_ORDER = ["firstName", "phone", "email", "addressLine1", "city"] as const;
+const FIELD_FOCUS_ORDER = ["firstName", "phone", "email", "addressLine1", "city", "leadSource"] as const;
 const FIELD_ID: Record<(typeof FIELD_FOCUS_ORDER)[number], string> = {
   firstName: "wizard-first-name",
   phone: "wizard-phone",
   email: "wizard-email",
   addressLine1: "wizard-address-line1",
   city: "wizard-city",
+  leadSource: "wizard-lead-source",
 };
 
 export default function StepTwoContact({
@@ -244,6 +247,34 @@ export default function StepTwoContact({
               </p>
             )}
           </div>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label htmlFor={FIELD_ID.leadSource} className={labelClass}>
+            How did you hear about us?
+          </label>
+          <select
+            id={FIELD_ID.leadSource}
+            name="lead-source"
+            value={formState.leadSource}
+            onChange={(event) => onFieldChange("leadSource", event.target.value as LeadSource | "")}
+            aria-invalid={showErrors && Boolean(errors.leadSource) ? true : undefined}
+            aria-describedby={showErrors && errors.leadSource ? "wizard-lead-source-error" : undefined}
+            required
+            className={`${fieldClass} sm:max-w-sm ${formState.leadSource ? "" : "text-muted"}`}
+          >
+            <option value="">Select an option...</option>
+            {LEAD_SOURCE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id} className="text-foreground">
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {showErrors && errors.leadSource && (
+            <p id="wizard-lead-source-error" className={errorClass}>
+              {errors.leadSource}
+            </p>
+          )}
         </div>
 
         <div>

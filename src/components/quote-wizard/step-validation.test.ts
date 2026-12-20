@@ -1,3 +1,4 @@
+import { LEAD_SOURCE_OPTIONS } from "./lead-source-options";
 import { describe, expect, it } from "vitest";
 import { isStepOneValid, isStepTwoValid, validateStepOne, validateStepTwo } from "./step-validation";
 
@@ -34,6 +35,7 @@ describe("validateStepTwo", () => {
       email: "jane@example.com",
       addressLine1: "123 Main St",
       city: "Frisco",
+      leadSource: "google",
     };
   }
 
@@ -73,7 +75,22 @@ describe("validateStepTwo", () => {
   });
 
   it("collects multiple errors at once", () => {
-    const errors = validateStepTwo({ firstName: "", phone: "", email: "bad", addressLine1: "", city: "" });
-    expect(Object.keys(errors)).toHaveLength(5);
+    const errors = validateStepTwo({ firstName: "", phone: "", email: "bad", addressLine1: "", city: "", leadSource: "" });
+    expect(Object.keys(errors)).toHaveLength(6);
+  });
+
+  it("requires How did you hear about us? — empty or unknown values are rejected", () => {
+    expect(validateStepTwo({ ...validInput(), leadSource: "" })).toEqual({
+      leadSource: "Please tell us how you heard about us.",
+    });
+    expect(validateStepTwo({ ...validInput(), leadSource: undefined })).toHaveProperty("leadSource");
+    expect(validateStepTwo({ ...validInput(), leadSource: "tiktok" })).toHaveProperty("leadSource");
+    expect(isStepTwoValid({ ...validInput(), leadSource: "" })).toBe(false);
+  });
+
+  it("accepts every How did you hear about us? option", () => {
+    for (const option of LEAD_SOURCE_OPTIONS) {
+      expect(validateStepTwo({ ...validInput(), leadSource: option.id })).toEqual({});
+    }
   });
 });

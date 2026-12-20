@@ -85,7 +85,11 @@ export function mapWizardFormToRawInput(
       zip: formState.zip.trim(),
     },
 
-    leadSource: postEstimate?.leadSource ? postEstimate.leadSource : undefined,
+    leadSource: postEstimate?.leadSource
+      ? postEstimate.leadSource
+      : formState.leadSource
+        ? formState.leadSource
+        : undefined,
     leadSourceDetail: leadSourceDetail && leadSourceDetail.length > 0 ? leadSourceDetail : undefined,
     referralCode: formState.referralCode.trim() || undefined,
   };

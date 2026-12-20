@@ -190,7 +190,8 @@ describe("3-step wizard → Step 4 flow", () => {
       createElement(CustomizeSection, { formState: DEFAULT_WIZARD_FORM_STATE, variant: "lead_source_only" }),
     );
     expect(html).not.toContain('type="checkbox"');
-    expect(html).toContain("How did you hear about us?");
+    expect(html).not.toContain("How did you hear about us?");
+    expect(html).toContain("Anything else we should know?");
   });
 
   it("extras-step variant renders the extras controls expanded", () => {
