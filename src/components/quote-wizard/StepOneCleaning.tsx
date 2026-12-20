@@ -113,12 +113,6 @@ export default function StepOneCleaning({
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm font-medium text-muted">Step 1 of 2</p>
-        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-border">
-          <div className="h-full w-1/2 rounded-full bg-primary" />
-        </div>
-      </div>
 
       <div className="mb-6">
         <FirstCleaningOfferBadge nowIso={nowIso} />

@@ -1,3 +1,4 @@
+import { extrasLinesFromSnapshot } from "@/lib/quote/extras-lines";
 import {
   MANUAL_REVIEW_CUSTOMER_MESSAGE,
   type InstantQuoteEstimateDisplay,
@@ -83,5 +84,6 @@ export function mapToCustomerSafeResult(
     minimumServiceFloorApplied: result.minimumServiceTotalApplied,
     movePackageLevel: result.movePackageLevel,
     moveCompleteUpgradeConfigured: result.moveCompleteUpgradeConfigured,
+    ...(result.pricingSnapshot ? { extras: extrasLinesFromSnapshot(result.pricingSnapshot) } : {}),
   };
 }

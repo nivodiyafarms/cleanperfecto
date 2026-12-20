@@ -3,6 +3,7 @@
 import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
+import { extrasLinesFromSnapshot } from "@/lib/quote/extras-lines";
 import { buildCalculationInput } from "./build-calculation-input";
 import { calculateEstimateWithComparison } from "./estimate-with-comparison";
 import { checkFirstCleaningEligibility } from "./first-cleaning-eligibility";
@@ -120,7 +121,11 @@ export async function previewInstantQuoteCustomization(
     };
     const estimate = calculateEstimateWithComparison(calculationInput);
 
-    return mapToCustomizationPreviewResult(estimate);
+    const preview = mapToCustomizationPreviewResult(estimate);
+    if (preview.estimateType === "instant_range") {
+      return { ...preview, extras: extrasLinesFromSnapshot({ input: calculationInput, result: estimate.result }) };
+    }
+    return preview;
   } catch (err) {
     console.error(
       `[instant-quote-preview] preview failed unexpectedly; message=${err instanceof Error ? err.message : "unknown"}`

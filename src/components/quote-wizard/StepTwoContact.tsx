@@ -75,12 +75,6 @@ export default function StepTwoContact({
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm font-medium text-muted">Step 2 of 2</p>
-        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-border">
-          <div className="h-full w-full rounded-full bg-primary" />
-        </div>
-      </div>
 
       <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
         Where should we send your estimate?
@@ -275,7 +269,7 @@ export default function StepTwoContact({
           disabled={submitting || referralChecking}
           className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-semibold text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-70 sm:flex-none"
         >
-          {submitting ? "Calculating your estimate…" : "Get My Personalized Estimate"}
+          {referralChecking ? "Checking referral code…" : "Continue"}
         </button>
       </div>
     </div>

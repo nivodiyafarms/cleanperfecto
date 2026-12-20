@@ -17,6 +17,7 @@ import { SITE_CONTACT } from "@/lib/site-contact";
 import BookingPaymentClient from "@/components/booking/BookingPaymentClient";
 import { extrasSelectionFromSnapshotInput, hasExplicitCustomizationParams } from "@/components/quote-wizard/extras-selection";
 import GlassPanel from "@/components/ui/GlassPanel";
+import QuoteProgressStepper from "@/components/quote-wizard/QuoteProgressStepper";
 
 export const metadata: Metadata = {
   title: "Booking & Payment — CleanPerfecto",
@@ -191,7 +192,8 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
   const activeVersion = await consentRepo.findActiveVersion();
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-20 lg:px-8">
+      <QuoteProgressStepper current={4} />
       <BookingPaymentClient
         quoteId={quoteId}
         defaultFrequency={quote.baseInput.frequency}

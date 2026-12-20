@@ -281,7 +281,7 @@ interface CustomizeSectionProps {
    * once the contact details needed for a preview are valid. The lead-source
    * / notes block is not shown.
    */
-  variant?: "post_estimate" | "wizard";
+  variant?: "post_estimate" | "wizard" | "extras_step" | "lead_source_only";
 }
 
 /**
@@ -306,7 +306,8 @@ export default function CustomizeSection({
   initialSelection,
   variant = "post_estimate",
 }: CustomizeSectionProps) {
-  const isWizard = variant === "wizard";
+  const isWizard = variant === "wizard" || variant === "extras_step";
+  const leadSourceOnly = variant === "lead_source_only";
   const [initial] = useState<CustomizationSelection>(() => fromAddOnSelection(initialSelection, formState.cleaningType));
   const [selection, setSelection] = useState<CustomizationSelection>(initial);
   const [preview, setPreview] = useState<InstantQuoteCustomizationPreviewResult | null>(null);
@@ -501,8 +502,8 @@ export default function CustomizeSection({
   const knownGarageCapacity = trioSelected ? TRIO_CONFIG[outdoor.trio as TrioSize].garageCars : outdoor.garageCars;
 
   const content = (
-    <div className={`${isWizard ? "" : "mt-8"} flex flex-col gap-6`}>
-      {isMove && (
+    <div className={`${isWizard || leadSourceOnly ? "" : "mt-8"} flex flex-col gap-6`}>
+      {!leadSourceOnly && isMove && (
         <MovePackagePicker
           selectedLevel={selection.movePackageLevel}
           onSelect={selectMovePackageLevel}
@@ -511,13 +512,18 @@ export default function CustomizeSection({
         />
       )}
 
+      {!leadSourceOnly && (
       <div className="flex flex-col gap-6 rounded-3xl border border-border bg-white p-5 sm:p-6">
         <div>
-          <p className="text-base font-semibold text-foreground">Optional Extras</p>
-          <p className="mt-1 text-sm text-muted">
-            Pay for what you need. Select your add-ons, priced separately.
-          </p>
-          <p className="mt-1 text-sm text-muted">Prices start from the amounts shown.</p>
+          {variant !== "extras_step" && (
+            <>
+              <p className="text-base font-semibold text-foreground">Optional Extras</p>
+              <p className="mt-1 text-sm text-muted">
+                Pay for what you need. Select your add-ons, priced separately.
+              </p>
+            </>
+          )}
+          <p className={`${variant === "extras_step" ? "" : "mt-1 "}text-sm text-muted`}>Prices start from the amounts shown.</p>
         </div>
 
         <div>
@@ -689,6 +695,7 @@ export default function CustomizeSection({
 
         <PreviewSummary preview={preview} pending={previewPending} selection={selection} isMove={isMove} />
       </div>
+      )}
 
       {!isWizard && (
       <div className="rounded-3xl border border-border bg-white p-5 sm:p-6">
@@ -732,6 +739,7 @@ export default function CustomizeSection({
     </div>
   );
 
+  if (variant === "extras_step" || leadSourceOnly) return content;
   if (!isWizard) return content;
 
   const selectedCount =

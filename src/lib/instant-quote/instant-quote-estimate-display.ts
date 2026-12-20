@@ -1,3 +1,4 @@
+import type { ExtraLine } from "@/lib/quote/extras-lines";
 /**
  * The customer-safe pricing display shape shared by both the persisting
  * initial-estimate result (instant-quote-request-result.ts) and the
@@ -10,6 +11,13 @@
 import type { MovePackageLevel } from "@/lib/pricing/types";
 
 export interface InstantQuoteEstimateDisplay {
+  /**
+   * Display-only itemization of the selected optional extras, built from the
+   * same server-priced calculation this estimate came from (labels, quantities
+   * and saved amounts — never re-priced in the browser). Optional so older
+   * callers/fixtures remain valid.
+   */
+  extras?: ExtraLine[];
   estimateType: "instant_range";
   /**
    * True when a manual-quote add-on (e.g. Carpet Shampooing) was selected
