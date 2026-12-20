@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { getStripeClient } from "@/lib/booking/stripe/client";
 import { resolveStripeCustomerId } from "@/lib/booking/stripe/customers";
-import { getSiteUrl } from "@/lib/booking/site-url";
+import { resolveRequestOrigin } from "./request-origin";
 import { canCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { requireCustomer } from "@/lib/customer-portal/require-customer";
 
@@ -17,10 +17,11 @@ export const dynamic = "force-dynamic";
  * webhook handles by saving the card only — it never looks up or changes
  * the booking, so abandoning or failing this flow cannot undo the booking.
  */
-export async function GET(_request: NextRequest, context: { params: Promise<{ bookingOrderId: string }> }): Promise<Response> {
+export async function GET(request: NextRequest, context: { params: Promise<{ bookingOrderId: string }> }): Promise<Response> {
   const { bookingOrderId } = await context.params;
   const customer = await requireCustomer();
-  const bookingPageUrl = `${getSiteUrl()}/booking/${bookingOrderId}`;
+  const origin = resolveRequestOrigin(request.nextUrl?.origin);
+  const bookingPageUrl = `${origin}/booking/${encodeURIComponent(bookingOrderId)}`;
 
   const repo = createSupabaseBookingRepository();
   const bookingOrder = await repo.findBookingOrderById(bookingOrderId);

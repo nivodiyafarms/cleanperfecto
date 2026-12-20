@@ -253,7 +253,11 @@ export async function createAgreedQuoteBookingCheckout(
           { fromStatuses: ["draft", "awaiting_payment_method"] }
         );
       }
-      sessionUrl = `${getSiteUrl()}/booking/${bookingOrder.id}`;
+      // Relative on purpose: the browser stays on whatever host served the
+      // booking page (Preview, production, or localhost). An absolute
+      // getSiteUrl() URL would send Preview customers to localhost when
+      // NEXT_PUBLIC_SITE_URL is unset there.
+      sessionUrl = `/booking/${bookingOrder.id}`;
     } else {
     const stripe = getStripeClient();
     const stripeCustomerId = await resolveStripeCustomerId(

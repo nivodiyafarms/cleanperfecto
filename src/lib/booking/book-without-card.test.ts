@@ -202,7 +202,9 @@ describe("website card-less booking", () => {
   it("creates one booking + one requested visit, moves to pending_confirmation, sends emails, enqueues consent, never calls Stripe", async () => {
     await bookCardless();
     expect(h.redirects).toHaveLength(1);
-    expect(h.redirects[0]).toMatch(/\/booking\//);
+    const created = await onlyOrder();
+    // Relative path: the browser stays on the host that served the booking page.
+    expect(h.redirects[0]).toBe(`/booking/${created.id}`);
     expect(h.stripeCalls).toEqual([]);
 
     const order = await onlyOrder();
@@ -436,9 +438,9 @@ describe("admin agreed-quote card-less booking", () => {
     const inv = fakeInvitationRepo(invitationRow());
     h.invitation = inv.repo;
     await acceptAgreed(inv.repo);
-    expect(h.redirects[0]).toMatch(/\/booking\//);
-    expect(h.stripeCalls).toEqual([]);
     const order = await onlyOrder("agreed-req-1");
+    expect(h.redirects[0]).toBe(`/booking/${order.id}`);
+    expect(h.stripeCalls).toEqual([]);
     expect(order.status).toBe("pending_confirmation");
     expect(order.paymentAuthorizationTextSnapshot).toBe(PAY_AFTER_SERVICE_AUTHORIZATION_COPY);
     expect(visits()).toHaveLength(1);
@@ -507,5 +509,30 @@ describe("admin agreed-quote card-less booking", () => {
     await acceptAgreed(inv.repo);
     expect((await onlyOrder("agreed-req-1")).status).toBe("pending_confirmation");
     expect(inv.state.row.status).toBe("completed");
+  });
+});
+
+describe("card-less redirect never points at localhost when NEXT_PUBLIC_SITE_URL is unset (Preview bug)", () => {
+  it("website card-less booking redirects to a relative /booking/<id>", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+    await bookCardless();
+    const order = await onlyOrder();
+    expect(h.redirects).toEqual([`/booking/${order.id}`]);
+    expect(h.redirects[0]).not.toContain("localhost");
+    expect(h.redirects[0].startsWith("/booking/")).toBe(true);
+  });
+
+  it("agreed-quote card-less booking redirects to a relative /booking/<id>", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+    const inv = fakeInvitationRepo(invitationRow());
+    await acceptAgreed(inv.repo);
+    const order = await onlyOrder("agreed-req-1");
+    expect(h.redirects).toEqual([`/booking/${order.id}`]);
+    expect(h.redirects[0]).not.toContain("localhost");
+  });
+
+  it("legacy card-save path still redirects to Stripe Checkout (unchanged)", async () => {
+    await bookCardless({ paymentPath: undefined, paymentMethodSaveAuthorized: true });
+    expect(h.redirects[0]).toContain("checkout.stripe.test");
   });
 });
