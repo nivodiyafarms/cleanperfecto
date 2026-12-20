@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import type { EstimateRange, MovePackageLevel, QuantifiedAddOnResult } from "@/lib/pricing/types";
+import type { CalculationInput, CalculationResult, EstimateRange, MovePackageLevel, QuantifiedAddOnResult } from "@/lib/pricing/types";
 import { buildCalculationInput } from "./build-calculation-input";
 import { calculateEstimateWithComparison } from "./estimate-with-comparison";
 import { buildQuoteRequestRow } from "./build-quote-request-row";
@@ -64,6 +64,8 @@ export type SubmitInstantQuoteResult =
       moveCompleteUpgradeConfigured: boolean | null;
       /** Server-priced quantified extras from this estimate — for admin email scope lines. */
       quantifiedAddOns: QuantifiedAddOnResult[];
+      /** The exact { input, result } snapshot persisted for this quote — server-internal, used to itemize extras in the quote emails. Never returned to the browser. */
+      pricingSnapshot?: { input: CalculationInput; result: CalculationResult };
     }
   | { ok: false; stage: "validation"; errors: string[] }
   | { ok: false; stage: "persistence"; error: string }
@@ -218,6 +220,7 @@ export async function submitInstantQuote(
       movePackageLevel: calculationResult.movePackageLevel,
       moveCompleteUpgradeConfigured: calculationResult.moveCompleteUpgradeConfigured,
       quantifiedAddOns: calculationResult.quantifiedAddOns,
+      pricingSnapshot: { input: calculationInput, result: calculationResult },
     };
   } catch (err) {
     return {

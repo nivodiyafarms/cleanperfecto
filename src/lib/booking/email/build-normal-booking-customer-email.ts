@@ -5,6 +5,7 @@ import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import { isPayAfterServiceBooking } from "../cancellation-policy";
 import type { BookingEmailDetails } from "./booking-email-details";
+import { extrasLinesFromSnapshot, formatExtraLines } from "@/lib/quote/extras-lines";
 
 function formatMoney(amount: number): string {
   return `$${amount.toFixed(2)}`;
@@ -54,9 +55,8 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
 
   const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
-  const quantifiedLines = quantifiedAddOnLinesFromSnapshot(
-    bookingOrder.pricingSnapshot?.result?.quantifiedAddOns
-  );
+  // Final booked selection, itemized from the booking's own saved snapshot.
+  const extrasLines = formatExtraLines(extrasLinesFromSnapshot(bookingOrder.pricingSnapshot));
 
   const textLines = [
     `Hi ${customerName},`,
@@ -67,7 +67,9 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: ${formatMoney(bookingOrder.calculatedTotal)}`,
-    ...(quantifiedLines.length > 0 ? ["", "Optional extras:", ...quantifiedLines.map((line) => `- ${line}`)] : []),
+    "",
+    "Optional extras:",
+    ...extrasLines.map((line) => `- ${line}`),
     "",
     ...offer.text,
     ...(payAfterService
@@ -89,8 +91,9 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> ${escapeHtml(formatMoney(bookingOrder.calculatedTotal))}</li>`,
-    ...quantifiedLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
+    "<p><strong>Optional extras:</strong></p>",
+    `<ul>${extrasLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
     ...offer.html,
     ...(payAfterService
       ? [

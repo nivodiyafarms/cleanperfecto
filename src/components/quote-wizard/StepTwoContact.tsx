@@ -32,6 +32,8 @@ interface StepTwoContactProps {
   showContinueWithoutReferral: boolean;
   onReferralBlur: () => void;
   onContinueWithoutReferral: () => void;
+  /** Optional, collapsible Optional Extras shown before submission — adds no required step. */
+  extrasSlot?: import("react").ReactNode;
 }
 
 const FIELD_FOCUS_ORDER = ["firstName", "phone", "email", "addressLine1", "city"] as const;
@@ -55,6 +57,7 @@ export default function StepTwoContact({
   showContinueWithoutReferral,
   onReferralBlur,
   onContinueWithoutReferral,
+  extrasSlot,
 }: StepTwoContactProps) {
   const errors = validateStepTwo(formState);
 
@@ -254,6 +257,8 @@ export default function StepTwoContact({
           <div className={`${fieldClass} flex items-center text-muted`}>Texas (TX)</div>
         </div>
       </div>
+
+      {extrasSlot}
 
       <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
         <button

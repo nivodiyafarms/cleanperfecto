@@ -15,6 +15,7 @@ import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleanin
 import { canCreateStripeCharge, canCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import BookingPaymentClient from "@/components/booking/BookingPaymentClient";
+import { extrasSelectionFromSnapshotInput, hasExplicitCustomizationParams } from "@/components/quote-wizard/extras-selection";
 import GlassPanel from "@/components/ui/GlassPanel";
 
 export const metadata: Metadata = {
@@ -104,8 +105,12 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
   if (!parsedSelection.ok) {
     return <InvalidCustomizationMessage errors={parsedSelection.errors} />;
   }
-  const selection = parsedSelection.selection;
-  const { addOnIds, specialRooms, movePackageLevel, outdoorSelection, quantifiedAddOns } = selection;
+  // The quote lookup happens below; the selection is resolved after it so a
+  // booking link WITHOUT any customization params (e.g. reopened from the
+  // quote email) books the extras the quote was originally priced with,
+  // instead of silently dropping them. A link from the post-estimate
+  // customization always carries `extras=1` (or at least one extras param),
+  // so an explicit revision — including "removed everything" — is honored.
 
   const repo = createSupabaseBookingRepository();
   const quoteResult = await getQuoteForBooking(quoteId, repo);
@@ -114,6 +119,14 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
     return <NotBookableMessage reason={quoteResult.reason} />;
   }
   const quote = quoteResult.quote;
+
+  const explicitCustomization = hasExplicitCustomizationParams(
+    resolvedSearchParams as Record<string, string | string[] | undefined>
+  );
+  const selection = explicitCustomization
+    ? parsedSelection.selection
+    : extrasSelectionFromSnapshotInput({ input: quote.baseInput });
+  const { addOnIds, specialRooms, movePackageLevel, outdoorSelection, quantifiedAddOns } = selection;
 
   const eligibility = await checkFirstCleaningEligibility(
     {

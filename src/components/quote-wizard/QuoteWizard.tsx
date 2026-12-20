@@ -14,6 +14,7 @@ import { encodeCustomizationSelectionParams } from "@/lib/booking/customization-
 import CustomizeSection from "./CustomizeSection";
 import EstimateResult from "./EstimateResult";
 import { EMPTY_ADD_ON_SELECTION, mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
+import { reconcileExtrasForCleaningType } from "./extras-selection";
 import { isStepOneValid, isStepTwoValid } from "./step-validation";
 import StepOneCleaning from "./StepOneCleaning";
 import StepTwoContact from "./StepTwoContact";
@@ -44,7 +45,12 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
   const [result, setResult] = useState<
     InstantQuoteRequestAutomaticEstimate | InstantQuoteRequestManualReview | null
   >(null);
+  /** Extras chosen in the optional, collapsible section on the contact step (before submission). */
+  const [wizardExtras, setWizardExtras] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);
+  /** Current post-estimate selection carried into "Continue to Booking". Starts as the wizard's original extras. */
   const [selection, setSelection] = useState<AddOnSelection>(EMPTY_ADD_ON_SELECTION);
+  /** Bumped whenever the post-estimate section must remount with the original wizard extras. */
+  const [customizeKey, setCustomizeKey] = useState(0);
   const [referralFeedback, setReferralFeedback] = useState<ReferralCodeCheckResult | null>(null);
   const [referralChecking, setReferralChecking] = useState(false);
   const [showContinueWithoutReferral, setShowContinueWithoutReferral] = useState(false);
@@ -109,6 +115,11 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
       setShowContinueWithoutReferral(false);
     }
     setFormState((prev) => ({ ...prev, [key]: value }));
+    if (key === "cleaningType") {
+      // Changing cleaning type reconciles extras chosen earlier (e.g. the
+      // Move Complete package only exists for Move-In/Move-Out).
+      setWizardExtras((prev) => reconcileExtrasForCleaningType(prev, value as WizardFormState["cleaningType"]));
+    }
   }
 
   function handleContinueFromStepOne() {
@@ -129,12 +140,15 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     setSubmitting(true);
     setSubmitError(null);
 
-    const rawInput = mapWizardFormToRawInput(current);
+    const extras = reconcileExtrasForCleaningType(wizardExtras, current.cleaningType);
+    const rawInput = mapWizardFormToRawInput(current, extras);
 
     try {
       const response = await submitInstantQuoteRequest(rawInput);
       if (response.success) {
         setResult(response);
+        setSelection(extras);
+        setCustomizeKey((k) => k + 1);
         setPhase("result");
       } else if (response.stage === "validation") {
         setSubmitError({ stage: "validation", errors: response.errors });
@@ -185,23 +199,28 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
   function handleEditDetails() {
     setResult(null);
     setSubmitError(null);
-    setSelection(EMPTY_ADD_ON_SELECTION);
+    // Keep the extras chosen in the wizard so they are not lost when the
+    // customer edits details and re-submits.
+    setSelection(wizardExtras);
     setPhase("step1");
   }
 
   if (phase === "result" && result) {
-    const selectionQuery = encodeCustomizationSelectionParams(selection).toString();
+    // Always mark the link as an explicit post-estimate selection so the
+    // booking page honors a revision that removed every extra.
+    const selectionParams = encodeCustomizationSelectionParams(selection);
+    selectionParams.set("extras", "1");
     const bookingHref =
-      result.success && result.quoteId
-        ? `/quote/${result.quoteId}/booking${selectionQuery ? `?${selectionQuery}` : ""}`
-        : undefined;
+      result.success && result.quoteId ? `/quote/${result.quoteId}/booking?${selectionParams.toString()}` : undefined;
 
     return (
       <div className="mx-auto max-w-3xl px-6 py-16 sm:py-20 lg:px-8">
         <EstimateResult result={result} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
           <CustomizeSection
+            key={customizeKey}
             formState={formState}
             quoteId={result.success ? result.quoteId : undefined}
+            initialSelection={wizardExtras}
             onSelectionChange={setSelection}
           />
         </EstimateResult>
@@ -250,6 +269,14 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
             showContinueWithoutReferral={showContinueWithoutReferral}
             onReferralBlur={handleReferralBlur}
             onContinueWithoutReferral={handleContinueWithoutReferral}
+            extrasSlot={
+              <CustomizeSection
+                variant="wizard"
+                formState={formState}
+                initialSelection={wizardExtras}
+                onSelectionChange={setWizardExtras}
+              />
+            }
           />
         </div>
       )}
