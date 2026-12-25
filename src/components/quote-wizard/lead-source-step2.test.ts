@@ -117,7 +117,7 @@ describe("How did you hear about us? on Step 2 (Contact Info)", () => {
     expect(read("../../lib/instant-quote/build-quote-request-row.ts")).toContain("lead_source: validated.leadSource,");
 
     const wizard = read("QuoteWizard.tsx");
-    expect(wizard).toContain("const rawInput = mapWizardFormToRawInput(current, extras);");
+    expect(wizard).toContain("const rawInput = mapWizardFormToRawInput(current, extras, undefined, layoutNote);");
   });
 
   it("Step 4 no longer asks How did you hear about us? but keeps the optional notes", () => {

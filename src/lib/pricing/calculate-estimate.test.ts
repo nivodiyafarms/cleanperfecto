@@ -1077,8 +1077,15 @@ describe("square footage and room adjustments", () => {
     expect(result.manualReviewReasons).toContain("SQUARE_FOOTAGE_NOT_CONFIGURED");
   });
 
-  it("a 1-bed home at 2,600 sq ft is auto-quoted under the new rules (limit is now 4,500 sq ft)", () => {
+  it("a 1-bed home at 2,600 sq ft goes to manual review (unrealistic for 1 bedroom; its auto-quote cap is 1,500 sq ft)", () => {
     const result = calculateEstimate(baseInput({ squareFeet: 2600 }), TEST_OVERRIDES);
+    expect(result.squareFootageConfigured).toBe(false);
+    expect(result.estimateType).toBe("manual-review");
+    expect(result.manualReviewReasons).toContain("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");
+  });
+
+  it("a 1-bed home at 1,500 sq ft is still auto-quoted", () => {
+    const result = calculateEstimate(baseInput({ squareFeet: 1500 }), TEST_OVERRIDES);
     expect(result.squareFootageConfigured).toBe(true);
     expect(result.estimateType).toBe("instant-range");
   });

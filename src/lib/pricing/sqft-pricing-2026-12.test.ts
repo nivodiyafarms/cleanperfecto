@@ -4,6 +4,7 @@ import {
   getSquareFootageSurcharge,
   includedSquareFeetForBedrooms,
 } from "./square-footage";
+import { getRoomAdjustment, ROOM_ADJUSTMENT_CONFIG } from "./room-adjustments";
 import { resolveSizeTier } from "@/lib/instant-quote/size-tier";
 import type { CalculationInput, CleaningType, Condition } from "./types";
 
@@ -58,32 +59,80 @@ describe("fixed-dollar square-footage surcharge", () => {
   });
 });
 
-describe("monotonic bedroom floor", () => {
-  it("never lets a larger bedroom count quote cheaper at the same bathrooms and square footage", () => {
-    let inversions = 0;
-    for (const service of ["standard", "deep", "move"] as CleaningType[]) {
-      for (const [full, half] of [[1, 0], [2, 0], [3, 1], [4, 0]] as [number, number][]) {
-        for (let sqft = 600; sqft <= 4500; sqft += 100) {
-          for (let b = 0; b < 5; b++) {
-            const small = calculateEstimate(quote({ beds: b, full, half, sqft, service }));
-            const big = calculateEstimate(quote({ beds: b + 1, full, half, sqft, service }));
-            if (small.estimateType !== "instant-range" || big.estimateType !== "instant-range") continue;
-            if (big.calculatedTotal < small.calculatedTotal - 0.005) inversions++;
-            if (big.range!.lower < small.range!.lower || big.range!.upper < small.range!.upper) inversions++;
-          }
-        }
-      }
+describe("bedroom floor removed", () => {
+  it("prices a 4-bed home on its own inputs, with no bedroom floor raising it", () => {
+    const input = quote({ beds: 4, full: 3, half: 1, sqft: 2900, service: "deep", zip: "76227", promo: true });
+    const r = calculateEstimate(input);
+    expect(r.estimateType).toBe("instant-range");
+    expect(r.roomAdjustments).toBeCloseTo(15);
+    expect(r.calculatedTotal).toBeCloseTo(395.22);
+  });
+});
+
+describe("unrealistic-configuration manual-review guardrails", () => {
+  it("routes square footage above the bedroom count's auto-quote cap to manual review", () => {
+    const caps: [number, number][] = [[0, 1000], [1, 1500], [2, 2500], [3, 3500], [4, 4500], [5, 4500]];
+    for (const [beds, cap] of caps) {
+      const atCap = calculateEstimate(quote({ beds, full: 1, sqft: cap, service: "deep" }));
+      expect(atCap.estimateType, beds + "bd at " + cap).toBe("instant-range");
+      const over = calculateEstimate(quote({ beds, full: 1, sqft: cap + 25, service: "deep" }));
+      expect(over.estimateType, beds + "bd at " + (cap + 25)).toBe("manual-review");
+      expect(over.manualReviewReasons).toContain("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");
     }
-    expect(inversions).toBe(0);
   });
 
-  it("raises a 4-bed quote to a smaller bedroom count's price when that price is higher", () => {
-    const input = quote({ beds: 4, full: 3, half: 1, sqft: 2900, service: "deep", zip: "76227", promo: true });
-    const floored = calculateEstimate(input);
-    const raw = calculateEstimate(input, { skipBedroomMonotonicFloor: true });
-    expect(raw.calculatedTotal).toBeCloseTo(395.22);
-    expect(floored.calculatedTotal).toBeGreaterThan(raw.calculatedTotal);
-    expect(floored.sizeTier).toBe("4br_plus");
+  it("routes bathrooms above max(1.5, bedrooms + 1) to manual review, keeping up to bedrooms + 1 automatic", () => {
+    // Studio: max 1.5 baths.
+    expect(calculateEstimate(quote({ beds: 0, full: 1, half: 1, sqft: 700 })).estimateType).toBe("instant-range");
+    expect(calculateEstimate(quote({ beds: 0, full: 2, sqft: 700 })).estimateType).toBe("manual-review");
+    // 1 bed: max 2 baths.
+    expect(calculateEstimate(quote({ beds: 1, full: 2, sqft: 900 })).estimateType).toBe("instant-range");
+    expect(calculateEstimate(quote({ beds: 1, full: 2, half: 1, sqft: 900 })).estimateType).toBe("manual-review");
+    // 2 bed: max 3 baths.
+    expect(calculateEstimate(quote({ beds: 2, full: 3, sqft: 1200 })).estimateType).toBe("instant-range");
+    const twoBed = calculateEstimate(quote({ beds: 2, full: 3, half: 1, sqft: 1500 }));
+    expect(twoBed.estimateType).toBe("manual-review");
+    expect(twoBed.manualReviewReasons).toContain("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+    // 3 bed: max 4 baths.
+    expect(calculateEstimate(quote({ beds: 3, full: 4, sqft: 1800 })).estimateType).toBe("instant-range");
+    expect(calculateEstimate(quote({ beds: 3, full: 4, half: 1, sqft: 1800 })).estimateType).toBe("manual-review");
+    // 4 and 5 bed: overall 4.5-bath limit still applies.
+    expect(calculateEstimate(quote({ beds: 4, full: 4, half: 1, sqft: 2500 })).estimateType).toBe("instant-range");
+    expect(calculateEstimate(quote({ beds: 5, full: 5, sqft: 2500 })).estimateType).toBe("manual-review");
+  });
+});
+
+describe("combined half-bath math", () => {
+  it("counts a half bath toward unused included full baths, so 1.5 baths never costs more than 2 full baths", () => {
+    // 3br baseline includes 2 full baths: 1 full + 1 half = 1.5 total, below the included 2.
+    expect(getRoomAdjustment("standard", "3br_2ba", { bedrooms: 3, fullBathrooms: 1, halfBathrooms: 1 })).toEqual({
+      configured: true,
+      amount: 0,
+    });
+    // 4br_plus baseline includes 3 full baths: 2 full + 1 half = 2.5 total.
+    expect(getRoomAdjustment("deep", "4br_plus", { bedrooms: 4, fullBathrooms: 2, halfBathrooms: 1 })).toEqual({
+      configured: true,
+      amount: 0,
+    });
+  });
+
+  it("still charges half the full-bath rate for each extra half bath above the included baseline", () => {
+    expect(getRoomAdjustment("standard", "3br_2ba", { bedrooms: 3, fullBathrooms: 2, halfBathrooms: 1 })).toEqual({
+      configured: true,
+      amount: 12.5,
+    });
+    expect(getRoomAdjustment("deep", "3br_2ba", { bedrooms: 3, fullBathrooms: 3, halfBathrooms: 1 })).toEqual({
+      configured: true,
+      amount: 45,
+    });
+  });
+
+  it("production half-bath rates are exactly half the full-bath rates", () => {
+    for (const t of ["standard", "deep", "move"] as CleaningType[]) {
+      expect(ROOM_ADJUSTMENT_CONFIG[t].additionalHalfBathroomCharge).toBe(
+        (ROOM_ADJUSTMENT_CONFIG[t].additionalFullBathroomCharge ?? 0) / 2
+      );
+    }
   });
 });
 

@@ -46,12 +46,15 @@ export const EMPTY_ADD_ON_SELECTION: AddOnSelection = { addOnIds: [] };
 export function mapWizardFormToRawInput(
   formState: WizardFormState,
   addOnSelection: AddOnSelection = EMPTY_ADD_ON_SELECTION,
-  postEstimate?: Pick<PostEstimateDetails, "leadSource" | "leadSourceDetail">
+  postEstimate?: Pick<PostEstimateDetails, "leadSource" | "leadSourceDetail">,
+  /** Optional short note about an unusual home layout — saved to quote_requests.message. */
+  layoutNote?: string
 ): InstantQuoteRawInput {
   const squareFeet = parseSquareFeet(formState.squareFeet);
   const addressLine2 = formState.addressLine2.trim();
   const email = formState.email.trim();
   const leadSourceDetail = postEstimate?.leadSourceDetail.trim();
+  const message = layoutNote?.trim();
 
   return {
     propertyType: formState.propertyType,
@@ -91,6 +94,7 @@ export function mapWizardFormToRawInput(
         ? formState.leadSource
         : undefined,
     leadSourceDetail: leadSourceDetail && leadSourceDetail.length > 0 ? leadSourceDetail : undefined,
+    message: message && message.length > 0 ? message : undefined,
     referralCode: formState.referralCode.trim() || undefined,
   };
 }

@@ -113,6 +113,31 @@ export const MAX_SQFT_SURCHARGE: Record<CleaningType, number> = {
 };
 
 export const AUTO_QUOTE_MAX_SQFT = 4500;
+
+/**
+ * Largest square footage still auto-quoted, by bedroom count (0 = Studio).
+ * Simplified guardrail (finalized 2026-12-25): unrealistic bedroom/size
+ * combinations (e.g. a 1-bedroom home of 2,900 sq ft) go to manual review
+ * instead of being auto-priced.
+ */
+export const MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS: Record<number, number> = {
+  0: 1000,
+  1: 1500,
+  2: 2500,
+  3: 3500,
+  4: 4500,
+  5: 4500,
+};
+
+/**
+ * Largest bathroom count still auto-quoted for a bedroom count: more
+ * bathrooms than max(1.5, bedrooms + 1) is an unrealistic combination
+ * and goes to manual review.
+ */
+export function maxAutoQuoteBathroomsForBedrooms(bedrooms: number): number {
+  return Math.max(1.5, bedrooms + 1);
+}
+
 export const AUTO_QUOTE_MAX_BEDROOMS = 5;
 export const AUTO_QUOTE_MAX_BATHROOMS = 4.5;
 

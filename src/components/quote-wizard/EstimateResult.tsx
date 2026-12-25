@@ -11,6 +11,15 @@ import type {
   InstantQuoteRequestManualReview,
 } from "@/lib/instant-quote/instant-quote-request-result";
 import type { ReactNode } from "react";
+import ManualReviewLayoutNote from "./ManualReviewLayoutNote";
+
+export interface LayoutNoteContext {
+  /** True when the home tripped the unusual bathroom-ratio or square-footage guardrail. */
+  needed: boolean;
+  /** Note already saved with the request (empty if none). */
+  savedNote: string;
+  onSaved: (note: string) => void;
+}
 
 function formatRange(lower: number, upper: number): string {
   return `$${lower}–$${upper}`;
@@ -107,11 +116,20 @@ function AutomaticEstimatePanel({
   );
 }
 
-function ManualReviewPanel({ result }: { result: InstantQuoteRequestManualReview }) {
+function ManualReviewPanel({
+  result,
+  layoutNote,
+}: {
+  result: InstantQuoteRequestManualReview;
+  layoutNote?: LayoutNoteContext;
+}) {
   return (
     <GlassPanel className="p-6 text-center sm:p-8">
       <h2 className="text-xl font-semibold text-foreground">Your request is received</h2>
       <p className="mt-2 text-muted">{result.customerMessage}</p>
+      {layoutNote?.needed && (
+        <ManualReviewLayoutNote quoteId={result.quoteId} savedNote={layoutNote.savedNote} onSaved={layoutNote.onSaved} />
+      )}
     </GlassPanel>
   );
 }
@@ -125,15 +143,17 @@ interface EstimateResultProps {
   bookingHref?: string;
   /** Rendered below the estimate panel — the "Customize your cleaning" section, only meaningful for an automatic estimate. */
   children?: ReactNode;
+  /** Layout-note prompt for manual review caused by an unusual bathroom/square-footage layout. */
+  layoutNote?: LayoutNoteContext;
 }
 
-export default function EstimateResult({ result, frequency, onEditDetails, bookingHref, children }: EstimateResultProps) {
+export default function EstimateResult({ result, frequency, onEditDetails, bookingHref, children, layoutNote }: EstimateResultProps) {
   return (
     <div className="mx-auto max-w-2xl">
       {result.estimateType === "instant_range" ? (
         <AutomaticEstimatePanel result={result} frequency={frequency} />
       ) : (
-        <ManualReviewPanel result={result} />
+        <ManualReviewPanel result={result} layoutNote={layoutNote} />
       )}
 
       <button

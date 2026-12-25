@@ -24,15 +24,15 @@ import {
   AUTO_QUOTE_MAX_BEDROOMS,
   AUTO_QUOTE_MAX_SQFT,
   getSquareFootageSurcharge,
+  MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS,
+  maxAutoQuoteBathroomsForBedrooms,
   MAX_SQFT_SURCHARGE,
   resolveBathroomCount,
   resolveBedroomCount,
   resolveDefaultSquareFeet,
-  sizeTierForBedrooms,
   SQUARE_FOOTAGE_CONFIG,
   type SquareFootageBand,
 } from "./square-footage";
-import { SIZE_TIER_BASELINE_ROOMS } from "./config";
 import {
   AIRBNB_SUPPLIES_CONFIG,
   getAirbnbSuppliesCharge,
@@ -47,7 +47,6 @@ import type {
   ManualQuoteAddOnResult,
   ManualReviewReasonCode,
   MovePackageLevel,
-  RoomCounts,
 } from "./types";
 import { getZipTravelRule, ZIP_TRAVEL_CONFIG, type ZipTravelRule } from "./zip-travel";
 
@@ -63,11 +62,6 @@ export interface PricingConfigOverrides {
   /** Test-only catalog overrides — proves unchanged quotes keep saved dollars when base prices change. */
   basePrices?: typeof BASE_PRICES;
   moveBasePrice?: number;
-  /**
-   * Internal: set while evaluating smaller bedroom counts for the monotonic
-   * bedroom floor, so those evaluations don't recurse into the floor again.
-   */
-  skipBedroomMonotonicFloor?: boolean;
 }
 
 function manualReviewResult(
@@ -153,72 +147,6 @@ export function calculateEstimate(
   input: CalculationInput,
   overrides: PricingConfigOverrides = {}
 ): CalculationResult {
-  const result = calculateEstimateCore(input, overrides);
-  if (overrides.skipBedroomMonotonicFloor) return result;
-  return applyBedroomMonotonicFloor(input, overrides, result);
-}
-
-/**
- * Monotonic bedroom floor (finalized 2026-12-25): a home with more bedrooms
- * must never auto-quote cheaper than the same home (same bathrooms, square
- * footage, condition, service, and every other input) with fewer bedrooms.
- * FinalPrice(b) = max over i <= b of RawPrice(i). Smaller bedroom counts
- * that themselves need manual review are skipped (they have no automatic
- * price to compare against). When a smaller bedroom count wins, its full,
- * internally consistent breakdown is returned, keeping this quote's own
- * size tier label.
- */
-function applyBedroomMonotonicFloor(
-  input: CalculationInput,
-  overrides: PricingConfigOverrides,
-  result: CalculationResult
-): CalculationResult {
-  if (result.estimateType !== "instant-range" || input.propertyKind === "commercial") return result;
-  const bedrooms = resolveBedroomCount(input.sizeTier, input.rooms);
-  if (bedrooms <= 0) return result;
-
-  const baseline = SIZE_TIER_BASELINE_ROOMS[input.sizeTier];
-  const baseRooms: RoomCounts = input.rooms ?? {
-    bedrooms,
-    fullBathrooms: baseline.fullBathrooms,
-    halfBathrooms: baseline.halfBathrooms,
-  };
-
-  let best = result;
-  for (let i = Math.floor(bedrooms) - 1; i >= 0; i--) {
-    const candidate = calculateEstimateCore(
-      {
-        ...input,
-        sizeTier: sizeTierForBedrooms(i),
-        // Keep "rooms not supplied" exactly as supplied, so room adjustments
-        // stay identical to the original calculation.
-        rooms: input.rooms ? { ...baseRooms, bedrooms: i } : undefined,
-      },
-      { ...overrides, skipBedroomMonotonicFloor: true }
-    );
-    if (candidate.estimateType !== "instant-range") continue;
-    if (candidate.calculatedTotal > best.calculatedTotal + 1e-9) {
-      best = { ...candidate, sizeTier: result.sizeTier };
-    }
-  }
-
-  if (best === result) return result;
-
-  // Enforce the floor on the displayed range bounds too.
-  const range =
-    best.range && result.range
-      ? {
-          lower: Math.max(best.range.lower, result.range.lower),
-          upper: Math.max(best.range.upper, result.range.upper),
-        }
-      : best.range;
-  return { ...best, range };
-}
-
-function calculateEstimateCore(
-  input: CalculationInput,
-  overrides: PricingConfigOverrides = {}
-): CalculationResult {
   // Commercial properties are always manual quote — never a fabricated instant price.
   if (input.propertyKind === "commercial") {
     return manualReviewResult(input, ["COMMERCIAL_PROPERTY"]);
@@ -298,8 +226,26 @@ function calculateEstimateCore(
   if (bedrooms > AUTO_QUOTE_MAX_BEDROOMS) {
     manualReviewReasons.push("BEDROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
   }
-  if (resolveBathroomCount(input.sizeTier, input.rooms) > AUTO_QUOTE_MAX_BATHROOMS + 1e-9) {
+  const bathrooms = resolveBathroomCount(input.sizeTier, input.rooms);
+  if (bathrooms > AUTO_QUOTE_MAX_BATHROOMS + 1e-9) {
     manualReviewReasons.push("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+  } else if (
+    bedrooms <= AUTO_QUOTE_MAX_BEDROOMS &&
+    bathrooms > maxAutoQuoteBathroomsForBedrooms(bedrooms) + 1e-9
+  ) {
+    // Unrealistic bedroom/bathroom combination (e.g. 1 bedroom with 3.5 baths).
+    manualReviewReasons.push("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+  }
+  const maxSqftForBedrooms = MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS[Math.max(0, Math.floor(bedrooms))];
+  if (
+    input.squareFeet !== undefined &&
+    maxSqftForBedrooms !== undefined &&
+    input.squareFeet > maxSqftForBedrooms &&
+    !manualReviewReasons.includes("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT")
+  ) {
+    // Unrealistic bedroom/size combination (e.g. 1 bedroom with 2,900 sq ft).
+    squareFootageConfigured = false;
+    manualReviewReasons.push("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");
   }
 
   const cleaningSubtotal =
