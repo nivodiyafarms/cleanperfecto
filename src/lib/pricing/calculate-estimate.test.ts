@@ -196,7 +196,7 @@ describe("customer-facing range generation", () => {
         cleaningType: "deep",
         sizeTier: "4br_plus",
         condition: "heavy",
-        rooms: { bedrooms: 6, fullBathrooms: 3, halfBathrooms: 0 },
+        rooms: { bedrooms: 5, fullBathrooms: 3, halfBathrooms: 0 },
       }),
       TEST_OVERRIDES
     );
@@ -1058,10 +1058,12 @@ describe("square footage and room adjustments", () => {
     expect(result.estimateType).toBe("instant-range");
   });
 
-  it("uses the real production square-footage table once square footage is supplied (1br_1ba: 1,200 sqft = 1 band over the 1,000 allowance = 1.05x)", () => {
+  it("uses the fixed-dollar square-footage surcharge once square footage is supplied (1 bed: 1,200 sqft = 600 over the 600 allowance = +$36 Standard), with no percentage multiplier", () => {
     const result = calculateEstimate(baseInput({ squareFeet: 1200 }), TEST_OVERRIDES);
+    const withoutSqft = calculateEstimate(baseInput(), TEST_OVERRIDES);
     expect(result.squareFootageConfigured).toBe(true);
-    expect(result.squareFootageMultiplier).toBe(1.05);
+    expect(result.squareFootageMultiplier).toBe(1);
+    expect(result.cleaningSubtotal).toBeCloseTo(withoutSqft.cleaningSubtotal + 36);
     expect(result.estimateType).toBe("instant-range");
   });
 
@@ -1075,8 +1077,14 @@ describe("square footage and room adjustments", () => {
     expect(result.manualReviewReasons).toContain("SQUARE_FOOTAGE_NOT_CONFIGURED");
   });
 
-  it("routes to manual review when actual square footage is beyond the configured limit, even in production (1br_1ba max is 2,500 sqft)", () => {
+  it("a 1-bed home at 2,600 sq ft is auto-quoted under the new rules (limit is now 4,500 sq ft)", () => {
     const result = calculateEstimate(baseInput({ squareFeet: 2600 }), TEST_OVERRIDES);
+    expect(result.squareFootageConfigured).toBe(true);
+    expect(result.estimateType).toBe("instant-range");
+  });
+
+  it("routes to manual review when actual square footage is beyond the automatic-quote limit (over 4,500 sq ft)", () => {
+    const result = calculateEstimate(baseInput({ squareFeet: 4501 }), TEST_OVERRIDES);
     expect(result.squareFootageConfigured).toBe(false);
     expect(result.estimateType).toBe("manual-review");
     expect(result.manualReviewReasons).toContain("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");

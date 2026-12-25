@@ -107,6 +107,9 @@ export type SubmitInstantQuoteResult =
  * includes either conflicting customer's UUID — only resolveCustomer's
  * internal ResolveCustomerResult (never returned from this function) does.
  */
+export const LIGHT_CONDITION_RETIRED_MESSAGE =
+  "condition 'light' is no longer available — please choose Moderate, Heavy, or Extensive";
+
 export async function submitInstantQuote(
   rawPublicInput: InstantQuoteRawInput,
   internalDependencies: SubmitInstantQuoteInternalDependencies
@@ -119,6 +122,13 @@ export async function submitInstantQuote(
       return { ok: false, stage: "validation", errors: validation.errors };
     }
     const validated = validation.value;
+
+    // "Light" is no longer offered for new public quote submissions
+    // (removed 2026-12-25). Historical Light quotes stay readable and
+    // bookable — only brand-new submissions are rejected here.
+    if (validated.condition === "light") {
+      return { ok: false, stage: "validation", errors: [LIGHT_CONDITION_RETIRED_MESSAGE] };
+    }
 
     const emailNormalized = validated.email ? normalizeEmail(validated.email) : null;
     const phoneNormalizeResult = validated.phone ? normalizePhone(validated.phone) : null;

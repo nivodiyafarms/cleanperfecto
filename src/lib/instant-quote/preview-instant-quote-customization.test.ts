@@ -71,7 +71,7 @@ function rawInput(overrides: Partial<InstantQuoteRawInput> = {}): InstantQuoteRa
   return {
     propertyType: "home",
     cleaningType: "standard",
-    condition: "light",
+    condition: "moderate",
     rooms: { bedrooms: 1, fullBathrooms: 1, halfBathrooms: 0 },
     frequency: "one_time",
     isPrepaidPackage: false,
@@ -159,7 +159,7 @@ describe("previewInstantQuoteCustomization", () => {
     if (result.success && result.estimateType === "instant_range") {
       expect(result.firstCleaningOfferApplied).toBe(true);
       expect(result.regularDisplayRangeLower).toBe(145);
-      expect(result.regularDisplayRangeUpper).toBe(165);
+      expect(result.regularDisplayRangeUpper).toBe(170); // Moderate range (+7%/$25 gap), Light retired for new quotes
     }
   });
 

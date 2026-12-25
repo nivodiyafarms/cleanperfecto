@@ -79,7 +79,7 @@ function rawInput(overrides: Partial<InstantQuoteRawInput> = {}): InstantQuoteRa
   return {
     propertyType: "home",
     cleaningType: "standard",
-    condition: "light",
+    condition: "moderate",
     rooms: { bedrooms: 1, fullBathrooms: 1, halfBathrooms: 0 },
     frequency: "one_time",
     isPrepaidPackage: false,
@@ -111,7 +111,7 @@ describe("submitInstantQuote", () => {
       expect(result.calculatedTotal).toBeCloseTo(105.3); // 30% launch offer on a 1B1B Standard Light quote
       expect(result.manualReviewRequired).toBe(false);
       // Server-authoritative regular-vs-discounted comparison, rerun through the same trusted engine.
-      expect(result.regularRange).toEqual({ lower: 145, upper: 165 });
+      expect(result.regularRange).toEqual({ lower: 145, upper: 170 }); // Moderate range (+7%/$25 gap), Light retired for new quotes
     }
     expect(repo.insertedRows).toHaveLength(1);
     expect(repo.insertedRows[0].first_cleaning_offer_applied).toBe(true);
@@ -731,6 +731,27 @@ describe("Complete >4,500 sq ft submission safety", () => {
       expect(customerSafe).not.toHaveProperty("displayRangeLower");
       expect(customerSafe).not.toHaveProperty("displayRangeUpper");
       expect(customerSafe).not.toHaveProperty("calculatedTotal");
+    }
+  });
+});
+
+describe("Light retired for new public quote submissions", () => {
+  it("rejects a new submission with condition 'light' and saves nothing", async () => {
+    const repo = new FakeInstantQuoteRepository();
+    const result = await submitInstantQuote(rawInput({ condition: "light" }), deps({ repo }));
+    expect(result.ok).toBe(false);
+    if (!result.ok && result.stage === "validation") {
+      expect(result.errors.join(" ")).toContain("light");
+    } else {
+      throw new Error("expected a validation failure");
+    }
+    expect(repo.insertedRows).toHaveLength(0);
+  });
+
+  it("still accepts Moderate, Heavy, and Extensive for new submissions", async () => {
+    for (const condition of ["moderate", "heavy", "extensive"] as const) {
+      const result = await submitInstantQuote(rawInput({ cleaningType: "deep", condition }), deps());
+      expect(result.ok).toBe(true);
     }
   });
 });

@@ -129,7 +129,14 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
       setReferralChecking(false);
       setShowContinueWithoutReferral(false);
     }
-    setFormState((prev) => ({ ...prev, [key]: value }));
+    setFormState((prev) => {
+      const next = { ...prev, [key]: value };
+      // Standard Cleaning doesn't offer Extensive — fall back to Moderate.
+      if (key === "cleaningType" && value === "standard" && next.condition === "extensive") {
+        next.condition = "moderate";
+      }
+      return next;
+    });
     if (key === "cleaningType") {
       // Changing cleaning type reconciles extras chosen earlier (e.g. the
       // Move Complete package only exists for Move-In/Move-Out).
@@ -139,7 +146,7 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
 
   function handleContinueFromStepOne() {
     setStep1Attempted(true);
-    if (!isStepOneValid(formState.zip)) return;
+    if (!isStepOneValid(formState.zip, formState.squareFeet)) return;
     setPhase("step2");
   }
 
