@@ -2,7 +2,6 @@ import Link from "next/link";
 import BrandLogo from "@/components/brand/BrandLogo";
 import { PRIMARY_NAV_LINKS, SITE_LOGO_HREF } from "@/lib/site-nav";
 import { SITE_CONTACT } from "@/lib/site-contact";
-import { REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 
 interface SiteNavProps {
   /** When true, renders the slim dark-teal first-cleaning offer bar above the nav. */
@@ -24,7 +23,7 @@ export default function SiteNav({
         <div className="bg-[#133c40] px-4 py-2 text-center text-xs text-white sm:text-[13px]">
           <span className="font-medium text-white/90">New to CleanPerfecto?</span>{" "}
           <Link
-            href={REWARDS_PAGE_HREF}
+            href={quoteHref}
             className="font-semibold text-white underline underline-offset-4 transition-colors hover:text-primary"
           >
             See your first-cleaning offer
