@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import SiteNav from "@/components/nav/SiteNav";
+import OfferPopup from "@/components/offers/OfferPopup";
 import StickyMobileCTA from "@/components/StickyMobileCTA";
 import { SelectionProvider } from "@/components/SelectionProvider";
 import Hero from "@/components/hero/Hero";
@@ -115,6 +116,7 @@ export default async function Home() {
       </main>
       <SiteFooter />
       <StickyMobileCTA showCallButton />
+      <OfferPopup />
     </SelectionProvider>
   );
 }

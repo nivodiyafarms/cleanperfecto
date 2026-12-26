@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/nav/SiteNav";
+import OfferPopup from "@/components/offers/OfferPopup";
 import SiteFooter from "@/components/footer/SiteFooter";
 import StickyMobileCTA from "@/components/StickyMobileCTA";
 import LocationsDirectory from "@/components/locations/LocationsDirectory";
@@ -71,6 +72,7 @@ export default function LocationsPage() {
       </main>
       <SiteFooter />
       <StickyMobileCTA href="/quote" label="Get My Cleaning Quote" showCallButton />
+      <OfferPopup />
     </>
   );
 }

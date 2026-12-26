@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import Link from "next/link";
 import SiteFooter from "@/components/footer/SiteFooter";
 import SiteNav from "@/components/nav/SiteNav";
+import OfferPopup from "@/components/offers/OfferPopup";
+import RewardsOngoingOffer from "@/components/offers/RewardsOngoingOffer";
 import {
   HOMEPAGE_REFERRAL_CTA,
   HOMEPAGE_REFERRAL_HEADLINE,
@@ -20,11 +23,14 @@ export const metadata: Metadata = {
   description: "Give $15, Get $15. Your friend saves $15 on their second cleaning. You save $15 on your next.",
 };
 
-export default function RewardsPage() {
+export default async function RewardsPage() {
+  // Request-time clock so the ongoing offer appears and disappears on schedule.
+  await connection();
   return (
     <>
       <SiteNav />
       <main className="mx-auto max-w-3xl flex-1 px-6 pb-16 pt-28 lg:px-8">
+        <RewardsOngoingOffer />
         <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{HOMEPAGE_REFERRAL_HEADLINE}</h1>
         <ul className="mt-6 list-disc space-y-3 pl-5 text-base leading-relaxed text-foreground">
           {REWARDS_PAGE_BULLETS.map((bullet) => (
@@ -55,6 +61,7 @@ export default function RewardsPage() {
         </div>
       </main>
       <SiteFooter />
+      <OfferPopup />
     </>
   );
 }

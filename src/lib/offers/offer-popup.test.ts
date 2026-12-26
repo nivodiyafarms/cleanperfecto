@@ -1,0 +1,101 @@
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import RewardsOngoingOffer from "@/components/offers/RewardsOngoingOffer";
+import {
+  formatOfferEndsLabel,
+  getActiveOfferContent,
+  offerPopupStorageKey,
+} from "./offer-popup";
+import { OFFER_ENDS_AT } from "./first-cleaning-offer";
+
+describe("offer popup content", () => {
+  it("describes the active December 20% offer with its end time and qualification", () => {
+    const content = getActiveOfferContent(new Date("2026-12-26T23:00:00.000Z"));
+    expect(content).not.toBeNull();
+    expect(content!.headline).toBe("A Christmas gift from us: save up to 20% on your first cleaning.");
+    expect(content!.endsLabel).toBe("Ends Dec 31, 2026, 11:59 PM CT");
+    expect(content!.qualification).toContain("New customers");
+    expect(content!.qualification).toContain("$99 minimum service total");
+    expect(content!.qualification).toContain("excludes add-ons");
+  });
+
+  it("is still active one minute before Jan 1, 2027 00:00 CT and gone at that instant", () => {
+    expect(getActiveOfferContent(new Date(OFFER_ENDS_AT.getTime() - 60_000))).not.toBeNull();
+    expect(getActiveOfferContent(OFFER_ENDS_AT)).toBeNull();
+    expect(getActiveOfferContent(new Date("2027-01-15T12:00:00.000Z"))).toBeNull();
+  });
+
+  it("uses a different session key for each offer version so a new offer can show again", () => {
+    expect(offerPopupStorageKey("first-cleaning-december-2026-12")).not.toBe(
+      offerPopupStorageKey("first-cleaning-future")
+    );
+  });
+
+  it("formats the standard offer end as Nov 30, 2026, 11:59 PM CT", () => {
+    const standard = getActiveOfferContent(new Date("2026-10-15T12:00:00.000Z"));
+    expect(standard!.headline).toBe("Save up to 25% on your first cleaning.");
+    expect(standard!.endsLabel).toBe("Ends Nov 30, 2026, 11:59 PM CT");
+    expect(formatOfferEndsLabel(OFFER_ENDS_AT.toISOString())).toBe("Ends Dec 31, 2026, 11:59 PM CT");
+  });
+});
+
+describe("RewardsOngoingOffer", () => {
+  it("shows the ongoing offer while it is active", () => {
+    const html = renderToStaticMarkup(
+      createElement(RewardsOngoingOffer, { nowIso: "2026-12-26T23:00:00.000Z" })
+    );
+    expect(html).toContain("Ongoing offer");
+    expect(html).toContain("save up to 20% on your first cleaning");
+    expect(html).toContain("Ends Dec 31, 2026, 11:59 PM CT");
+    expect(html).toContain('href="/terms#first-cleaning-offer"');
+    expect(html).toContain('href="/quote"');
+  });
+
+  it("renders nothing after the offer ends", () => {
+    const html = renderToStaticMarkup(
+      createElement(RewardsOngoingOffer, { nowIso: "2027-01-01T06:00:00.000Z" })
+    );
+    expect(html).toBe("");
+  });
+});
+
+describe("offer popup placement", () => {
+  it("is on public landing pages and not on quote, booking, portal, or admin pages", () => {
+    for (const page of [
+      "src/app/page.tsx",
+      "src/app/locations/page.tsx",
+      "src/app/locations/[slug]/page.tsx",
+      "src/app/add-ons/page.tsx",
+      "src/app/rewards/page.tsx",
+    ]) {
+      expect(readFileSync(page, "utf8")).toContain("<OfferPopup");
+    }
+    expect(readFileSync("src/app/locations/[slug]/page.tsx", "utf8")).toContain(
+      "<OfferPopup quoteHref={quoteHref} />"
+    );
+    for (const page of [
+      "src/app/quote/page.tsx",
+      "src/app/layout.tsx",
+    ]) {
+      expect(readFileSync(page, "utf8")).not.toContain("OfferPopup");
+    }
+  });
+
+  it("checks the active offer in the browser and remembers it for the session", () => {
+    const popup = readFileSync("src/components/offers/OfferPopup.tsx", "utf8");
+    expect(popup).toContain("getActiveOfferContent(new Date())");
+    expect(popup).toContain("sessionStorage");
+    expect(popup).toContain('role="dialog"');
+    expect(popup).toContain('aria-modal="true"');
+    expect(popup).toContain('"Escape"');
+  });
+
+  it("keeps the top banner pointed at the quote page", () => {
+    const nav = readFileSync("src/components/nav/SiteNav.tsx", "utf8");
+    expect(nav).not.toContain("REWARDS_PAGE_HREF");
+    const banner = nav.slice(nav.indexOf("showOfferAnnouncement &&"));
+    expect(banner.slice(0, banner.indexOf("</Link>"))).toContain("href={quoteHref}");
+  });
+});

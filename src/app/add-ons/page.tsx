@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteFooter from "@/components/footer/SiteFooter";
 import SiteNav from "@/components/nav/SiteNav";
+import OfferPopup from "@/components/offers/OfferPopup";
 import {
   formatCatalogAddOnPrice,
   formatSofaPublicShortLine,
@@ -242,6 +243,7 @@ export default function AddOnsPage() {
         </div>
       </main>
       <SiteFooter />
+      <OfferPopup />
     </>
   );
 }

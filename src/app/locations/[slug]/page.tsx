@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SiteNav from "@/components/nav/SiteNav";
+import OfferPopup from "@/components/offers/OfferPopup";
 import SiteFooter from "@/components/footer/SiteFooter";
 import StickyMobileCTA from "@/components/StickyMobileCTA";
 import RealResultsSection from "@/components/sections/RealResultsSection";
@@ -576,6 +577,7 @@ export default async function CityLocationPage({
         label="Get My Cleaning Quote"
         showCallButton
       />
+      <OfferPopup quoteHref={quoteHref} />
     </>
   );
 }
