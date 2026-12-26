@@ -17,7 +17,7 @@ import { encodeCustomizationSelectionParams } from "@/lib/booking/customization-
 import CustomizeSection from "./CustomizeSection";
 import EstimateResult from "./EstimateResult";
 import EstimateExtrasSummary from "./EstimateExtrasSummary";
-import ExtrasStep, { extrasStepNeedsLayoutNote } from "./ExtrasStep";
+import ExtrasStep, { extrasStepLayoutNotePrompt, extrasStepNeedsLayoutNote } from "./ExtrasStep";
 import QuoteProgressStepper from "./QuoteProgressStepper";
 import { EMPTY_ADD_ON_SELECTION, mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
 import { reconcileExtrasForCleaningType } from "./extras-selection";
@@ -338,6 +338,7 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
             needed: extrasStepNeedsLayoutNote(formState),
             savedNote: layoutNote.trim(),
             onSaved: setLayoutNote,
+            prompt: extrasStepLayoutNotePrompt(formState),
           }}
         >
           {revised && result.estimateType === "instant_range" && (

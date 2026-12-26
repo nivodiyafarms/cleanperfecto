@@ -5,17 +5,26 @@ import { hasAnyExtras } from "./extras-selection";
 import type { AddOnSelection } from "./map-form-to-raw-input";
 import type { WizardFormState } from "./wizard-types";
 import LayoutNoteField from "./LayoutNoteField";
-import { needsLayoutNote } from "@/lib/pricing/layout-note";
+import { layoutNotePrompt, layoutNoteTrigger } from "@/lib/pricing/layout-note";
 
-/** True when Step 1's home trips the unusual bathroom-ratio or square-footage guardrail. */
-export function extrasStepNeedsLayoutNote(formState: WizardFormState): boolean {
+function layoutInputFromForm(formState: WizardFormState) {
   const sqft = Number(formState.squareFeet.trim());
-  return needsLayoutNote({
+  return {
     bedrooms: formState.bedrooms,
     fullBathrooms: formState.fullBathrooms,
     halfBathrooms: formState.halfBathrooms,
     squareFeet: formState.squareFeet.trim() !== "" && Number.isFinite(sqft) ? sqft : undefined,
-  });
+  };
+}
+
+/** Trigger-specific prompt for Step 3, or null when no layout/overall guardrail applies. */
+export function extrasStepLayoutNotePrompt(formState: WizardFormState): string | null {
+  return layoutNotePrompt(layoutInputFromForm(formState));
+}
+
+/** True when Step 1's home trips the unusual bathroom-ratio or square-footage guardrail. */
+export function extrasStepNeedsLayoutNote(formState: WizardFormState): boolean {
+  return layoutNoteTrigger(layoutInputFromForm(formState)) !== null;
 }
 
 interface ExtrasStepProps {
@@ -82,6 +91,7 @@ export default function ExtrasStep({
           value={layoutNote}
           onChange={onLayoutNoteChange}
           disabled={submitting}
+          prompt={extrasStepLayoutNotePrompt(formState)}
         />
       )}
 

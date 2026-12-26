@@ -1,25 +1,29 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { assertCapability } from "@/lib/admin/rbac/capabilities";
 import { createSupabaseCustomerAuthLinkGenerator } from "@/lib/customer-portal/customer-auth-link";
+import { priceAgreedQuoteAddOns } from "@/lib/instant-quote/agreed-quote-addons";
 import { computeAgreedQuoteReferenceTotal, createAgreedQuote, type CreateAgreedQuoteInput } from "@/lib/instant-quote/create-agreed-quote";
 import { createSupabaseAgreedQuoteInvitationRepository } from "@/lib/instant-quote/supabase-agreed-quote-invitation-repository";
 import { createSupabaseInstantQuoteRepository } from "@/lib/instant-quote/supabase-repository";
 import type { InstantQuotePropertyType } from "@/lib/instant-quote/types";
 import { renewAgreedQuoteInvitation, sendAgreedQuoteInvitation } from "@/lib/instant-quote/send-agreed-quote-invitation";
 import { createResendNotificationEmailSender } from "@/lib/notifications/resend-notification-email-sender";
-import type { AddOnId, CleaningType, Condition, FrequencyId } from "@/lib/pricing/types";
+import type { CleaningType, Condition, FrequencyId } from "@/lib/pricing/types";
 import { actionError, actionOk, type ActionResult } from "./types";
+import { parseAgreedQuoteAddOnsForm } from "@/lib/instant-quote/parse-agreed-quote-add-ons-form";
+import {
+  createSupabaseAgreedQuoteRevisionStore,
+  reviseAgreedQuotePrice,
+} from "@/lib/instant-quote/revise-agreed-quote-price";
+import { resolveCustomerAuthOrigin } from "@/lib/customer-portal/customer-auth-link";
 
 function revalidateAgreedQuotePaths(invitationId?: string): void {
   revalidatePath("/admin/agreed-quotes");
   if (invitationId) revalidatePath(`/admin/agreed-quotes/${invitationId}`);
-}
-
-function parseAddOnIds(formData: FormData): AddOnId[] {
-  return formData.getAll("addOnIds").map(String) as AddOnId[];
 }
 
 function parseOptionalString(formData: FormData, key: string): string | undefined {
@@ -71,7 +75,8 @@ function parseCreateAgreedQuoteInput(formData: FormData, createdByAdminUserId: s
     frequency: String(formData.get("frequency") ?? "one_time") as FrequencyId,
     isPrepaidPackage,
     visitCount: isPrepaidPackage ? Math.max(6, visitCountRaw || 6) : 1,
-    addOnIds: parseAddOnIds(formData),
+    ...parseAgreedQuoteAddOnsForm(formData),
+    priceAddOnsSeparately: true,
     agreedTotal: agreedTotalRaw,
     negotiationChannel: parseOptionalString(formData, "negotiationChannel") as CreateAgreedQuoteInput["negotiationChannel"],
     negotiationNotes: parseOptionalString(formData, "negotiationNotes"),
@@ -102,7 +107,10 @@ export async function createAndSendAgreedQuoteAction(_prevState: ActionResult | 
 
   const asOf = new Date();
   const referenceTotal = computeAgreedQuoteReferenceTotal(parsed, asOf);
-  const isDiscount = referenceTotal === null || parsed.agreedTotal < referenceTotal;
+  const addOnsTotal = parsed.priceAddOnsSeparately
+    ? priceAgreedQuoteAddOns({ addOnIds: parsed.addOnIds, quantifiedAddOns: parsed.quantifiedAddOns ?? [], customAddOns: parsed.customAddOns ?? [] }).addOnsTotal
+    : 0;
+  const isDiscount = referenceTotal === null || parsed.agreedTotal + addOnsTotal < referenceTotal;
   if (isDiscount) {
     assertCapability(admin.role, "financial_correction");
   }
@@ -119,21 +127,11 @@ export async function createAndSendAgreedQuoteAction(_prevState: ActionResult | 
     return actionError("We couldn't create this agreed quote right now. Please try again.");
   }
 
-  const sendResult = await sendAgreedQuoteInvitation(
-    {
-      invitationRepo,
-      authLinkGenerator: createSupabaseCustomerAuthLinkGenerator(),
-      emailSender: createResendNotificationEmailSender(),
-    },
-    result.invitationId
-  );
-
+  // Explicit send: nothing is emailed until the admin clicks Send Email on
+  // the new quote's detail page (Share agreed quote).
   revalidateAgreedQuotePaths(result.invitationId);
+  redirect(`/admin/agreed-quotes/${result.invitationId}?created=1`);
 
-  if (!sendResult.ok) {
-    return actionOk(`Agreed quote created, but the invitation email failed to send (${sendResult.reason}). Use Resend from the detail page.`);
-  }
-  return actionOk("Agreed quote created and invitation sent.");
 }
 
 /** Same as create-and-send, but supersedes an existing invitation — surfaced as a distinct action name for the admin UI's "Revise" button, which always pre-fills supersedesInvitationId. */
@@ -212,4 +210,110 @@ export async function cancelAgreedQuoteInvitationAction(_prevState: ActionResult
     return actionError("This invitation is already in a terminal state and cannot be cancelled.");
   }
   return actionError("An enrollment is currently in progress for this offer — wait for it to complete or fail before cancelling.");
+}
+
+/** Edit Price → Create Revised Quote. Never sends anything; the admin shares the revision explicitly. */
+export async function reviseAgreedQuotePriceAction(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const admin = await requireAdmin();
+  assertCapability(admin.role, "create_agreed_quote");
+
+  const invitationId = String(formData.get("invitationId") ?? "");
+  if (!invitationId) return actionError("Missing invitation id.");
+  const revisedBasePrice = Number(String(formData.get("revisedPrice") ?? ""));
+  if (!Number.isFinite(revisedBasePrice) || revisedBasePrice <= 0) return actionError("Enter a revised agreed price greater than $0.");
+  const addOns = parseAgreedQuoteAddOnsForm(formData);
+  const revisionReason = parseOptionalString(formData, "revisionReason") ?? null;
+
+  const invitationRepo = createSupabaseAgreedQuoteInvitationRepository();
+  const store = createSupabaseAgreedQuoteRevisionStore();
+  const original = await invitationRepo.findAgreedQuoteInvitationSummaryById(invitationId);
+  if (!original) return actionError("Invitation not found.");
+
+  // Same owner-only discount gate as creating an agreed quote, applied to the revised customer total.
+  const input = original.calculationInput;
+  const referenceTotal = computeAgreedQuoteReferenceTotal(
+    {
+      existingCustomerId: original.customerId,
+      propertyType: input.propertyKind === "commercial" ? "office" : input.propertyKind,
+      cleaningType: input.cleaningType,
+      condition: input.condition,
+      rooms: input.rooms ?? { bedrooms: 0, fullBathrooms: 1, halfBathrooms: 0 },
+      squareFeet: input.squareFeet,
+      serviceAddress: { line1: "reference", zip: input.zip },
+      frequency: input.frequency,
+      isPrepaidPackage: input.isPrepaidPackage,
+      visitCount: input.visitCount,
+      addOnIds: addOns.addOnIds,
+      agreedTotal: revisedBasePrice,
+      createdByAdminUserId: admin.adminUserId,
+    },
+    new Date()
+  );
+  const revisedTotal = revisedBasePrice + priceAgreedQuoteAddOns(addOns).addOnsTotal;
+  if (referenceTotal === null || revisedTotal < referenceTotal) {
+    assertCapability(admin.role, "financial_correction");
+  }
+
+  let result;
+  try {
+    result = await reviseAgreedQuotePrice(invitationRepo, store, {
+      invitationId,
+      revisedBasePrice,
+      revisionReason,
+      ...addOns,
+      createdByAdminUserId: admin.adminUserId,
+    });
+  } catch (error) {
+    console.error("[agreed-quote] revision failed", error instanceof Error ? error.message : error);
+    return actionError("We couldn't create the revised quote right now. Please try again.");
+  }
+
+  if (!result.ok) {
+    if (result.reason === "validation") return actionError((result.errors ?? ["Please check the revised quote."]).join(" "));
+    if (result.reason === "not_found") return actionError("Invitation not found.");
+    if (result.reason === "concurrent_revision") return actionError("This quote was just revised or changed by someone else. Refresh to see the latest revision.");
+    return actionError("This quote can't be edited right now (enrollment in progress, replaced, or cancelled). Open the latest revision instead.");
+  }
+
+  revalidateAgreedQuotePaths(invitationId);
+  revalidateAgreedQuotePaths(result.invitationId);
+  redirect(`/admin/agreed-quotes/${result.invitationId}?revised=1`);
+}
+
+/** Send Email — reuses the existing Resend send/resend path and reports its real outcome. */
+export async function sendAgreedQuoteEmailAction(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  return resendAgreedQuoteInvitationAction(_prevState, formData);
+}
+
+export type CopyAgreedQuoteLinkResult = { ok: true; url: string } | { ok: false; error: string };
+
+/**
+ * Copy Link — returns the same kind of secure acceptance link the email
+ * carries (one-click sign-in landing on /my/agreed-quote/[id]), built on
+ * this environment's own origin (Preview vs Production). Admin-only.
+ */
+export async function getAgreedQuoteAcceptanceLinkAction(invitationId: string): Promise<CopyAgreedQuoteLinkResult> {
+  const admin = await requireAdmin();
+  assertCapability(admin.role, "create_agreed_quote");
+  if (!invitationId) return { ok: false, error: "Missing invitation id." };
+  const invitationRepo = createSupabaseAgreedQuoteInvitationRepository();
+  const summary = await invitationRepo.findAgreedQuoteInvitationSummaryById(invitationId);
+  if (!summary) return { ok: false, error: "Invitation not found." };
+  if (!["pending_send", "sent", "checkout_in_progress"].includes(summary.status) || new Date(summary.expiresAt).getTime() <= Date.now()) {
+    return { ok: false, error: "This invitation is no longer active, so its link can't be shared." };
+  }
+  if (summary.customerEmail) {
+    const link = await createSupabaseCustomerAuthLinkGenerator().generate(summary.customerEmail, `/my/agreed-quote/${invitationId}`);
+    if (link.ok) return { ok: true, url: link.actionLink };
+  }
+  try {
+    return { ok: true, url: `${resolveCustomerAuthOrigin()}/my/agreed-quote/${invitationId}` };
+  } catch {
+    return { ok: false, error: "Couldn't build the acceptance link — site URL is not configured." };
+  }
+}
+
+/** Server-side Twilio configuration check. No Twilio integration is built in this change, so SMS stays inactive. */
+export async function isAgreedQuoteSmsConfigured(): Promise<boolean> {
+  return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER);
 }

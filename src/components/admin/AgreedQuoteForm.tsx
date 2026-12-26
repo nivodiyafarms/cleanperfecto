@@ -1,21 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { createAndSendAgreedQuoteAction } from "@/lib/admin/actions/agreed-quote-actions";
+import AgreedQuoteAddOnsPicker from "@/components/admin/AgreedQuoteAddOnsPicker";
 import type { ActionResult } from "@/lib/admin/actions/types";
 
-const ADD_ON_OPTIONS: { id: string; label: string }[] = [
-  { id: "inside_oven", label: "Oven Interior" },
-  { id: "inside_refrigerator", label: "Refrigerator Interior" },
-  { id: "refrigerator_oven_bundle", label: "Refrigerator + Oven Bundle" },
-  { id: "inside_cabinets_drawers", label: "Inside Cabinets & Drawers (starting at)" },
-  { id: "extra_pet_hair_removal", label: "Extra Pet Hair Removal (starting at)" },
-  { id: "carpet_shampooing", label: "Carpet Shampooing (manual quote)" },
-  { id: "heavy_organization", label: "Heavy Organization (manual quote)" },
-  { id: "additional_interior_window_detailing", label: "Additional Interior Window Detailing (manual quote)" },
-  { id: "boxing_packing", label: "Boxing & Packing (manual quote)" },
-];
 
 export interface AgreedQuoteFormProps {
   existingCustomerId?: string;
@@ -35,6 +25,8 @@ export interface AgreedQuoteFormProps {
  */
 export default function AgreedQuoteForm({ existingCustomerId, existingCustomerName, existingCustomerEmail, supersedesInvitationId }: AgreedQuoteFormProps) {
   const [state, formAction, pending] = useActionState<ActionResult | null, FormData>(createAndSendAgreedQuoteAction, null);
+  const [addOnsTotal, setAddOnsTotal] = useState(0);
+  const [basePrice, setBasePrice] = useState("");
 
   return (
     <form action={formAction} className="mt-6 space-y-6">
@@ -112,18 +104,10 @@ export default function AgreedQuoteForm({ existingCustomerId, existingCustomerNa
           <input name="serviceAddressZip" placeholder="ZIP" required className="rounded-lg border border-border px-3 py-2 text-sm" />
         </div>
 
-        <fieldset className="mt-4">
-          <legend className="text-xs font-medium text-muted">Scope add-ons (informational — included in the agreed price, never separately priced)</legend>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            {ADD_ON_OPTIONS.map((option) => (
-              <label key={option.id} className="flex items-center gap-2 text-sm text-foreground">
-                <input type="checkbox" name="addOnIds" value={option.id} />
-                {option.label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+
       </section>
+
+      <AgreedQuoteAddOnsPicker onTotalChange={setAddOnsTotal} />
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="text-sm font-semibold text-foreground">Plan &amp; price</h2>
@@ -141,8 +125,12 @@ export default function AgreedQuoteForm({ existingCustomerId, existingCustomerNa
           <input name="visitCount" type="number" min={6} defaultValue={6} placeholder="Visit count (package only)" className="rounded-lg border border-border px-3 py-2 text-sm" />
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <input name="agreedTotal" type="number" min={0.01} step="0.01" required placeholder="Agreed price ($) — total for a package, per-visit otherwise" className="rounded-lg border border-border px-3 py-2 text-sm" />
+          <input name="agreedTotal" type="number" min={0.01} step="0.01" required placeholder="Agreed service price ($) — before add-ons; package total for a package" className="rounded-lg border border-border px-3 py-2 text-sm" value={basePrice} onChange={(e) => setBasePrice(e.target.value)} />
         </div>
+        <p className="mt-2 text-sm text-foreground">
+          Customer total: <span className="font-medium">${((Number(basePrice) || 0) + addOnsTotal).toFixed(2)}</span>{" "}
+          <span className="text-xs text-muted">(agreed service price + add-ons; sales tax, if applicable, is calculated at checkout)</span>
+        </p>
         <p className="mt-2 text-xs text-muted">
           If this agreed price is below what CleanPerfecto&apos;s standard pricing would produce for the same scope, sending this invitation will require
           owner sign-off.
@@ -165,7 +153,7 @@ export default function AgreedQuoteForm({ existingCustomerId, existingCustomerNa
       </section>
 
       <button type="submit" disabled={pending} className="w-full rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
-        {pending ? "Sending…" : "Send Invitation"}
+        {pending ? "Creating…" : "Create Agreed Quote"}
       </button>
 
       {!pending && state && (

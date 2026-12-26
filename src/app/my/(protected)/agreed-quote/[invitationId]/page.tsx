@@ -4,6 +4,8 @@ import { createSupabaseConsentRepository } from "@/lib/consent/consent-repositor
 import { createSupabaseAgreedQuoteInvitationRepository } from "@/lib/instant-quote/supabase-agreed-quote-invitation-repository";
 import AgreedQuoteAcceptanceClient from "@/components/booking/AgreedQuoteAcceptanceClient";
 import { SITE_CONTACT } from "@/lib/site-contact";
+import { describeAgreedQuoteAddOns, readAgreedQuoteMeta } from "@/lib/instant-quote/agreed-quote-addons";
+import { createSupabaseAgreedQuoteRevisionStore } from "@/lib/instant-quote/revise-agreed-quote-price";
 
 interface PageProps {
   params: Promise<{ invitationId: string }>;
@@ -43,6 +45,9 @@ export default async function AgreedQuoteReviewPage({ params }: PageProps) {
   const now = new Date();
   const expired = new Date(invitation.expiresAt).getTime() <= now.getTime();
 
+  const sourceQuote = await createSupabaseAgreedQuoteRevisionStore().loadQuote(invitation.quoteRequestId);
+  const addOnLines = describeAgreedQuoteAddOns(readAgreedQuoteMeta(sourceQuote?.pricingSnapshot));
+
   if (invitation.status === "checkout_in_progress") {
     const hasLiveAttempt = await invitationRepo.hasLivePaymentAttemptForBookingOrder(invitation.bookingOrderId);
     if (hasLiveAttempt) {
@@ -63,6 +68,7 @@ export default async function AgreedQuoteReviewPage({ params }: PageProps) {
             agreedRequestedStartTime={invitation.agreedRequestedStartTime}
             activeConsentVersion={activeVersion}
             resuming
+            addOnLines={addOnLines}
           />
         </div>
       );
@@ -76,7 +82,6 @@ export default async function AgreedQuoteReviewPage({ params }: PageProps) {
 
   const consentRepo = createSupabaseConsentRepository();
   const activeVersion = await consentRepo.findActiveVersion();
-
   return (
     <div className="max-w-2xl space-y-4">
       <h1 className="text-xl font-semibold text-foreground">Review your cleaning offer</h1>
@@ -90,6 +95,7 @@ export default async function AgreedQuoteReviewPage({ params }: PageProps) {
         agreedRequestedStartTime={invitation.agreedRequestedStartTime}
         activeConsentVersion={activeVersion}
         resuming={invitation.status === "checkout_in_progress"}
+        addOnLines={addOnLines}
       />
     </div>
   );
