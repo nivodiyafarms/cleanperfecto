@@ -60,8 +60,8 @@ export default async function Home() {
         <Hero />
 
         {/* Reference-matched main flow */}
-        <HomeServices />
         <RealResultsSection variant="reference" />
+        <HomeServices />
         <div id="reviews" className="scroll-mt-28">
           <GoogleReviewsSection variant="reference" />
         </div>

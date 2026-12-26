@@ -11,8 +11,8 @@ describe("Home page section order", () => {
     const mainContent = mainMatch![1];
     const sections = [
       "<Hero />",
-      "<HomeServices />",
       '<RealResultsSection variant="reference" />',
+      "<HomeServices />",
       '<GoogleReviewsSection variant="reference" />',
       "<HomeHowItWorks />",
       "<HomeFaq />",
