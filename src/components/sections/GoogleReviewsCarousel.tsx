@@ -133,12 +133,16 @@ export default function GoogleReviewsCarousel({
   overallRating,
   totalReviewCount,
   listingUrl,
+  variant = "default",
 }: {
   reviews: PublicFeaturedReview[];
   overallRating: number;
   totalReviewCount: number;
   listingUrl: string | null;
+  /** "reference" renders the Lewisville-reference layout used on the homepage. */
+  variant?: "default" | "reference";
 }) {
+  const reference = variant === "reference";
   const trackRef = useRef<HTMLUListElement>(null);
 
   function scrollByOneCard(direction: 1 | -1) {
@@ -147,6 +151,100 @@ export default function GoogleReviewsCarousel({
     const firstCard = track.firstElementChild as HTMLElement | null;
     const step = (firstCard?.offsetWidth ?? track.clientWidth) + 24; // + gap-6
     track.scrollBy({ left: direction * step, behavior: "smooth" });
+  }
+
+  if (reference) {
+    return (
+      <section
+        aria-labelledby="home-reviews-heading"
+        className="overflow-x-hidden bg-background px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20"
+      >
+        <div className="mx-auto grid min-w-0 max-w-[1190px] grid-cols-1 gap-8 lg:grid-cols-[minmax(0,0.62fr)_minmax(0,1.38fr)] lg:gap-12">
+          <div className="min-w-0">
+            <h2
+              id="home-reviews-heading"
+              className="text-[2rem] leading-[1.08] font-bold tracking-[-0.025em] text-foreground sm:text-[2.6rem] lg:text-[3rem]"
+            >
+              What customers say.
+            </h2>
+            <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <GoogleMonogram />
+              <span className="text-[2.4rem] leading-none font-bold tracking-tight text-foreground sm:text-[2.8rem]">
+                {overallRating.toFixed(1)}
+              </span>
+              <span
+                aria-label={`${Math.round(overallRating)} out of 5 stars`}
+                role="img"
+                className="text-[1.35rem] tracking-[0.08em] text-[#d4af37]"
+              >
+                {"★".repeat(Math.round(overallRating))}
+                {"☆".repeat(5 - Math.round(overallRating))}
+              </span>
+            </div>
+            <p className="mt-3 text-sm text-[#506077]">
+              Google rating across CleanPerfecto&apos;s DFW service area.
+              <span className="sr-only"> Based on {totalReviewCount} reviews.</span>
+            </p>
+            {listingUrl && (
+              <a
+                href={listingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex min-h-11 items-center text-[15px] font-semibold text-[#17696b] underline underline-offset-4 transition-colors hover:text-foreground"
+              >
+                Read reviews on Google
+              </a>
+            )}
+          </div>
+
+          <div
+            className="relative min-w-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-secondary"
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Review cards"
+            tabIndex={0}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight") {
+                event.preventDefault();
+                scrollByOneCard(1);
+              } else if (event.key === "ArrowLeft") {
+                event.preventDefault();
+                scrollByOneCard(-1);
+              }
+            }}
+          >
+            <ul
+              ref={trackRef}
+              className="-mx-4 flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth scroll-px-4 px-4 pb-2 [scrollbar-width:none] sm:-mx-6 sm:scroll-px-6 sm:px-6 lg:mx-0 lg:scroll-px-0 lg:px-0 [&::-webkit-scrollbar]:hidden"
+            >
+              {reviews.map((review) => (
+                <ReferenceReviewCard key={review.id} review={review} />
+              ))}
+            </ul>
+            {reviews.length > 2 && (
+              <div className="mt-3 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => scrollByOneCard(-1)}
+                  aria-label="Previous review"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-border bg-white text-foreground hover:bg-background-alt"
+                >
+                  <span aria-hidden="true">←</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollByOneCard(1)}
+                  aria-label="Next review"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-border bg-white text-foreground hover:bg-background-alt"
+                >
+                  <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+    );
   }
 
   return (
@@ -233,5 +331,43 @@ function GoogleMonogram() {
       <path fill="#FBBC05" d="M11.68 28.18A13.93 13.93 0 0 1 10.73 24c0-1.45.25-2.86.95-4.18v-5.7H4.34A21.93 21.93 0 0 0 2 24c0 3.55.85 6.91 2.34 9.88z" />
       <path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.3-6.3C34.91 4.18 29.93 2 24 2 15.34 2 7.95 6.93 4.34 14.12l7.34 5.7c1.74-5.2 6.59-9.07 12.32-9.07z" />
     </svg>
+  );
+}
+
+function ReferenceReviewCard({ review }: { review: PublicFeaturedReview }) {
+  const [expanded, setExpanded] = useState(false);
+  const text = review.reviewText ?? "";
+  const isLong = text.length > REVIEW_TEXT_COLLAPSE_LENGTH;
+
+  return (
+    <li className="flex w-[86%] max-w-full min-w-[86%] shrink-0 snap-start flex-col rounded-[14px] bg-background-alt p-5 sm:w-[calc(50%-0.5rem)] sm:min-w-[calc(50%-0.5rem)] sm:p-6">
+      <div className="flex items-center gap-2">
+        <span aria-label={`${review.starRating} out of 5 stars`} role="img" className="tracking-[0.08em] text-[#d4af37]">{"★".repeat(review.starRating)}{"☆".repeat(5 - review.starRating)}</span>
+      </div>
+      {text && (
+        <p className="mt-3 flex-1 break-words text-[15px] leading-relaxed text-foreground">
+          &ldquo;{expanded || !isLong ? text : `${text.slice(0, REVIEW_TEXT_COLLAPSE_LENGTH).trimEnd()}…`}&rdquo;
+          {isLong && (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              className="ml-1 font-medium text-[#17696b] hover:underline"
+            >
+              {expanded ? "Show less" : "Read more"}
+            </button>
+          )}
+        </p>
+      )}
+      <div className="mt-4 flex items-center gap-3">
+        <Avatar name={review.reviewerDisplayName} photoUrl={review.reviewerPhotoUrl} />
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold text-foreground">{review.reviewerDisplayName}</p>
+          <p className="text-xs text-[#506077]">
+            Google review ·{" "}
+            {new Date(review.reviewCreatedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+          </p>
+        </div>
+      </div>
+    </li>
   );
 }

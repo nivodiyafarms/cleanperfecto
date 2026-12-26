@@ -132,7 +132,7 @@ export default function StartingPrices() {
             >
               <h3 className="text-lg font-semibold text-foreground">{tier.label}</h3>
               <div className="mt-4 space-y-3">
-                <div className="flex items-baseline justify-between gap-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span className="text-sm text-muted">Standard Cleaning</span>
                   <span className="text-lg font-semibold text-foreground whitespace-nowrap">
                     From ${tier.standard}
@@ -183,11 +183,11 @@ export default function StartingPrices() {
         <div className="mt-6 columns-1 gap-6 sm:columns-2 lg:columns-3">
           <div className="mb-6 break-inside-avoid rounded-3xl border border-border bg-white p-6">
             <p className="text-sm font-semibold text-foreground">Dedicated Rooms</p>
-            <ul className="mt-3 space-y-2 text-sm text-muted">
+            <ul className="mt-3 space-y-3 text-sm text-muted">
               {DEDICATED_ROOMS.map((room) => (
-                <li key={room.label} className="flex items-baseline justify-between gap-3">
-                  <span>{room.label}</span>
-                  <span className="font-medium text-foreground whitespace-nowrap">
+                <li key={room.label} className="flex flex-col gap-0.5">
+                  <span className="text-muted">{room.label}</span>
+                  <span className="font-medium leading-snug text-foreground">
                     {formatSpecialRoomHomepagePrice(room.standard, room.deepOrMove)}
                   </span>
                 </li>
@@ -200,21 +200,21 @@ export default function StartingPrices() {
             <p className="text-sm font-semibold text-foreground">Indoor Add-Ons</p>
             <ul className="mt-3 space-y-2 text-sm text-muted">
               {INDOOR_ADD_ONS.map((addOn) => (
-                <li key={addOn.label} className="flex items-baseline justify-between gap-3">
+                <li key={addOn.label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span>{addOn.label}</span>
                   <span className="font-medium text-foreground whitespace-nowrap">{addOn.price}</span>
                 </li>
               ))}
               {QUANTIFIED_WINDOW_ADD_ONS.map((addOn) => (
                 <li key={addOn.label}>
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>{addOn.label}</span>
                     <span className="font-medium text-foreground whitespace-nowrap">{addOn.price}</span>
                   </div>
                   {addOn.note ? <p className="mt-0.5 text-xs text-muted">{addOn.note}</p> : null}
                 </li>
               ))}
-              <li className="flex items-baseline justify-between gap-3">
+              <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                 <span>Sofa deep cleaning</span>
                 <span className="font-medium text-foreground whitespace-nowrap">{SOFA_SEAT_PRICE}</span>
               </li>
@@ -233,12 +233,12 @@ export default function StartingPrices() {
                 <p className="font-medium text-foreground">Porch</p>
                 <ul className="mt-1 space-y-1">
                   {PORCH_BANDS.map((band) => (
-                    <li key={band.rangeLabel} className="flex items-baseline justify-between gap-3">
+                    <li key={band.rangeLabel} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                       <span>{band.rangeLabel}</span>
                       <span className="whitespace-nowrap">${band.amount}</span>
                     </li>
                   ))}
-                  <li className="flex items-baseline justify-between gap-3">
+                  <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>Over {PORCH_MAX_SQFT} sq ft</span>
                     <span className="whitespace-nowrap">Custom Quote</span>
                   </li>
@@ -248,12 +248,12 @@ export default function StartingPrices() {
                 <p className="font-medium text-foreground">Patio</p>
                 <ul className="mt-1 space-y-1">
                   {PATIO_BANDS.map((band) => (
-                    <li key={band.rangeLabel} className="flex items-baseline justify-between gap-3">
+                    <li key={band.rangeLabel} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                       <span>{band.rangeLabel}</span>
                       <span className="whitespace-nowrap">${band.amount}</span>
                     </li>
                   ))}
-                  <li className="flex items-baseline justify-between gap-3">
+                  <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>Over {PATIO_MAX_SQFT} sq ft</span>
                     <span className="whitespace-nowrap">Custom Quote</span>
                   </li>
@@ -263,12 +263,12 @@ export default function StartingPrices() {
                 <p className="font-medium text-foreground">Garage</p>
                 <ul className="mt-1 space-y-1">
                   {GARAGE_CONFIG.map((garage) => (
-                    <li key={garage.cars} className="flex items-baseline justify-between gap-3">
+                    <li key={garage.cars} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                       <span>{garage.cars}-Car</span>
                       <span className="whitespace-nowrap">${garage.amount}</span>
                     </li>
                   ))}
-                  <li className="flex items-baseline justify-between gap-3">
+                  <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>Over {GARAGE_MAX_CARS}-Car</span>
                     <span className="whitespace-nowrap">Custom Quote</span>
                   </li>
@@ -282,7 +282,7 @@ export default function StartingPrices() {
             <ul className="mt-3 space-y-2 text-sm text-muted">
               {TRIO_BUNDLES.map((trio) => (
                 <li key={trio.label}>
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>{trio.label}</span>
                     <span className="font-medium text-foreground whitespace-nowrap">${trio.amount}</span>
                   </div>
@@ -294,7 +294,7 @@ export default function StartingPrices() {
               Trio bundles are an optional selection — never applied automatically.
             </p>
             <div className="mt-4 border-t border-border pt-3 text-sm text-muted">
-              <div className="flex items-baseline justify-between gap-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                 <span>Heavy Garage Oil &amp; Degrease</span>
                 <span className="font-medium text-foreground whitespace-nowrap">
                   ${OIL_DEGREASE_PER_BAY} per bay
@@ -306,7 +306,7 @@ export default function StartingPrices() {
               <p className="font-medium text-foreground">Black Algae &amp; Mildew Deep Treatment</p>
               <ul className="mt-1 space-y-1">
                 {ALGAE_MILDEW_TIERS.map((tier) => (
-                  <li key={tier.label} className="flex items-baseline justify-between gap-3">
+                  <li key={tier.label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                     <span>{tier.label}</span>
                     <span className="whitespace-nowrap">${tier.amount}</span>
                   </li>

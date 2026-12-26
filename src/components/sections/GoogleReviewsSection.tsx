@@ -29,7 +29,7 @@ function GoogleReviewsFallbackLink({ listingUrl }: { listingUrl: string | null }
  * GOOGLE_BUSINESS_PROFILE_LISTING_URL is configured, or nothing at all if
  * unset.
  */
-export default async function GoogleReviewsSection() {
+export default async function GoogleReviewsSection({ variant = "default" }: { variant?: "default" | "reference" } = {}) {
   const listingUrl = getGoogleReviewsListingUrl();
   let reviews;
   let rating;
@@ -46,6 +46,6 @@ export default async function GoogleReviewsSection() {
   }
 
   return (
-    <GoogleReviewsCarousel reviews={reviews} overallRating={rating.overallRating} totalReviewCount={rating.totalReviewCount} listingUrl={listingUrl} />
+    <GoogleReviewsCarousel reviews={reviews} overallRating={rating.overallRating} totalReviewCount={rating.totalReviewCount} listingUrl={listingUrl} variant={variant} />
   );
 }

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("Home page section order", () => {
-  it("renders Hero, then RealResultsSection, then GoogleReviewsSection, followed by the remaining sections in order", () => {
+  it("renders Hero, then the reference-matched main flow, then the expandable extra content", () => {
     const source = readFileSync(resolve(process.cwd(), "src/app/page.tsx"), "utf8");
     const mainMatch = source.match(/<main[^>]*>([\s\S]*?)<\/main>/);
     expect(mainMatch, "<main> block should exist in src/app/page.tsx").not.toBeNull();
@@ -11,11 +11,14 @@ describe("Home page section order", () => {
     const mainContent = mainMatch![1];
     const sections = [
       "<Hero />",
-      "<RealResultsSection />",
-      "<GoogleReviewsSection />",
+      '<RealResultsSection variant="reference" />',
+      '<GoogleReviewsSection variant="reference" />',
+      "<HomeServices />",
+      "<HomeHowItWorks />",
+      "<HomeFaq />",
+      "<HomeFinalCta />",
+      "<FirstCleaningOfferBadge",
       "<CleaningServiceSelector />",
-      "<TrustIndicators />",
-      "<HowItWorks />",
       "<ServicesGrid />",
       "<ServiceComparison />",
       "<StartingPrices />",
