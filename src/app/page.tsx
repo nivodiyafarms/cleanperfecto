@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import SiteNav from "@/components/nav/SiteNav";
 import StickyMobileCTA from "@/components/StickyMobileCTA";
 import { SelectionProvider } from "@/components/SelectionProvider";
@@ -15,6 +16,7 @@ import PropertySpecializations from "@/components/sections/PropertySpecializatio
 import ServiceArea from "@/components/sections/ServiceArea";
 import QuoteSection from "@/components/sections/QuoteSection";
 import SiteFooter from "@/components/footer/SiteFooter";
+import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
 import { canonicalUrl } from "@/lib/seo/site-url";
 import { buildHomepageJsonLd } from "@/lib/seo/structured-data";
 
@@ -33,12 +35,9 @@ export const metadata: Metadata = {
   },
 };
 
-// Offer copy and the seasonal holiday hero touch are request-time via Hero's
-// connection() + server nowIso. No long ISR window around Dec 1 / Jan 1 / Jan 8
-// midnights. Residual lag: only the brief client sync after hydration if the
-// visitor's clock differs from the server by a second or two.
-
-export default function Home() {
+export default async function Home() {
+  await connection();
+  const hasActiveOffer = Boolean(getActiveFirstCleaningOffer(new Date()));
   const jsonLd = buildHomepageJsonLd();
 
   return (
@@ -47,11 +46,17 @@ export default function Home() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <SiteNav />
-      <main className="flex-1 pb-20 md:pb-0">
+      <SiteNav showOfferAnnouncement={hasActiveOffer} showDesktopPhone />
+      <main
+        className={`flex-1 pb-20 md:pb-0 ${
+          hasActiveOffer ? "pt-[104px] sm:pt-[116px]" : "pt-[72px] sm:pt-[84px]"
+        }`}
+      >
         <Hero />
         <RealResultsSection />
-        <GoogleReviewsSection />
+        <div id="reviews" className="scroll-mt-28">
+          <GoogleReviewsSection />
+        </div>
         <CleaningServiceSelector />
         <TrustIndicators />
         <HowItWorks />
@@ -63,7 +68,7 @@ export default function Home() {
         <QuoteSection />
       </main>
       <SiteFooter />
-      <StickyMobileCTA />
+      <StickyMobileCTA showCallButton />
     </SelectionProvider>
   );
 }

@@ -1,145 +1,167 @@
 import { connection } from "next/server";
+import Image from "next/image";
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
-import HeroVideoBackground from "./HeroVideoBackground";
-import { HolidayHeroAccents } from "./HolidayHeroTouch";
 
-function TagIcon() {
+function CheckCircleIcon() {
   return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
-      <path
-        d="M10.6 2.5H4.5A2 2 0 0 0 2.5 4.5v6.1c0 .53.21 1.04.586 1.414l6.9 6.9a2 2 0 0 0 2.828 0l5.286-5.286a2 2 0 0 0 0-2.828l-6.9-6.9A2 2 0 0 0 10.6 2.5Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <circle cx="7" cy="7" r="1.25" fill="currentColor" />
-    </svg>
+    <span
+      aria-hidden="true"
+      className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background-alt text-[#17696b]"
+    >
+      <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+        <path
+          d="m5.5 10.25 2.75 2.75 6.25-6.25"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
   );
 }
 
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
-      <rect
-        x="2.75"
-        y="4"
-        width="14.5"
-        height="13.25"
-        rx="2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <path d="M2.75 8h14.5" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M6.5 2.5v3M13.5 2.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function ShieldCheckIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
-      <path
-        d="M10 2.5 4 4.75v4.6c0 4 2.6 6.9 6 8.15 3.4-1.25 6-4.15 6-8.15v-4.6L10 2.5Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <path d="m7.25 10 1.9 1.9L12.75 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-const BENEFITS: { icon: ReactNode; title: string; supporting: string }[] = [
+const TRUST_PILLARS = [
   {
-    icon: <TagIcon />,
-    title: "Fixed Rate",
-    supporting: "Available after your first service",
+    title: "24-hour Make-It-Right Promise",
+    detail: "For missed areas in agreed scope",
   },
   {
-    icon: <CalendarIcon />,
-    title: "Save 10%",
-    supporting: "When scheduling 6+ recurring cleanings",
+    title: "Clear pricing",
+    detail: "Final rate confirmed in advance",
   },
   {
-    icon: <ShieldCheckIcon />,
-    title: "24-Hour Promise",
-    supporting: "We return to make missed areas in scope right",
+    title: "Flexible service",
+    detail: "One-time or recurring visits",
   },
-];
+] as const;
 
 export default async function Hero() {
-  // Request-time clock so offer copy is accurate at each midnight without
-  // waiting on an ISR window. Seed only — never from query params.
   await connection();
   const nowIso = new Date().toISOString();
-  const offer = getActiveFirstCleaningOffer(new Date(nowIso));
-  const isDecember = offer?.offerType === "december";
 
   return (
     <section
       id="hero"
-      className="relative isolate overflow-hidden px-6 pt-28 pb-12 min-h-[700px] lg:flex lg:h-[88vh] lg:min-h-[760px] lg:items-center lg:px-8 lg:pt-8 lg:pb-8"
+      className="bg-background px-4 pt-3 pb-4 sm:px-6 sm:pt-5 lg:px-8"
     >
-      <HeroVideoBackground />
-      <HolidayHeroAccents nowIso={nowIso} />
-
-      <div className="relative mx-auto w-full max-w-7xl">
-        <div className="max-w-xl text-left">
-          <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
-
-          <h1 className="mt-6 text-4xl font-semibold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
-            From lived-in to{" "}
-            <span className="relative inline-block whitespace-nowrap">
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 bottom-1 h-3 rounded-sm bg-primary/50 sm:h-4"
-              />
-              <span className="relative">perfectly clean.</span>
-            </span>
-          </h1>
-
-          <p className="mt-6 max-w-md text-lg text-white/85">
-            Professional cleaning for homes, Airbnbs, offices, restaurants,
-            and more across DFW.
-          </p>
-
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:mt-8">
-            <Link
-              href="/quote"
-              className={
-                isDecember
-                  ? "inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground shadow-[0_0_0_1px_rgba(255,255,255,0.2)] ring-2 ring-primary/40 transition-colors hover:bg-secondary lg:py-4"
-                  : "inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-8 py-3.5 text-base font-medium text-foreground transition-colors hover:bg-secondary lg:py-4"
-              }
-            >
-              Get My Cleaning Quote
-            </Link>
-            <a
-              href={SITE_CONTACT.phoneHref}
-              className="inline-flex min-h-11 items-center justify-center rounded-full border border-white/40 px-8 py-3.5 text-base font-medium text-white transition-colors hover:border-white hover:bg-white/10 lg:py-4"
-            >
-              Call or Text Us
-            </a>
+      <div className="mx-auto max-w-[1190px]">
+        <div className="relative overflow-hidden rounded-[18px] bg-background-alt">
+          {/* Mobile hero photo — vivid clean living room fading smoothly into light-wash card */}
+          <div className="relative h-44 w-full overflow-hidden md:hidden">
+            <Image
+              src="/images/cleanperfecto-hero-poster.webp"
+              alt="Clean living room and kitchen cleaned by CleanPerfecto across DFW"
+              fill
+              priority
+              sizes="100vw"
+              className="object-cover object-[center_58%]"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-background-alt via-background-alt/65 to-transparent"
+            />
           </div>
 
-          <div className="mt-6 grid gap-2 sm:grid-cols-3 lg:mt-8 lg:gap-3">
-            {BENEFITS.map((benefit) => (
-              <div
-                key={benefit.title}
-                className="flex items-start gap-2.5 rounded-xl bg-white/10 p-2.5 backdrop-blur-sm lg:p-3"
-              >
-                <span className="mt-0.5 shrink-0 text-primary">{benefit.icon}</span>
-                <div>
-                  <p className="text-sm font-semibold text-white">{benefit.title}</p>
-                  <p className="mt-0.5 text-xs text-white/75">{benefit.supporting}</p>
-                </div>
+          {/* Desktop hero photo — starts around 36% width, fades quickly, vivid across right half */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 hidden w-[66%] md:block"
+          >
+            <Image
+              src="/images/cleanperfecto-hero-poster.webp"
+              alt=""
+              fill
+              priority
+              sizes="(min-width: 768px) 66vw, 100vw"
+              className="object-cover object-[60%_65%]"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(90deg, var(--background-alt) 0%, var(--background-alt) 8%, rgba(241, 250, 251, 0.88) 17%, rgba(241, 250, 251, 0.35) 28%, rgba(241, 250, 251, 0) 40%)",
+              }}
+            />
+          </div>
+
+          {/* Hero copy */}
+          <div className="relative z-10 px-5 pt-2 pb-6 sm:px-8 sm:pt-4 sm:pb-8 md:flex md:min-h-[470px] md:flex-col md:justify-center md:px-10 md:py-14 lg:min-h-[500px] lg:px-12 lg:py-16">
+            <div className="max-w-[540px]">
+              <h1 className="break-words text-[2.15rem] leading-[1.04] font-bold tracking-[-0.03em] text-foreground sm:text-[3rem] lg:text-[4.15rem]">
+                From lived-in to
+                <br />
+                perfectly clean.
+              </h1>
+
+              <p className="mt-4 max-w-[400px] text-[15px] leading-[1.55] text-[#506077] sm:mt-5 sm:text-[17px]">
+                Professional cleaning for homes, Airbnbs, offices, restaurants,
+                and more across DFW.
+              </p>
+
+              <div className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:items-center sm:gap-3">
+                <Link
+                  href="/quote"
+                  className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] bg-primary px-6 text-[15px] font-semibold text-foreground transition-colors hover:bg-[#17696b] hover:text-white sm:w-auto sm:px-7"
+                >
+                  Get my cleaning quote
+                </Link>
+                <a
+                  href={SITE_CONTACT.phoneHref}
+                  className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] border border-border bg-white px-6 text-[15px] font-semibold text-foreground transition-colors hover:border-[#17696b] sm:w-auto sm:px-7"
+                >
+                  Call or text us
+                </a>
               </div>
-            ))}
+
+              <p className="mt-3.5 text-[13px] text-[#506077]">
+                Personalized pricing. Scope confirmed before service.
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[14px]">
+                <span aria-label="5 out of 5 stars" className="tracking-tight text-[#d4af37]">
+                  ★★★★★
+                </span>
+                <a
+                  href="#reviews"
+                  className="inline-flex min-h-10 items-center font-semibold text-foreground underline underline-offset-4 transition-colors hover:text-[#17696b]"
+                >
+                  5.0 on Google
+                </a>
+                <span className="font-semibold text-foreground">Reviews across DFW</span>
+              </div>
+            </div>
           </div>
+        </div>
+
+        {/* Crisp 3-item checkmark trust strip */}
+        <div
+          aria-label="Service guarantees"
+          className="mt-5 grid grid-cols-1 divide-y divide-border border-b border-border pb-5 md:mt-6 md:grid-cols-3 md:divide-x md:divide-y-0 md:pb-6"
+        >
+          {TRUST_PILLARS.map((pillar, index) => (
+            <div
+              key={pillar.title}
+              className={`flex items-start gap-3 py-3 md:py-1 ${
+                index === 0 ? "md:pr-6" : index === 1 ? "md:px-6" : "md:pl-6"
+              }`}
+            >
+              <CheckCircleIcon />
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">{pillar.title}</p>
+                <p className="mt-0.5 text-[13px] leading-relaxed text-[#506077]">
+                  {pillar.detail}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Live first-cleaning offer & referral strip */}
+        <div className="mt-5 flex justify-center">
+          <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
         </div>
       </div>
     </section>

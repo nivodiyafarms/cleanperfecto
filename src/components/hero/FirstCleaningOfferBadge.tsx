@@ -92,8 +92,8 @@ export default function FirstCleaningOfferBadge({
       <div
         className={
           isDecember
-            ? "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/50 bg-foreground/50 px-5 py-3 shadow-[inset_0_0_0_1px_rgba(88,199,201,0.25)] backdrop-blur-sm sm:py-3.5"
-            : "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/40 bg-foreground/50 px-5 py-3 backdrop-blur-sm sm:py-3.5"
+            ? "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/50 bg-[#133c40] px-5 py-3 shadow-sm sm:py-3.5"
+            : "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/40 bg-[#133c40] px-5 py-3 shadow-sm sm:py-3.5"
         }
       >
         {offer && (
