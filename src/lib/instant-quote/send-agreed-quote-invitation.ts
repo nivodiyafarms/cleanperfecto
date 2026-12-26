@@ -11,11 +11,15 @@ import {
   AGREED_QUOTE_INVITATION_VALIDITY_DAYS,
 } from "./agreed-quote-constants";
 import { buildAgreedQuoteInvitationEmail } from "./build-agreed-quote-invitation-email";
+import { describeAgreedQuoteAddOns, readAgreedQuoteMeta } from "./agreed-quote-addons";
+import { createSupabaseAgreedQuoteRevisionStore } from "./revise-agreed-quote-price";
 
 export interface SendAgreedQuoteInvitationDeps {
   invitationRepo: AgreedQuoteInvitationRepository;
   authLinkGenerator: CustomerAuthLinkGenerator;
   emailSender: NotificationEmailSender;
+  /** Loads the quote's frozen add-on details for the email. Defaults to the Supabase store; tests may stub it. */
+  loadAddOnLines?: (quoteRequestId: string) => Promise<{ label: string; amount: number | null }[]>;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -78,6 +82,15 @@ export async function sendAgreedQuoteInvitation(deps: SendAgreedQuoteInvitationD
     return { ok: false, reason: "link_generation_failed" };
   }
 
+  let addOnLines: { label: string; amount: number | null }[] = [];
+  try {
+    addOnLines = deps.loadAddOnLines
+      ? await deps.loadAddOnLines(invitation.quoteRequestId)
+      : describeAgreedQuoteAddOns(readAgreedQuoteMeta((await createSupabaseAgreedQuoteRevisionStore().loadQuote(invitation.quoteRequestId))?.pricingSnapshot));
+  } catch {
+    addOnLines = [];
+  }
+
   const content = buildAgreedQuoteInvitationEmail({
     customerName: summary.customerName,
     agreedPriceLabel: formatAgreedPriceLabel({
@@ -86,6 +99,7 @@ export async function sendAgreedQuoteInvitation(deps: SendAgreedQuoteInvitationD
       visitCount: summary.calculationInput.visitCount,
     }),
     authenticatedLink: link.actionLink,
+    addOnLines,
   });
 
   const sendResult = await sendNotificationEmailWithRetry(

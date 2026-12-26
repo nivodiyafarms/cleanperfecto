@@ -9,10 +9,11 @@ interface ManualReviewLayoutNoteProps {
   /** Note already saved with the quote request on Step 3 (empty if none). */
   savedNote: string;
   onSaved: (note: string) => void;
+  prompt?: string | null;
 }
 
 /** Manual-review view: asks for (or confirms) the short layout note. */
-export default function ManualReviewLayoutNote({ quoteId, savedNote, onSaved }: ManualReviewLayoutNoteProps) {
+export default function ManualReviewLayoutNote({ quoteId, savedNote, onSaved, prompt }: ManualReviewLayoutNoteProps) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export default function ManualReviewLayoutNote({ quoteId, savedNote, onSaved }: 
 
   return (
     <div className="text-left">
-      <LayoutNoteField id="manual-review-layout-note" value={draft} onChange={setDraft} disabled={pending} />
+      <LayoutNoteField id="manual-review-layout-note" value={draft} onChange={setDraft} disabled={pending} prompt={prompt} />
       {error && (
         <p role="alert" className="mt-2 text-sm text-red-700">
           {error}

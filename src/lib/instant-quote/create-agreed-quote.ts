@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { calculateEstimate } from "@/lib/pricing/calculate-estimate";
+import { ADD_ON_CATALOG } from "@/lib/pricing/add-ons";
 import type { AddOnId, CleaningType, Condition, FrequencyId, MoveDirection, MovePackageLevel, OutdoorSelection } from "@/lib/pricing/types";
 import { AGREED_QUOTE_INVITATION_VALIDITY_DAYS } from "./agreed-quote-constants";
 import type { AgreedQuoteInvitationRepository, NegotiationChannel } from "./agreed-quote-invitation-repository";
@@ -16,6 +17,13 @@ import { normalizeEmail } from "./normalize-email";
 import { normalizePhone } from "./normalize-phone";
 import type { InstantQuoteRepository } from "./repository";
 import { resolveCustomer, type CustomerIdentityConflictReason } from "./resolve-customer";
+import {
+  priceAgreedQuoteAddOns,
+  validateAgreedQuoteAddOns,
+  type AgreedQuoteCustomAddOn,
+  type AgreedQuoteSnapshotMeta,
+} from "./agreed-quote-addons";
+import type { QuantifiedAddOnSelection } from "@/lib/pricing/types";
 import type { InstantQuotePropertyType, RawRoomCounts, RawServiceAddress, ValidatedInstantQuoteInput } from "./types";
 
 export interface CreateAgreedQuoteInput {
@@ -53,6 +61,18 @@ export interface CreateAgreedQuoteInput {
   referralCode?: string | null;
 
   createdByAdminUserId: string;
+
+  /**
+   * Visit-review style add-ons. When `priceAddOnsSeparately` is true the
+   * agreedTotal is the negotiated SERVICE price and add-on prices are added
+   * on top. When false/absent (legacy callers), add-ons stay informational.
+   */
+  priceAddOnsSeparately?: boolean;
+  quantifiedAddOns?: QuantifiedAddOnSelection[];
+  customAddOns?: AgreedQuoteCustomAddOn[];
+  /** Stored on the new quote's snapshot for revision history. */
+  revisionReason?: string | null;
+  rootInvitationId?: string | null;
 }
 
 export type CreateAgreedQuoteResult =
@@ -179,9 +199,16 @@ export async function createAgreedQuote(
   findCustomerContact: typeof findCustomerContactById = findCustomerContactById
 ): Promise<CreateAgreedQuoteResult> {
   const errors = validate(input);
+  const selection = {
+    addOnIds: input.addOnIds,
+    quantifiedAddOns: input.quantifiedAddOns ?? [],
+    customAddOns: input.customAddOns ?? [],
+  };
+  if (input.priceAddOnsSeparately) errors.push(...validateAgreedQuoteAddOns(selection));
   if (errors.length > 0) {
     return { ok: false, stage: "validation", errors };
   }
+  const priced = priceAgreedQuoteAddOns(selection);
 
   let customerId: string;
   let customerName: string;
@@ -244,10 +271,13 @@ export async function createAgreedQuote(
 
   const calculationInput = buildAgreedQuoteCalculationInput(input, asOf);
   const calculationResult = buildManualPricingSnapshot({
-    calculationInput,
+    calculationInput: input.priceAddOnsSeparately
+      ? { ...calculationInput, quantifiedAddOns: selection.quantifiedAddOns.filter((q) => q.quantity > 0) }
+      : calculationInput,
     agreedTotal: input.agreedTotal,
     scopeAddOnIds: input.addOnIds,
     asOf,
+    additiveAddOns: input.priceAddOnsSeparately ? priced : undefined,
   });
 
   const serviceAddressIdentity = buildServiceAddressIdentity({
@@ -272,6 +302,26 @@ export async function createAgreedQuote(
     calculationResult,
     referralCode: input.referralCode ?? null,
   });
+
+  const agreedQuoteMeta: AgreedQuoteSnapshotMeta = {
+    version: 1,
+    baseAgreedPrice: input.agreedTotal,
+    addOnPricing: input.priceAddOnsSeparately ? "additive" : "included",
+    pricedAddOns: input.priceAddOnsSeparately
+      ? priced.pricedAddOns
+      : input.addOnIds.map((id) => ({ id, label: id, amount: 0 })),
+    quantifiedAddOns: input.priceAddOnsSeparately ? priced.quantifiedAddOns : [],
+    customAddOns: input.priceAddOnsSeparately ? priced.customAddOns : [],
+    addOnsTotal: input.priceAddOnsSeparately ? priced.addOnsTotal : 0,
+    revisionReason: input.revisionReason ?? null,
+    parentInvitationId: input.supersedesInvitationId ?? null,
+    rootInvitationId: input.rootInvitationId ?? input.supersedesInvitationId ?? null,
+  };
+  if (!input.priceAddOnsSeparately) {
+
+    agreedQuoteMeta.pricedAddOns = input.addOnIds.map((id) => ({ id, label: ADD_ON_CATALOG[id]?.label ?? id, amount: 0 }));
+  }
+  (row as { pricing_snapshot: unknown }).pricing_snapshot = { ...row.pricing_snapshot, agreedQuote: agreedQuoteMeta };
 
   const insertResult = await repo.insertQuoteRequest(row);
   if (!insertResult.ok) {

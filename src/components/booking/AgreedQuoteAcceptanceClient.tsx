@@ -38,6 +38,8 @@ export interface AgreedQuoteAcceptanceClientProps {
   /** Resume mode: the customer already started checkout — re-submits the same claim/accept flow, which converges on the same booking order/session rather than starting over. */
   resuming?: boolean;
   initialReferralCode?: string;
+  /** Add-ons recorded on an admin agreed quote (standard, per-unit, and custom "Other"), from the quote's frozen snapshot. */
+  addOnLines?: { label: string; amount: number | null }[];
 }
 
 export default function AgreedQuoteAcceptanceClient({
@@ -49,6 +51,7 @@ export default function AgreedQuoteAcceptanceClient({
   activeConsentVersion,
   resuming = false,
   initialReferralCode = "",
+  addOnLines,
 }: AgreedQuoteAcceptanceClientProps) {
   const [state, formAction, pending] = useActionState<AcceptAgreedQuoteActionResult | null, FormData>(acceptAgreedQuoteAction, null);
   const [consentChecked, setConsentChecked] = useState(false);
@@ -106,7 +109,22 @@ export default function AgreedQuoteAcceptanceClient({
               <dd className="text-foreground">{formatMoney(calculationResult.calculatedTotal)}</dd>
             </div>
           )}
-          {scopeAddOns.length > 0 && (
+          {addOnLines && addOnLines.length > 0 && (
+            <div>
+              <dt className="text-muted">Add-ons</dt>
+              <dd className="text-foreground">
+                <ul className="mt-1 space-y-0.5">
+                  {addOnLines.map((line, i) => (
+                    <li key={i} className="flex justify-between gap-3">
+                      <span>{line.label}</span>
+                      {line.amount !== null && <span>{formatMoney(line.amount)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )}
+          {(!addOnLines || addOnLines.length === 0) && scopeAddOns.length > 0 && (
             <div>
               <dt className="text-muted">Included in this scope</dt>
               <dd className="text-foreground">{scopeAddOns.map((entry) => entry.label).join(", ")}</dd>

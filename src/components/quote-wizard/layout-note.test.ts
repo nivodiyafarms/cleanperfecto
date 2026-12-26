@@ -51,7 +51,7 @@ describe("layout-note prompt UI", () => {
   it("asks for a short layout note on Step 3 when the layout is unusual", () => {
     const html = renderExtras(formState({ bedrooms: 2, fullBathrooms: 3, halfBathrooms: 1, squareFeet: "1500" }));
     expect(html).toContain('data-testid="layout-note-prompt"');
-    expect(html).toContain("please add a short note about your layout");
+    expect(html).toContain("Your bathroom count is higher than typical for this bedroom count.");
     expect(LAYOUT_NOTE_PROMPT).toContain("needs a quick custom quote");
   });
 
@@ -113,5 +113,55 @@ describe("layout note saved with the quote request", () => {
     expect(input.message).toBe("Two half baths upstairs");
     expect(mapWizardFormToRawInput(formState({ zip: "75056" })).message).toBeUndefined();
     expect(mapWizardFormToRawInput(formState({ zip: "75056" }), undefined, undefined, "   ").message).toBeUndefined();
+  });
+});
+
+describe("trigger-specific layout-note prompts", () => {
+  const esc = (v: string) => v.replace(/'/g, "&#x27;");
+  const BATH = "Your bathroom count is higher than typical for this bedroom count. Please briefly describe your home's layout.";
+  const SQFT = "Your home is larger than typical for this bedroom count. Please briefly describe your home's layout.";
+  const BOTH = "Your home's size and bathroom count are higher than typical for this bedroom count. Please briefly describe its layout.";
+  const OVERALL = "Your home requires a custom estimate. Please share any additional details.";
+
+  it("uses the bathroom prompt on Step 3 for extra bathrooms only", () => {
+    const html = renderExtras(formState({ bedrooms: 2, fullBathrooms: 3, halfBathrooms: 1, squareFeet: "1500" }));
+    expect(html).toContain(esc(BATH));
+    expect(html).toContain("Home layout details");
+    expect(html).toContain("e.g., extra living areas, additional bathrooms, converted rooms.");
+  });
+
+  it("uses the square-footage prompt on Step 3 for extra square footage only", () => {
+    expect(renderExtras(formState({ bedrooms: 2, fullBathrooms: 2, squareFeet: "2600" }))).toContain(esc(SQFT));
+  });
+
+  it("uses the combined prompt when both bathrooms and square footage are unusual", () => {
+    expect(renderExtras(formState({ bedrooms: 2, fullBathrooms: 3, halfBathrooms: 1, squareFeet: "2600" }))).toContain(esc(BOTH));
+  });
+
+  it("uses the overall custom-estimate prompt above the overall auto-quote limits", () => {
+    expect(renderExtras(formState({ bedrooms: 6, fullBathrooms: 3, squareFeet: "3000" }))).toContain(esc(OVERALL));
+    expect(renderExtras(formState({ bedrooms: 4, fullBathrooms: 5, squareFeet: "3000" }))).toContain(esc(OVERALL));
+    expect(renderExtras(formState({ bedrooms: 5, fullBathrooms: 4, squareFeet: "4600" }))).toContain(esc(OVERALL));
+  });
+
+  it("shows the trigger-specific prompt on the Step 4 manual-review card", () => {
+    const manual = {
+      success: true as const,
+      quoteId: "11111111-1111-4111-8111-111111111111",
+      estimateType: "manual_review" as const,
+      manualReviewRequired: true as const,
+      reasonCode: "custom_quote_required" as const,
+      customerMessage: "We'll follow up with a custom quote.",
+    };
+    const html = renderToStaticMarkup(
+      createElement(EstimateResult, {
+        result: manual,
+        frequency: "one_time",
+        onEditDetails: () => {},
+        layoutNote: { needed: true, savedNote: "", onSaved: () => {}, prompt: SQFT },
+      })
+    );
+    expect(html).toContain(esc(SQFT));
+    expect(html).toContain("Home layout details");
   });
 });

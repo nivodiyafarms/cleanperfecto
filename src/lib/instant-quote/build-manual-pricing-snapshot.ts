@@ -1,6 +1,7 @@
 import { ADD_ON_CATALOG } from "@/lib/pricing/add-ons";
 import { roundToCents } from "@/lib/pricing/money";
-import type { AddOnId, CalculationInput, CalculationResult, ManualQuoteAddOnResult } from "@/lib/pricing/types";
+import type { AddOnId, CalculationInput, CalculationResult, ManualQuoteAddOnResult, PricedAddOnResult, QuantifiedAddOnResult } from "@/lib/pricing/types";
+import type { AgreedQuoteCustomAddOn } from "./agreed-quote-addons";
 
 /**
  * Distinct from the real engine's PRICING_VERSION (src/lib/pricing/config.ts)
@@ -17,6 +18,16 @@ export interface ManualPricingSnapshotInput {
   /** Add-ons the admin records as part of the agreed scope — informational only, never individually priced (see manualQuoteAddOns below). */
   scopeAddOnIds: AddOnId[];
   asOf: Date;
+  /**
+   * When present, add-ons are priced ON TOP of agreedTotal (the visit-review
+   * model): agreedTotal is the negotiated service price and the customer
+   * total = agreedTotal + priced + quantified + custom add-ons.
+   */
+  additiveAddOns?: {
+    pricedAddOns: { id: string; label: string; amount: number }[];
+    quantifiedAddOns: { id: string; label: string; amount: number; quantity?: number }[];
+    customAddOns: AgreedQuoteCustomAddOn[];
+  };
 }
 
 function toManualQuoteAddOns(ids: AddOnId[]): ManualQuoteAddOnResult[] {
@@ -42,7 +53,25 @@ function toManualQuoteAddOns(ids: AddOnId[]): ManualQuoteAddOnResult[] {
 export function buildManualPricingSnapshot(input: ManualPricingSnapshotInput): CalculationResult {
   const { calculationInput, agreedTotal, scopeAddOnIds, asOf } = input;
   const isPrepaidPackage = calculationInput.isPrepaidPackage;
-  const total = roundToCents(agreedTotal);
+  const additive = input.additiveAddOns;
+  const pricedAddOns: PricedAddOnResult[] = additive
+    ? additive.pricedAddOns.map((l) => ({
+        id: l.id as AddOnId,
+        label: l.label,
+        amount: l.amount,
+        pricingKind: ADD_ON_CATALOG[l.id as AddOnId]?.kind === "starting_at" ? "starting_at" : "fixed",
+      }))
+    : [];
+  const pricedAddOnsTotal = roundToCents(pricedAddOns.reduce((sum, l) => sum + l.amount, 0));
+  const quantifiedAddOns: QuantifiedAddOnResult[] = additive
+    ? additive.quantifiedAddOns.map((l) => ({ id: l.id as QuantifiedAddOnResult["id"], label: l.label, quantity: l.quantity ?? 1, amount: l.amount }))
+    : [];
+  const quantifiedAddOnsTotal = roundToCents(quantifiedAddOns.reduce((sum, l) => sum + l.amount, 0));
+  // Custom "Other" charges have no catalog id, so they are folded into the
+  // base price; their labels/prices live in pricing_snapshot.agreedQuote.
+  const customAddOnsTotal = additive ? roundToCents(additive.customAddOns.reduce((sum, c) => sum + c.amount, 0)) : 0;
+  const base = roundToCents(agreedTotal);
+  const total = roundToCents(base + pricedAddOnsTotal + quantifiedAddOnsTotal + customAddOnsTotal);
 
   return {
     estimateType: "instant-range",
@@ -54,7 +83,7 @@ export function buildManualPricingSnapshot(input: ManualPricingSnapshotInput): C
     condition: calculationInput.condition,
     sizeTier: calculationInput.sizeTier,
 
-    basePrice: total,
+    basePrice: additive ? roundToCents(base + customAddOnsTotal) : total,
 
     roomAdjustments: 0,
     roomAdjustmentConfigured: true,
@@ -68,7 +97,7 @@ export function buildManualPricingSnapshot(input: ManualPricingSnapshotInput): C
 
     conditionMultiplier: 1,
 
-    cleaningSubtotal: total,
+    cleaningSubtotal: additive ? roundToCents(base + customAddOnsTotal) : total,
 
     frequency: calculationInput.frequency,
     visitCount: calculationInput.visitCount,
@@ -83,16 +112,16 @@ export function buildManualPricingSnapshot(input: ManualPricingSnapshotInput): C
     suppliesEquipmentCharge: 0,
     suppliesEquipmentConfigured: true,
 
-    pricedAddOns: [],
-    pricedAddOnsTotal: 0,
-    manualQuoteAddOns: isPrepaidPackage ? [] : toManualQuoteAddOns(scopeAddOnIds),
+    pricedAddOns,
+    pricedAddOnsTotal,
+    manualQuoteAddOns: isPrepaidPackage || additive ? [] : toManualQuoteAddOns(scopeAddOnIds),
 
     packageAddOnsTotal: 0,
     packagePricedAddOns: [],
-    packageManualQuoteAddOns: isPrepaidPackage ? toManualQuoteAddOns(scopeAddOnIds) : [],
+    packageManualQuoteAddOns: isPrepaidPackage && !additive ? toManualQuoteAddOns(scopeAddOnIds) : [],
 
-    quantifiedAddOns: [],
-    quantifiedAddOnsTotal: 0,
+    quantifiedAddOns,
+    quantifiedAddOnsTotal,
 
     movePackageLevel: calculationInput.cleaningType === "move" ? (calculationInput.movePackageLevel ?? "basic") : null,
     moveDirection: calculationInput.cleaningType === "move" ? (calculationInput.moveDirection ?? null) : null,

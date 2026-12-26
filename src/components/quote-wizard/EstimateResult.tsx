@@ -19,6 +19,8 @@ export interface LayoutNoteContext {
   /** Note already saved with the request (empty if none). */
   savedNote: string;
   onSaved: (note: string) => void;
+  /** Trigger-specific prompt text. */
+  prompt?: string | null;
 }
 
 function formatRange(lower: number, upper: number): string {
@@ -128,7 +130,7 @@ function ManualReviewPanel({
       <h2 className="text-xl font-semibold text-foreground">Your request is received</h2>
       <p className="mt-2 text-muted">{result.customerMessage}</p>
       {layoutNote?.needed && (
-        <ManualReviewLayoutNote quoteId={result.quoteId} savedNote={layoutNote.savedNote} onSaved={layoutNote.onSaved} />
+        <ManualReviewLayoutNote quoteId={result.quoteId} savedNote={layoutNote.savedNote} onSaved={layoutNote.onSaved} prompt={layoutNote.prompt} />
       )}
     </GlassPanel>
   );
