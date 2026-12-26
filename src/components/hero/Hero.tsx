@@ -1,8 +1,6 @@
-import { connection } from "next/server";
 import Image from "next/image";
 import Link from "next/link";
 import { SITE_CONTACT } from "@/lib/site-contact";
-import FirstCleaningOfferBadge from "./FirstCleaningOfferBadge";
 
 function CheckCircleIcon() {
   return (
@@ -38,10 +36,7 @@ const TRUST_PILLARS = [
   },
 ] as const;
 
-export default async function Hero() {
-  await connection();
-  const nowIso = new Date().toISOString();
-
+export default function Hero() {
   return (
     <section
       id="hero"
@@ -157,11 +152,6 @@ export default async function Hero() {
               </div>
             </div>
           ))}
-        </div>
-
-        {/* Live first-cleaning offer & referral strip */}
-        <div className="mt-5 flex justify-center">
-          <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
         </div>
       </div>
     </section>

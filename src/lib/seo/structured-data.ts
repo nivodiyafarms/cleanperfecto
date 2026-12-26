@@ -1,5 +1,6 @@
 import type { PublishedLocation } from "@/lib/locations/locations";
 import { SITE_CONTACT } from "@/lib/site-contact";
+import { HOMEPAGE_FAQS } from "@/lib/landing/home-faq";
 import { canonicalUrl, SITE_URL } from "./site-url";
 
 export const BUSINESS_ENTITY_ID = `${SITE_URL}/#business` as const;
@@ -31,6 +32,17 @@ export function buildHomepageJsonLd() {
     "@context": "https://schema.org",
     "@graph": [
       buildLocalBusinessEntity("Dallas–Fort Worth, TX"),
+      {
+        "@type": "FAQPage",
+        mainEntity: HOMEPAGE_FAQS.map((faq) => ({
+          "@type": "Question",
+          name: faq.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: faq.answer,
+          },
+        })),
+      },
     ],
   };
 }
