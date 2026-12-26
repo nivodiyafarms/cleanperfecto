@@ -33,15 +33,15 @@ export default function HomeServices() {
       className="scroll-mt-28 bg-background px-4 pt-10 pb-10 sm:px-6 sm:pt-14 sm:pb-14 lg:px-8 lg:pt-16 lg:pb-16"
     >
       <div className="mx-auto max-w-[1190px]">
-        <div className="max-w-[560px]">
+        <div className="lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:items-end lg:gap-12">
           <h2
             id="home-services-heading"
             className="text-[2rem] leading-[1.08] font-bold tracking-[-0.025em] text-foreground sm:text-[2.6rem] lg:text-[3rem]"
           >
             Make your DFW home a place to unwind.
           </h2>
-          <p className="mt-4 text-[15px] leading-[1.6] text-[#506077] sm:text-base">
-            Between work, family, and keeping up with everyday mess, your home can start to feel like another job. Whether you&apos;re settling into a new apartment, keeping up with a family home, or preparing a property for its next resident, we&apos;ll help you choose the right level of care.
+          <p className="mt-4 max-w-[640px] text-[15px] leading-[1.6] text-[#506077] sm:text-base lg:mt-0 lg:max-w-none lg:pb-1.5 lg:text-[17px]">
+            Come home to a space that feels fresh, calm and ready to enjoy. Choose the clean that fits your home, and leave the rest to us.
           </p>
         </div>
 
