@@ -15,7 +15,6 @@ import {
   getPublishedLocations,
 } from "@/lib/locations/locations";
 import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
-import { REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 import { canonicalUrl, getRobotsMetadata } from "@/lib/seo/site-url";
 import { buildLocationPageJsonLd } from "@/lib/seo/structured-data";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -75,7 +74,7 @@ function CheckCircleIcon() {
   return (
     <span
       aria-hidden="true"
-      className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-background-alt text-secondary"
+      className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-background-alt text-[#17696b]"
     >
       <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4">
         <path
@@ -139,7 +138,7 @@ export default async function CityLocationPage({
   const publishedNearby = nearbyLocations.filter((loc) => loc.published);
   const otherNearby = nearbyLocations.filter((loc) => !loc.published);
   const jsonLd = buildLocationPageJsonLd(location);
-  const activeOffer = getActiveFirstCleaningOffer(new Date());
+  const hasActiveOffer = Boolean(getActiveFirstCleaningOffer(new Date()));
 
   return (
     <>
@@ -147,22 +146,27 @@ export default async function CityLocationPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <SiteNav />
+      <SiteNav
+        showOfferAnnouncement={hasActiveOffer}
+        quoteHref={quoteHref}
+        showDesktopPhone
+      />
 
-      <main className="flex-1 bg-background pt-20 sm:pt-24">
-        {/* 1. BRIGHT, AIRY LIGHT-WASH HERO — compact above-the-fold on mobile (375x667 & 390x844) */}
-        <section className="px-4 pt-2 pb-4 sm:px-6 sm:pt-4 lg:px-8">
-          <div className="mx-auto max-w-6xl">
-            <nav aria-label="Breadcrumb" className="text-xs text-muted sm:text-sm">
+      <main
+        className={`flex-1 bg-background ${
+          hasActiveOffer ? "pt-[104px] sm:pt-[116px]" : "pt-[72px] sm:pt-[84px]"
+        }`}
+      >
+        {/* 1. REFERENCE-MATCHED BRIGHT LIGHT-WASH HERO */}
+        <section className="px-4 pt-3 pb-4 sm:px-6 sm:pt-5 lg:px-8">
+          <div className="mx-auto max-w-[1190px]">
+            <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
               <ol className="flex flex-wrap items-center gap-1.5">
                 <li>
-                  <Link href="/" className="inline-flex min-h-11 items-center underline-offset-4 hover:text-foreground hover:underline">
-                    Home
-                  </Link>
-                </li>
-                <li aria-hidden="true">/</li>
-                <li>
-                  <Link href="/locations" className="inline-flex min-h-11 items-center underline-offset-4 hover:text-foreground hover:underline">
+                  <Link
+                    href="/locations"
+                    className="inline-flex min-h-9 items-center underline underline-offset-4 transition-colors hover:text-foreground"
+                  >
                     Locations
                   </Link>
                 </li>
@@ -173,71 +177,89 @@ export default async function CityLocationPage({
               </ol>
             </nav>
 
-            <div className="relative mt-1 overflow-hidden rounded-2xl border border-border bg-background-alt sm:rounded-3xl">
-              {/* Desktop right-side photo fading smoothly into the light-wash left panel */}
-              <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 hidden w-[58%] md:block">
+            <div className="relative mt-2 overflow-hidden rounded-[18px] bg-background-alt">
+              {/* Mobile hero photo — vivid clean living room fading smoothly into light-wash card */}
+              <div className="relative h-44 w-full overflow-hidden md:hidden">
+                <Image
+                  src="/images/cleanperfecto-hero-poster.webp"
+                  alt={`Clean living room cleaned by CleanPerfecto in ${location.name}, TX`}
+                  fill
+                  priority
+                  sizes="100vw"
+                  className="object-cover object-[center_58%]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-background-alt via-background-alt/65 to-transparent"
+                />
+              </div>
+
+              {/* Desktop hero photo — starts around 36% width, fades in quickly, vivid across right half */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 hidden w-[66%] md:block"
+              >
                 <Image
                   src="/images/cleanperfecto-hero-poster.webp"
                   alt=""
                   fill
                   priority
-                  sizes="(min-width: 768px) 58vw, 100vw"
-                  className="object-cover object-center"
+                  sizes="(min-width: 768px) 66vw, 100vw"
+                  className="object-cover object-[60%_65%]"
                 />
-                <div className="absolute inset-0 bg-gradient-to-r from-background-alt via-background-alt/90 to-transparent" />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      "linear-gradient(90deg, var(--background-alt) 0%, var(--background-alt) 8%, rgba(241, 250, 251, 0.88) 17%, rgba(241, 250, 251, 0.35) 28%, rgba(241, 250, 251, 0) 40%)",
+                  }}
+                />
               </div>
 
-              <div className="relative z-10 max-w-xl p-5 sm:p-8 lg:max-w-2xl lg:px-12 lg:py-14">
-                {activeOffer && (
-                  <p className="mb-3 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-primary/40 bg-background/90 px-3.5 py-1.5 text-xs font-medium text-foreground sm:text-sm">
-                    <span>Get {activeOffer.percent}% off your first cleaning</span>
-                    <Link
-                      href={REWARDS_PAGE_HREF}
-                      className="font-semibold text-secondary underline underline-offset-2 hover:text-foreground"
-                    >
-                      See offer
-                    </Link>
+              {/* Hero copy */}
+              <div className="relative z-10 px-5 pt-2 pb-6 sm:px-8 sm:pt-4 sm:pb-8 md:min-h-[470px] md:flex md:flex-col md:justify-center md:px-10 md:py-14 lg:min-h-[500px] lg:px-12 lg:py-16">
+                <div className="max-w-[540px]">
+                  <h1 className="break-words text-[2.15rem] leading-[1.04] font-bold tracking-[-0.03em] text-foreground sm:text-[3rem] lg:text-[4.15rem]">
+                    House cleaning
+                    <br />
+                    in {location.name}, {location.state}
+                  </h1>
+
+                  <p className="mt-4 max-w-[390px] text-[15px] leading-[1.55] text-[#506077] sm:mt-5 sm:text-[17px]">
+                    Get your weekends back with professional cleaning for busy {location.name} households.
                   </p>
-                )}
 
-                <h1 className="break-words text-3xl font-semibold tracking-tight text-balance text-foreground sm:text-4xl lg:text-5xl">
-                  House cleaning in {location.name}, {location.state}
-                </h1>
+                  <div className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:items-center sm:gap-3">
+                    <Link
+                      href={quoteHref}
+                      className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] bg-primary px-6 text-[15px] font-semibold text-foreground transition-colors hover:bg-[#17696b] hover:text-white sm:w-auto sm:px-7"
+                    >
+                      Get my cleaning quote
+                    </Link>
+                    <a
+                      href={SITE_CONTACT.phoneHref}
+                      className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] border border-border bg-white px-6 text-[15px] font-semibold text-foreground transition-colors hover:border-[#17696b] sm:w-auto sm:px-7"
+                    >
+                      Call or text us
+                    </a>
+                  </div>
 
-                <p className="mt-3 max-w-lg text-base leading-relaxed text-muted sm:mt-4 sm:text-lg">
-                  {location.heroSubheadline}
-                </p>
+                  <p className="mt-3.5 text-[13px] text-[#506077]">
+                    Personalized pricing. Scope confirmed before service.
+                  </p>
 
-                <div className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:items-center sm:gap-3">
-                  <Link
-                    href={quoteHref}
-                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-6 py-3 text-base font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
-                  >
-                    Get my cleaning quote
-                  </Link>
-                  <a
-                    href={SITE_CONTACT.phoneHref}
-                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-border bg-background px-6 py-3 text-base font-semibold text-foreground transition-colors hover:border-primary sm:w-auto"
-                  >
-                    Call or text us
-                  </a>
-                </div>
-
-                <p className="mt-3 text-xs text-muted sm:text-sm">
-                  Personalized pricing. Scope confirmed before service.
-                </p>
-
-                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
-                  <span aria-label="5 out of 5 stars" className="tracking-tight text-amber-500">
-                    ★★★★★
-                  </span>
-                  <a
-                    href="#reviews"
-                    className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4 transition-colors hover:text-secondary"
-                  >
-                    5.0 on Google
-                  </a>
-                  <span className="text-muted">Reviews across DFW</span>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[14px]">
+                    <span aria-label="5 out of 5 stars" className="tracking-tight text-[#d4af37]">
+                      ★★★★★
+                    </span>
+                    <a
+                      href="#reviews"
+                      className="inline-flex min-h-10 items-center font-semibold text-foreground underline underline-offset-4 transition-colors hover:text-[#17696b]"
+                    >
+                      5.0 on Google
+                    </a>
+                    <span className="font-semibold text-foreground">Reviews across DFW</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -245,7 +267,7 @@ export default async function CityLocationPage({
             {/* 2. CRISP 3-ITEM CHECKMARK TRUST STRIP */}
             <div
               aria-label="Service guarantees"
-              className="mt-4 grid grid-cols-1 divide-y divide-border border-b border-border pb-4 md:mt-6 md:grid-cols-3 md:divide-x md:divide-y-0 md:pb-6"
+              className="mt-5 grid grid-cols-1 divide-y divide-border border-b border-border pb-5 md:mt-6 md:grid-cols-3 md:divide-x md:divide-y-0 md:pb-6"
             >
               {TRUST_PILLARS.map((pillar, index) => (
                 <div
@@ -256,8 +278,8 @@ export default async function CityLocationPage({
                 >
                   <CheckCircleIcon />
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground">{pillar.title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-muted sm:text-sm">
+                    <p className="text-[15px] font-semibold text-foreground">{pillar.title}</p>
+                    <p className="mt-0.5 text-[13px] leading-relaxed text-[#506077]">
                       {pillar.detail}
                     </p>
                   </div>
@@ -273,19 +295,19 @@ export default async function CityLocationPage({
           aria-labelledby="city-services-heading"
           className="px-4 py-8 sm:px-6 sm:py-12 lg:px-8 lg:py-16"
         >
-          <div className="mx-auto max-w-6xl">
+          <div className="mx-auto max-w-[1190px]">
             <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-12">
               <div className="min-w-0 space-y-5">
                 <h2
                   id="city-services-heading"
-                  className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
+                  className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl"
                 >
                   {location.servicesHeading}
                 </h2>
-                <p className="text-base leading-relaxed text-muted">
+                <p className="text-base leading-relaxed text-[#506077]">
                   {location.servicesIntro}
                 </p>
-                <div className="overflow-hidden rounded-2xl border border-border bg-background-alt">
+                <div className="overflow-hidden rounded-[18px] border border-border bg-background-alt">
                   <Image
                     src="/images/home-cleaning.webp"
                     alt={`Professional residential cleaning in ${location.name}, TX`}
@@ -297,7 +319,7 @@ export default async function CityLocationPage({
                     <p className="text-base font-semibold text-foreground">
                       {location.localContextHeading}
                     </p>
-                    <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#506077]">
                       {location.localContextBody}
                     </p>
                   </div>
@@ -308,21 +330,21 @@ export default async function CityLocationPage({
                 {location.serviceCards.map((service) => (
                   <article
                     key={service.id}
-                    className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-background p-5 transition-colors hover:border-primary"
+                    className="flex min-w-0 flex-col justify-between rounded-[18px] border border-border bg-background p-5 transition-colors hover:border-primary"
                   >
                     <div>
-                      <p className="text-xs font-medium text-muted">{service.prompt}</p>
+                      <p className="text-xs font-medium text-[#506077]">{service.prompt}</p>
                       <h3 className="mt-1 text-lg font-semibold text-foreground">
                         {service.title}
                       </h3>
-                      <p className="mt-2 text-sm leading-relaxed text-muted">
+                      <p className="mt-2 text-sm leading-relaxed text-[#506077]">
                         {service.summary}
                       </p>
                     </div>
                     <div className="mt-4 pt-2">
                       <Link
                         href={quoteHref}
-                        className="inline-flex min-h-11 items-center text-sm font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4 transition-colors hover:text-secondary"
+                        className="inline-flex min-h-11 items-center text-sm font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4 transition-colors hover:text-[#17696b]"
                       >
                         Get a {location.name} quote
                       </Link>
@@ -333,7 +355,7 @@ export default async function CityLocationPage({
             </div>
 
             {/* 4. RECURRING 10% SAVINGS CALLOUT */}
-            <div className="mt-8 rounded-2xl bg-foreground px-5 py-6 text-white sm:mt-10 sm:px-8 sm:py-8">
+            <div className="mt-8 rounded-[18px] bg-[#133c40] px-5 py-6 text-white sm:mt-10 sm:px-8 sm:py-8">
               <div className="flex flex-col items-start justify-between gap-5 md:flex-row md:items-center">
                 <div className="max-w-2xl min-w-0">
                   <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
@@ -345,7 +367,7 @@ export default async function CityLocationPage({
                 </div>
                 <Link
                   href={quoteHref}
-                  className="inline-flex min-h-12 w-full shrink-0 items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-secondary md:w-auto"
+                  className="inline-flex h-[52px] w-full shrink-0 items-center justify-center rounded-[8px] bg-primary px-6 text-[15px] font-semibold text-foreground transition-colors hover:bg-secondary md:w-auto"
                 >
                   Get a recurring quote
                 </Link>
@@ -358,7 +380,7 @@ export default async function CityLocationPage({
         <RealResultsSection />
 
         {/* 6. LIVE SYNCED GOOGLE REVIEWS */}
-        <div id="reviews" className="scroll-mt-24">
+        <div id="reviews" className="scroll-mt-28">
           <GoogleReviewsSection />
         </div>
 
@@ -368,15 +390,15 @@ export default async function CityLocationPage({
           aria-labelledby="city-how-it-works-heading"
           className="border-y border-border bg-background-alt px-4 py-10 sm:px-6 sm:py-14 lg:px-8"
         >
-          <div className="mx-auto max-w-6xl">
+          <div className="mx-auto max-w-[1190px]">
             <div className="max-w-2xl">
               <h2
                 id="city-how-it-works-heading"
-                className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
+                className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
               >
                 Your next {location.name} clean, made simple
               </h2>
-              <p className="mt-2 text-base text-muted">
+              <p className="mt-2 text-base text-[#506077]">
                 Every online quote shows your full estimate range with supplies included—never separate supply charges or surprise fees.
               </p>
             </div>
@@ -385,13 +407,13 @@ export default async function CityLocationPage({
               {HOW_IT_WORKS_STEPS.map((item) => (
                 <div
                   key={item.step}
-                  className="rounded-2xl border border-border border-t-4 border-t-primary bg-background p-5"
+                  className="rounded-[18px] border border-border border-t-4 border-t-primary bg-background p-5"
                 >
                   <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-background-alt text-sm font-semibold text-foreground">
                     {item.step}
                   </span>
                   <h3 className="mt-3 text-lg font-semibold text-foreground">{item.title}</h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted">{item.detail}</p>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#506077]">{item.detail}</p>
                 </div>
               ))}
             </div>
@@ -399,9 +421,9 @@ export default async function CityLocationPage({
             <div className="mt-6">
               <Link
                 href={quoteHref}
-                className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-7 py-3 text-base font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
+                className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] bg-primary px-7 text-[15px] font-semibold text-foreground transition-colors hover:bg-[#17696b] hover:text-white sm:w-auto"
               >
-                See my {location.name} estimate
+                Get my cleaning quote
               </Link>
             </div>
           </div>
@@ -412,15 +434,15 @@ export default async function CityLocationPage({
           aria-labelledby="city-coverage-heading"
           className="px-4 py-10 sm:px-6 sm:py-14 lg:px-8"
         >
-          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-2 md:gap-10">
+          <div className="mx-auto grid max-w-[1190px] grid-cols-1 gap-8 md:grid-cols-2 md:gap-10">
             <div className="min-w-0">
               <h2
                 id="city-coverage-heading"
-                className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
+                className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
               >
                 Areas we clean in {location.name}
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
+              <p className="mt-2 text-sm leading-relaxed text-[#506077] sm:text-base">
                 CleanPerfecto serves {location.county} homes, townhomes, apartments, and commercial spaces across {location.name}.
               </p>
               <ul className="mt-4 flex flex-wrap gap-2">
@@ -435,11 +457,11 @@ export default async function CityLocationPage({
               </ul>
             </div>
 
-            <div className="min-w-0 rounded-2xl border border-border bg-background-alt/60 p-5 sm:p-6">
+            <div className="min-w-0 rounded-[18px] border border-border bg-background-alt/60 p-5 sm:p-6">
               <h3 className="text-lg font-semibold text-foreground">
                 Verified {location.name} ZIP codes
               </h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
+              <p className="mt-1.5 text-sm leading-relaxed text-[#506077]">
                 Enter your exact ZIP code in Step 1 of our quote form so we calculate accurate availability and pricing for your address.
               </p>
               <ul className="mt-4 flex flex-wrap gap-2">
@@ -465,15 +487,15 @@ export default async function CityLocationPage({
             <div className="max-w-2xl">
               <h2
                 id="city-faq-heading"
-                className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
+                className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
               >
                 Questions about cleaning in {location.name}?
               </h2>
-              <p className="mt-2 text-base text-muted">
+              <p className="mt-2 text-base text-[#506077]">
                 Not sure which service fits your home? Call or text us at{" "}
                 <a
                   href={SITE_CONTACT.phoneHref}
-                  className="font-medium text-foreground underline underline-offset-4 hover:text-secondary"
+                  className="font-medium text-foreground underline underline-offset-4 hover:text-[#17696b]"
                 >
                   {SITE_CONTACT.phoneDisplay}
                 </a>
@@ -489,24 +511,24 @@ export default async function CityLocationPage({
 
         {/* 10. NEARBY DFW LOCATIONS & FINAL CTA */}
         <section id="quote" className="px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-          <div className="mx-auto max-w-6xl space-y-8">
-            <div className="rounded-2xl bg-foreground px-5 py-8 text-center text-white sm:px-10 sm:py-12">
-              <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                Ready for a cleaner {location.name} home?
+          <div className="mx-auto max-w-[1190px] space-y-8">
+            <div className="rounded-[18px] bg-[#133c40] px-5 py-8 text-center text-white sm:px-10 sm:py-12">
+              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                Make a clean {location.name} home your next plan.
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-base text-white/80">
-                Request your personalized quote in under a minute. Supplies included, clear range upfront, and backed by our 24-Hour Make-It-Right Promise.
+                Request a personalized quote for your {location.name} property today. Supplies included, clear range upfront, and backed by our 24-Hour Make-It-Right Promise.
               </p>
               <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Link
                   href={quoteHref}
-                  className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-8 py-3 text-base font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
+                  className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] bg-primary px-8 text-[15px] font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
                 >
-                  Get My Cleaning Quote
+                  Get my cleaning quote
                 </Link>
                 <a
                   href={SITE_CONTACT.phoneHref}
-                  className="inline-flex min-h-12 w-full items-center justify-center rounded-full border border-white/35 px-7 py-3 text-base font-medium text-white transition-colors hover:border-white hover:bg-white/10 sm:w-auto"
+                  className="inline-flex h-[52px] w-full items-center justify-center rounded-[8px] border border-white/35 px-7 text-[15px] font-medium text-white transition-colors hover:border-white hover:bg-white/10 sm:w-auto"
                 >
                   Call or Text {SITE_CONTACT.phoneDisplay}
                 </a>
@@ -531,7 +553,7 @@ export default async function CityLocationPage({
                   <Link
                     key={nearby.slug}
                     href={buildCityQuoteHref(nearby.name)}
-                    className="inline-flex min-h-11 items-center rounded-full border border-border bg-background px-4 py-2 text-sm text-muted transition-colors hover:border-primary hover:text-foreground"
+                    className="inline-flex min-h-11 items-center rounded-full border border-border bg-background px-4 py-2 text-sm text-[#506077] transition-colors hover:border-primary hover:text-foreground"
                   >
                     Quote in {nearby.name}
                   </Link>
