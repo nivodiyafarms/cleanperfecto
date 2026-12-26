@@ -58,10 +58,18 @@ export function getRoomAdjustment(
 
   const baseline = SIZE_TIER_BASELINE_ROOMS[sizeTier];
   const extraBedrooms = Math.max(0, rooms.bedrooms - baseline.bedrooms);
-  const extraFullBaths = Math.max(0, rooms.fullBathrooms - baseline.fullBathrooms);
-  const extraHalfBaths = Math.max(0, rooms.halfBathrooms - baseline.halfBathrooms);
+  // Combined bathroom math (finalized 2026-12-25): full and half baths are
+  // added together BEFORE subtracting the included bathroom baseline, so a
+  // half bath first fills any unused included full bath. This stops a home
+  // with fewer full baths plus a half bath (e.g. 1.5 baths) from costing
+  // more than the same home with more total baths (e.g. 2 full baths).
+  // Each extra bathroom unit is charged at the full-bath rate, so half a
+  // unit costs half the full-bath rate.
+  const totalBaths = rooms.fullBathrooms + rooms.halfBathrooms * 0.5;
+  const includedBaths = baseline.fullBathrooms + baseline.halfBathrooms * 0.5;
+  const extraBaths = Math.max(0, totalBaths - includedBaths);
 
-  if (extraBedrooms === 0 && extraFullBaths === 0 && extraHalfBaths === 0) {
+  if (extraBedrooms === 0 && extraBaths === 0) {
     return { configured: true, amount: 0 };
   }
 
@@ -69,8 +77,7 @@ export function getRoomAdjustment(
 
   const missingConfig =
     (extraBedrooms > 0 && rates.additionalBedroomCharge === null) ||
-    (extraFullBaths > 0 && rates.additionalFullBathroomCharge === null) ||
-    (extraHalfBaths > 0 && rates.additionalHalfBathroomCharge === null);
+    (extraBaths > 0 && rates.additionalFullBathroomCharge === null);
 
   if (missingConfig) {
     return { configured: false, reason: "ROOM_ADJUSTMENT_NOT_CONFIGURED" };
@@ -78,8 +85,7 @@ export function getRoomAdjustment(
 
   const amount =
     extraBedrooms * (rates.additionalBedroomCharge ?? 0) +
-    extraFullBaths * (rates.additionalFullBathroomCharge ?? 0) +
-    extraHalfBaths * (rates.additionalHalfBathroomCharge ?? 0);
+    extraBaths * (rates.additionalFullBathroomCharge ?? 0);
 
   return { configured: true, amount };
 }

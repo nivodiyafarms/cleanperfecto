@@ -16,6 +16,7 @@ import {
 } from "./preview-instant-quote-customization-result";
 import { createSupabaseInstantQuoteRepository } from "./supabase-repository";
 import type { InstantQuoteRawInput } from "./types";
+import { LIGHT_CONDITION_RETIRED_MESSAGE } from "./submit-instant-quote";
 import { validateInstantQuoteInput } from "./validate-input";
 
 const GENERIC_ERROR_MESSAGE = "We couldn't update your estimate right now. Please try again.";
@@ -61,6 +62,13 @@ export async function previewInstantQuoteCustomization(
     return { success: false, stage: "validation", errors: validation.errors };
   }
   const validated = validation.value;
+
+  // A genuinely new (unsaved) estimate can't use the retired "Light"
+  // condition; previews tied to an existing saved quote still accept it so
+  // historical Light quotes can edit extras.
+  if (validated.condition === "light" && !options.quoteId && !options.requireSavedQuoteContext) {
+    return { success: false, stage: "validation", errors: [LIGHT_CONDITION_RETIRED_MESSAGE] };
+  }
 
   try {
     const repo = createSupabaseInstantQuoteRepository();

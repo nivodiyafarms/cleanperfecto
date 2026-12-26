@@ -17,7 +17,7 @@ import { encodeCustomizationSelectionParams } from "@/lib/booking/customization-
 import CustomizeSection from "./CustomizeSection";
 import EstimateResult from "./EstimateResult";
 import EstimateExtrasSummary from "./EstimateExtrasSummary";
-import ExtrasStep from "./ExtrasStep";
+import ExtrasStep, { extrasStepNeedsLayoutNote } from "./ExtrasStep";
 import QuoteProgressStepper from "./QuoteProgressStepper";
 import { EMPTY_ADD_ON_SELECTION, mapWizardFormToRawInput, type AddOnSelection } from "./map-form-to-raw-input";
 import { reconcileExtrasForCleaningType } from "./extras-selection";
@@ -69,6 +69,8 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
   const [referralFeedback, setReferralFeedback] = useState<ReferralCodeCheckResult | null>(null);
   const [referralChecking, setReferralChecking] = useState(false);
   const [showContinueWithoutReferral, setShowContinueWithoutReferral] = useState(false);
+  /** Optional note about an unusual bathroom/square-footage layout, asked on Step 3 and saved to quote_requests.message. */
+  const [layoutNote, setLayoutNote] = useState("");
 
   const trackerRef = useRef(createReferralCodeCheckTracker());
 
@@ -129,7 +131,14 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
       setReferralChecking(false);
       setShowContinueWithoutReferral(false);
     }
-    setFormState((prev) => ({ ...prev, [key]: value }));
+    setFormState((prev) => {
+      const next = { ...prev, [key]: value };
+      // Standard Cleaning doesn't offer Extensive — fall back to Moderate.
+      if (key === "cleaningType" && value === "standard" && next.condition === "extensive") {
+        next.condition = "moderate";
+      }
+      return next;
+    });
     if (key === "cleaningType") {
       // Changing cleaning type reconciles extras chosen earlier (e.g. the
       // Move Complete package only exists for Move-In/Move-Out).
@@ -139,7 +148,7 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
 
   function handleContinueFromStepOne() {
     setStep1Attempted(true);
-    if (!isStepOneValid(formState.zip)) return;
+    if (!isStepOneValid(formState.zip, formState.squareFeet)) return;
     setPhase("step2");
   }
 
@@ -156,7 +165,7 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     setSubmitError(null);
 
     const extras = reconcileExtrasForCleaningType(extrasOverride ?? wizardExtras, current.cleaningType);
-    const rawInput = mapWizardFormToRawInput(current, extras);
+    const rawInput = mapWizardFormToRawInput(current, extras, undefined, layoutNote);
 
     try {
       const response = await submitInstantQuoteRequest(rawInput);
@@ -320,7 +329,17 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-20 lg:px-8">
         <QuoteProgressStepper current={4} />
-        <EstimateResult result={shownResult} frequency="one_time" onEditDetails={handleEditDetails} bookingHref={bookingHref}>
+        <EstimateResult
+          result={shownResult}
+          frequency="one_time"
+          onEditDetails={handleEditDetails}
+          bookingHref={bookingHref}
+          layoutNote={{
+            needed: extrasStepNeedsLayoutNote(formState),
+            savedNote: layoutNote.trim(),
+            onSaved: setLayoutNote,
+          }}
+        >
           {revised && result.estimateType === "instant_range" && (
             <p className="mt-3 text-xs text-muted">
               Updated for your edited extras. You&apos;ll review and accept this revised total before booking.
@@ -397,6 +416,8 @@ export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteW
           validationErrors={submitError && submitError.stage === "validation" ? submitError.errors : undefined}
           onBack={handleBackFromExtras}
           onGetQuote={handleGetQuoteFromExtras}
+          layoutNote={layoutNote}
+          onLayoutNoteChange={setLayoutNote}
         />
       )}
     </div>

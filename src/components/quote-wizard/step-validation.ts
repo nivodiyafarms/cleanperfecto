@@ -11,18 +11,27 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface StepOneErrors {
   zip?: string;
+  squareFeet?: string;
 }
 
-export function validateStepOne(zip: string): StepOneErrors {
+/** Step 1 checks. Square footage (approx. home size) is required on /quote Step 1. */
+export function validateStepOne(zip: string, squareFeet: string = ""): StepOneErrors {
+  const errors: StepOneErrors = {};
+  const sqft = squareFeet.trim();
+  if (sqft.length === 0) {
+    errors.squareFeet = "Enter your approximate home size in square feet.";
+  } else if (!/^\d+$/.test(sqft) || Number(sqft) <= 0) {
+    errors.squareFeet = "Enter your home size as a whole number of square feet.";
+  }
   const trimmed = zip.trim();
   if (!ZIP_PATTERN.test(trimmed)) {
-    return { zip: "Enter a valid 5-digit ZIP code." };
+    errors.zip = "Enter a valid 5-digit ZIP code.";
   }
-  return {};
+  return errors;
 }
 
-export function isStepOneValid(zip: string): boolean {
-  return Object.keys(validateStepOne(zip)).length === 0;
+export function isStepOneValid(zip: string, squareFeet: string = ""): boolean {
+  return Object.keys(validateStepOne(zip, squareFeet)).length === 0;
 }
 
 export interface StepTwoContactInput {

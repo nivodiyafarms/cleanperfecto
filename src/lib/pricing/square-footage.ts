@@ -1,4 +1,5 @@
-import type { SizeTier } from "./types";
+import { SIZE_TIER_BASELINE_ROOMS } from "./config";
+import type { CleaningType, RoomCounts, SizeTier } from "./types";
 
 export interface SquareFootageBand {
   sizeTier: SizeTier;
@@ -74,4 +75,103 @@ export function getSquareFootageMultiplier(
   const extraSqFt = squareFeet - band.includedSqFt;
   const bandsUsed = Math.ceil(extraSqFt / band.additionalBandSqFt);
   return { configured: true, multiplier: 1 + bandsUsed * band.multiplierPerBand };
+}
+
+
+// ---------------------------------------------------------------------------
+// Fixed-dollar square-footage surcharge (finalized 2026-12-25). Replaces the
+// old percentage multiplier above for NEW calculations: each bedroom count
+// has an included square footage, and every square foot above it adds a
+// prorated fixed dollar amount (never rounded up to 100-sq-ft chunks).
+// SQUARE_FOOTAGE_CONFIG above is kept only for resolveDefaultSquareFeet
+// (supplies/equipment fallback when square footage is not supplied) and for
+// historical reference.
+// ---------------------------------------------------------------------------
+
+/** Square footage included in the base price, by bedroom count (0 = Studio). */
+export const INCLUDED_SQFT_BY_BEDROOMS: Record<number, number> = {
+  0: 500,
+  1: 600,
+  2: 1000,
+  3: 1500,
+  4: 2000,
+  5: 2000,
+};
+
+/** Dollars added per 100 sq ft above the included allowance. */
+export const SQFT_SURCHARGE_PER_100: Record<CleaningType, number> = {
+  standard: 6,
+  deep: 10,
+  move: 10,
+};
+
+/** Largest surcharge still auto-quoted; anything above routes to manual review (never silently capped). */
+export const MAX_SQFT_SURCHARGE: Record<CleaningType, number> = {
+  standard: 240,
+  deep: 400,
+  move: 400,
+};
+
+export const AUTO_QUOTE_MAX_SQFT = 4500;
+
+/**
+ * Largest square footage still auto-quoted, by bedroom count (0 = Studio).
+ * Simplified guardrail (finalized 2026-12-25): unrealistic bedroom/size
+ * combinations (e.g. a 1-bedroom home of 2,900 sq ft) go to manual review
+ * instead of being auto-priced.
+ */
+export const MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS: Record<number, number> = {
+  0: 1000,
+  1: 1500,
+  2: 2500,
+  3: 3500,
+  4: 4500,
+  5: 4500,
+};
+
+/**
+ * Largest bathroom count still auto-quoted for a bedroom count: more
+ * bathrooms than max(1.5, bedrooms + 1) is an unrealistic combination
+ * and goes to manual review.
+ */
+export function maxAutoQuoteBathroomsForBedrooms(bedrooms: number): number {
+  return Math.max(1.5, bedrooms + 1);
+}
+
+export const AUTO_QUOTE_MAX_BEDROOMS = 5;
+export const AUTO_QUOTE_MAX_BATHROOMS = 4.5;
+
+export function includedSquareFeetForBedrooms(bedrooms: number): number {
+  const key = Math.max(0, Math.min(5, Math.floor(bedrooms)));
+  return INCLUDED_SQFT_BY_BEDROOMS[key];
+}
+
+/** Prorated fixed-dollar surcharge above the included allowance (unrounded). */
+export function getSquareFootageSurcharge(
+  cleaningType: CleaningType,
+  bedrooms: number,
+  squareFeet: number
+): number {
+  const extra = Math.max(0, squareFeet - includedSquareFeetForBedrooms(bedrooms));
+  return (extra / 100) * SQFT_SURCHARGE_PER_100[cleaningType];
+}
+
+export function sizeTierForBedrooms(bedrooms: number): SizeTier {
+  if (bedrooms <= 0) return "studio_1ba";
+  if (bedrooms === 1) return "1br_1ba";
+  if (bedrooms === 2) return "2br_2ba";
+  if (bedrooms === 3) return "3br_2ba";
+  return "4br_plus";
+}
+
+/** Bedroom count for an input — actual rooms when supplied, else the size tier's baseline. */
+export function resolveBedroomCount(sizeTier: SizeTier, rooms: RoomCounts | undefined): number {
+  return rooms ? rooms.bedrooms : SIZE_TIER_BASELINE_ROOMS[sizeTier].bedrooms;
+}
+
+/** Total bathrooms, counting each half bath as 0.5. */
+export function resolveBathroomCount(sizeTier: SizeTier, rooms: RoomCounts | undefined): number {
+  const full = rooms ? rooms.fullBathrooms : SIZE_TIER_BASELINE_ROOMS[sizeTier].fullBathrooms;
+  const half = rooms ? rooms.halfBathrooms : SIZE_TIER_BASELINE_ROOMS[sizeTier].halfBathrooms;
+  return full + half * 0.5;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useId, useState } from "react";
 import type { CleaningType, Condition, MoveDirection } from "@/lib/pricing/types";
 import FirstCleaningOfferBadge from "@/components/hero/FirstCleaningOfferBadge";
 import { validateStepOne } from "./step-validation";
@@ -45,12 +45,28 @@ const HALF_BATH_OPTIONS: { value: number; label: string }[] = [
   { value: 2, label: "2+" },
 ];
 
-const CONDITION_OPTIONS: { id: Condition; label: string; helper: string }[] = [
-  { id: "light", label: "Light", helper: "Regularly maintained" },
-  { id: "moderate", label: "Moderate", helper: "Some buildup" },
-  { id: "heavy", label: "Heavy", helper: "Needs extra attention" },
-  { id: "extensive", label: "Extensive", helper: "Significant buildup" },
-];
+export type QuoteCondition = Exclude<Condition, "light">;
+
+/** Customer-facing explanations. Internal multipliers are never shown. */
+export const CONDITION_EXPLANATIONS: Record<QuoteCondition, string> = {
+  moderate: "Regularly maintained home (for example, cleaned bi-weekly) with everyday dust and no heavy buildup.",
+  heavy: "Noticeable grease, dirt, or moderate buildup that needs extra scrubbing.",
+  extensive: "Heavy buildup requiring extra time and deep attention.",
+};
+
+export const CONDITION_WALKTHROUGH_NOTE =
+  "Our cleaning team will verify your home's condition during the initial walkthrough. If additional cleaning is required, any price adjustment will be discussed with you before work begins.";
+
+const CONDITION_LABELS: Record<QuoteCondition, string> = {
+  moderate: "Moderate",
+  heavy: "Heavy",
+  extensive: "Extensive",
+};
+
+/** Standard offers Moderate/Heavy; Deep and Move-In/Out also offer Extensive. Light is no longer offered. */
+export function conditionOptionsForCleaningType(cleaningType: CleaningType): QuoteCondition[] {
+  return cleaningType === "standard" ? ["moderate", "heavy"] : ["moderate", "heavy", "extensive"];
+}
 
 function OptionPills<T extends string | number>({
   options,
@@ -102,14 +118,32 @@ export default function StepOneCleaning({
   showErrors,
   nowIso,
 }: StepOneCleaningProps) {
-  const errors = validateStepOne(formState.zip);
+  const errors = validateStepOne(formState.zip, formState.squareFeet);
+  // Which condition's explanation pop-up is open. Moderate is preselected
+  // without opening anything, so this starts null.
+  const [openInfo, setOpenInfo] = useState<QuoteCondition | null>(null);
+  const infoId = useId();
 
   useEffect(() => {
-    if (showErrors && errors.zip) {
+    if (!showErrors) return;
+    if (errors.squareFeet) {
+      document.getElementById("wizard-sqft")?.focus();
+    } else if (errors.zip) {
       document.getElementById("wizard-zip")?.focus();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showErrors]);
+
+  useEffect(() => {
+    if (!openInfo) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenInfo(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openInfo]);
+
+  const conditionOptions = conditionOptionsForCleaningType(formState.cleaningType);
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -143,7 +177,10 @@ export default function StepOneCleaning({
                   key={option.id}
                   type="button"
                   aria-pressed={isSelected}
-                  onClick={() => onFieldChange("cleaningType", option.id)}
+                  onClick={() => {
+                    setOpenInfo(null);
+                    onFieldChange("cleaningType", option.id);
+                  }}
                   className={`rounded-2xl border px-4 py-3 text-left transition-colors ${
                     isSelected
                       ? "border-secondary bg-secondary/10"
@@ -203,45 +240,99 @@ export default function StepOneCleaning({
           </div>
           <div>
             <label htmlFor="wizard-sqft" className="mb-2.5 block text-sm font-medium text-foreground">
-              Approx. home size
+              Approx. home size <span className="text-red-600" aria-hidden="true">*</span>
             </label>
             <input
               id="wizard-sqft"
               name="square-footage"
               type="text"
               inputMode="numeric"
+              required
               placeholder="e.g. 1,200 sq. ft."
               value={formState.squareFeet}
               onChange={(event) => onFieldChange("squareFeet", event.target.value.replace(/[^\d]/g, ""))}
+              aria-invalid={showErrors && Boolean(errors.squareFeet) ? true : undefined}
+              aria-describedby={showErrors && errors.squareFeet ? "wizard-sqft-error" : undefined}
               className="w-full rounded-xl border border-border bg-white px-4 py-3 text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
-            <p className="mt-1.5 text-xs text-muted">Optional — helps improve estimate accuracy</p>
+            {showErrors && errors.squareFeet ? (
+              <p id="wizard-sqft-error" role="alert" className="mt-1.5 text-sm text-red-600">
+                {errors.squareFeet}
+              </p>
+            ) : (
+              <p className="mt-1.5 text-xs text-muted">Required — helps us price your estimate accurately</p>
+            )}
           </div>
         </div>
 
         <div>
           <p className="mb-2.5 text-sm font-medium text-foreground">Condition</p>
-          <div role="group" aria-label="Condition" className="grid gap-2.5 sm:grid-cols-2">
-            {CONDITION_OPTIONS.map((option) => {
-              const isSelected = option.id === formState.condition;
+          <div role="group" aria-label="Condition" className="grid gap-2.5 sm:grid-cols-3">
+            {conditionOptions.map((id) => {
+              const isSelected = id === formState.condition;
+              const isOpen = openInfo === id;
               return (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => onFieldChange("condition", option.id)}
-                  className={`rounded-2xl border px-4 py-3 text-left transition-colors ${
+                <div
+                  key={id}
+                  className={`flex items-stretch rounded-2xl border transition-colors ${
                     isSelected
                       ? "border-secondary bg-secondary/10"
                       : "border-border bg-white hover:border-secondary/50"
                   }`}
                 >
-                  <p className="text-sm font-semibold text-foreground">{option.label}</p>
-                  <p className="mt-0.5 text-xs text-muted">{option.helper}</p>
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      onFieldChange("condition", id);
+                      setOpenInfo(id);
+                    }}
+                    className="min-h-12 flex-1 rounded-l-2xl px-4 py-3 text-left text-sm font-semibold text-foreground"
+                  >
+                    {CONDITION_LABELS[id]}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`What does ${CONDITION_LABELS[id]} mean?`}
+                    aria-expanded={isOpen}
+                    aria-controls={isOpen ? `${infoId}-${id}` : undefined}
+                    onClick={() => setOpenInfo(isOpen ? null : id)}
+                    className="flex min-h-12 min-w-11 items-center justify-center rounded-r-2xl pr-2 text-muted hover:text-foreground"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-current text-xs font-semibold italic"
+                    >
+                      i
+                    </span>
+                  </button>
+                </div>
               );
             })}
           </div>
+
+          {openInfo && conditionOptions.includes(openInfo) && (
+            <div
+              id={`${infoId}-${openInfo}`}
+              role="note"
+              className="mt-3 flex items-start gap-3 rounded-xl border border-secondary/40 bg-secondary/10 px-4 py-3"
+            >
+              <p className="flex-1 text-sm text-foreground">
+                <span className="font-semibold">{CONDITION_LABELS[openInfo]}: </span>
+                {CONDITION_EXPLANATIONS[openInfo]}
+              </p>
+              <button
+                type="button"
+                aria-label="Close explanation"
+                onClick={() => setOpenInfo(null)}
+                className="-mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg leading-none text-muted hover:text-foreground"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          <p className="mt-3 text-xs leading-relaxed text-muted">{CONDITION_WALKTHROUGH_NOTE}</p>
         </div>
 
         <div>

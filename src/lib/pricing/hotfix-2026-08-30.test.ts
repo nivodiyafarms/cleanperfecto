@@ -191,13 +191,20 @@ describe("Move-In/Move-Out Complete package upgrade", () => {
     const widenedSquareFootageConfig = [
       { sizeTier: "4br_plus" as const, includedSqFt: 3000, additionalBandSqFt: 500, multiplierPerBand: 0.05, maxConfiguredSqFt: 10000 },
     ];
-    const overridesWithWiderSqft = { ...TEST_OVERRIDES, squareFootageConfig: widenedSquareFootageConfig };
+    // The automatic-quote ceiling is now a flat 4,500 sq ft, so the
+    // Complete-upgrade-specific gap is isolated by narrowing the Complete
+    // upgrade table instead of widening a square-footage ceiling.
+    const overridesWithWiderSqft = {
+      ...TEST_OVERRIDES,
+      squareFootageConfig: widenedSquareFootageConfig,
+      moveCompleteUpgradeConfig: [{ maxSqFt: 4000, amount: 100 }],
+    };
     const result = calculateEstimate(
-      baseInput({ cleaningType: "move", sizeTier: "4br_plus", movePackageLevel: "complete", squareFeet: 4501 }),
+      baseInput({ cleaningType: "move", sizeTier: "4br_plus", movePackageLevel: "complete", squareFeet: 4200 }),
       overridesWithWiderSqft
     );
     const basic = calculateEstimate(
-      baseInput({ cleaningType: "move", sizeTier: "4br_plus", movePackageLevel: "basic", squareFeet: 4501 }),
+      baseInput({ cleaningType: "move", sizeTier: "4br_plus", movePackageLevel: "basic", squareFeet: 4200 }),
       overridesWithWiderSqft
     );
     expect(result.moveCompleteUpgradeConfigured).toBe(false);

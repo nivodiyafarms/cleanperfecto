@@ -4,26 +4,26 @@ import { isStepOneValid, isStepTwoValid, validateStepOne, validateStepTwo } from
 
 describe("validateStepOne", () => {
   it("accepts a valid 5-digit ZIP", () => {
-    expect(validateStepOne("75056")).toEqual({});
-    expect(isStepOneValid("75056")).toBe(true);
+    expect(validateStepOne("75056", "1500")).toEqual({});
+    expect(isStepOneValid("75056", "1500")).toBe(true);
   });
 
   it("accepts a ZIP+4", () => {
-    expect(validateStepOne("75056-1234")).toEqual({});
+    expect(validateStepOne("75056-1234", "1500")).toEqual({});
   });
 
   it("rejects an empty ZIP", () => {
-    expect(validateStepOne("")).toHaveProperty("zip");
-    expect(isStepOneValid("")).toBe(false);
+    expect(validateStepOne("", "1500")).toHaveProperty("zip");
+    expect(isStepOneValid("", "1500")).toBe(false);
   });
 
   it("rejects a malformed ZIP", () => {
-    expect(validateStepOne("abc")).toHaveProperty("zip");
-    expect(validateStepOne("123")).toHaveProperty("zip");
+    expect(validateStepOne("abc", "1500")).toHaveProperty("zip");
+    expect(validateStepOne("123", "1500")).toHaveProperty("zip");
   });
 
   it("tolerates surrounding whitespace", () => {
-    expect(validateStepOne("  75056  ")).toEqual({});
+    expect(validateStepOne("  75056  ", "1500")).toEqual({});
   });
 });
 

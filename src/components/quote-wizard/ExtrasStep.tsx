@@ -4,6 +4,19 @@ import CustomizeSection from "./CustomizeSection";
 import { hasAnyExtras } from "./extras-selection";
 import type { AddOnSelection } from "./map-form-to-raw-input";
 import type { WizardFormState } from "./wizard-types";
+import LayoutNoteField from "./LayoutNoteField";
+import { needsLayoutNote } from "@/lib/pricing/layout-note";
+
+/** True when Step 1's home trips the unusual bathroom-ratio or square-footage guardrail. */
+export function extrasStepNeedsLayoutNote(formState: WizardFormState): boolean {
+  const sqft = Number(formState.squareFeet.trim());
+  return needsLayoutNote({
+    bedrooms: formState.bedrooms,
+    fullBathrooms: formState.fullBathrooms,
+    halfBathrooms: formState.halfBathrooms,
+    squareFeet: formState.squareFeet.trim() !== "" && Number.isFinite(sqft) ? sqft : undefined,
+  });
+}
 
 interface ExtrasStepProps {
   formState: WizardFormState;
@@ -19,6 +32,9 @@ interface ExtrasStepProps {
   onBack: () => void;
   /** Submits the quote with the current Step 3 selection (empty when nothing is selected). */
   onGetQuote: () => void;
+  /** Optional layout note (unusual bathroom/square-footage layouts) — saved with the quote request. */
+  layoutNote?: string;
+  onLayoutNoteChange?: (note: string) => void;
 }
 
 /** Label of the single Step 3 primary button. */
@@ -39,6 +55,8 @@ export default function ExtrasStep({
   validationErrors,
   onBack,
   onGetQuote,
+  layoutNote = "",
+  onLayoutNoteChange,
 }: ExtrasStepProps) {
   const primaryLabel = extrasStepPrimaryLabel(selection, editing);
   return (
@@ -56,6 +74,15 @@ export default function ExtrasStep({
             </ul>
           )}
         </div>
+      )}
+
+      {!editing && onLayoutNoteChange && extrasStepNeedsLayoutNote(formState) && (
+        <LayoutNoteField
+          id="wizard-layout-note"
+          value={layoutNote}
+          onChange={onLayoutNoteChange}
+          disabled={submitting}
+        />
       )}
 
       <div className="mt-2">

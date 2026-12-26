@@ -20,7 +20,15 @@ import {
   type SpecialRoomConfig,
 } from "./room-adjustments";
 import {
-  getSquareFootageMultiplier,
+  AUTO_QUOTE_MAX_BATHROOMS,
+  AUTO_QUOTE_MAX_BEDROOMS,
+  AUTO_QUOTE_MAX_SQFT,
+  getSquareFootageSurcharge,
+  MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS,
+  maxAutoQuoteBathroomsForBedrooms,
+  MAX_SQFT_SURCHARGE,
+  resolveBathroomCount,
+  resolveBedroomCount,
   resolveDefaultSquareFeet,
   SQUARE_FOOTAGE_CONFIG,
   type SquareFootageBand,
@@ -188,20 +196,60 @@ export function calculateEstimate(
 
   const squareFootageConfig = overrides.squareFootageConfig ?? SQUARE_FOOTAGE_CONFIG;
 
-  let squareFootageMultiplier = 1;
+  // The old percentage square-footage multiplier is retired for new
+  // calculations (always 1.00) — replaced by the fixed-dollar surcharge
+  // below, so square footage is never charged twice. The field is kept so
+  // saved snapshots and downstream readers keep their shape.
+  const squareFootageMultiplier = 1;
   let squareFootageConfigured = true;
+  let squareFootageSurcharge = 0;
+  const bedrooms = resolveBedroomCount(input.sizeTier, input.rooms);
+
   if (input.squareFeet !== undefined) {
-    const sqftResult = getSquareFootageMultiplier(input.sizeTier, input.squareFeet, squareFootageConfig);
-    if (sqftResult.configured) {
-      squareFootageMultiplier = sqftResult.multiplier;
-    } else {
+    if (!squareFootageConfig.some((entry) => entry.sizeTier === input.sizeTier)) {
       squareFootageConfigured = false;
-      manualReviewReasons.push(sqftResult.reason);
+      manualReviewReasons.push("SQUARE_FOOTAGE_NOT_CONFIGURED");
+    } else if (input.squareFeet > AUTO_QUOTE_MAX_SQFT) {
+      squareFootageConfigured = false;
+      manualReviewReasons.push("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");
+    } else {
+      squareFootageSurcharge = getSquareFootageSurcharge(input.cleaningType, bedrooms, input.squareFeet);
+      if (squareFootageSurcharge > MAX_SQFT_SURCHARGE[input.cleaningType] + 1e-9) {
+        squareFootageConfigured = false;
+        manualReviewReasons.push("SQUARE_FOOTAGE_SURCHARGE_ABOVE_LIMIT");
+      }
     }
   }
 
+  // Automatic-quote limits: larger homes route to a custom quote / manual
+  // review rather than being silently capped.
+  if (bedrooms > AUTO_QUOTE_MAX_BEDROOMS) {
+    manualReviewReasons.push("BEDROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+  }
+  const bathrooms = resolveBathroomCount(input.sizeTier, input.rooms);
+  if (bathrooms > AUTO_QUOTE_MAX_BATHROOMS + 1e-9) {
+    manualReviewReasons.push("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+  } else if (
+    bedrooms <= AUTO_QUOTE_MAX_BEDROOMS &&
+    bathrooms > maxAutoQuoteBathroomsForBedrooms(bedrooms) + 1e-9
+  ) {
+    // Unrealistic bedroom/bathroom combination (e.g. 1 bedroom with 3.5 baths).
+    manualReviewReasons.push("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
+  }
+  const maxSqftForBedrooms = MAX_AUTO_QUOTE_SQFT_BY_BEDROOMS[Math.max(0, Math.floor(bedrooms))];
+  if (
+    input.squareFeet !== undefined &&
+    maxSqftForBedrooms !== undefined &&
+    input.squareFeet > maxSqftForBedrooms &&
+    !manualReviewReasons.includes("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT")
+  ) {
+    // Unrealistic bedroom/size combination (e.g. 1 bedroom with 2,900 sq ft).
+    squareFootageConfigured = false;
+    manualReviewReasons.push("SQUARE_FOOTAGE_BEYOND_CONFIGURED_LIMIT");
+  }
+
   const cleaningSubtotal =
-    (basePrice + roomAdjustments + specialRoomChargesTotal) * squareFootageMultiplier * conditionMultiplier;
+    (basePrice + roomAdjustments + specialRoomChargesTotal + squareFootageSurcharge) * conditionMultiplier;
 
   // Locked percent (booking revised-estimate path) wins over the live asOf
   // lookup so checkout never fabricates a canonical mid-phase date just to
@@ -493,7 +541,12 @@ export function calculateEstimate(
   // A required configuration input is missing — this can never be presented
   // as a complete, final instant quote (owner message 2026-08-12, items 2-5).
   const hasBlockingConfigurationGap =
-    !travelConfigured || !suppliesEquipmentConfigured || !squareFootageConfigured || !roomAdjustmentConfigured;
+    !travelConfigured ||
+    !suppliesEquipmentConfigured ||
+    !squareFootageConfigured ||
+    !roomAdjustmentConfigured ||
+    manualReviewReasons.includes("BEDROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT") ||
+    manualReviewReasons.includes("BATHROOMS_ABOVE_AUTOMATIC_QUOTE_LIMIT");
 
   const base = {
     pricingVersion: PRICING_VERSION,

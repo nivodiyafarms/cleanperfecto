@@ -52,7 +52,7 @@ export const DEFAULT_WIZARD_FORM_STATE: WizardFormState = {
   fullBathrooms: 1,
   halfBathrooms: 0,
   squareFeet: "",
-  condition: "light",
+  condition: "moderate",
   zip: "",
   moveDirection: "move_out",
 

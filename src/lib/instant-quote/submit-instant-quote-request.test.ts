@@ -104,7 +104,7 @@ function rawInput(overrides: Partial<InstantQuoteRawInput> = {}): InstantQuoteRa
   return {
     propertyType: "home",
     cleaningType: "standard",
-    condition: "light",
+    condition: "moderate",
     rooms: { bedrooms: 1, fullBathrooms: 1, halfBathrooms: 0 },
     frequency: "one_time",
     isPrepaidPackage: false,
