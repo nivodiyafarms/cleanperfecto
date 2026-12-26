@@ -342,7 +342,7 @@ function ReferenceReviewCard({ review }: { review: PublicFeaturedReview }) {
   return (
     <li className="flex w-[86%] max-w-full min-w-[86%] shrink-0 snap-start flex-col rounded-[14px] bg-background-alt p-5 sm:w-[calc(50%-0.5rem)] sm:min-w-[calc(50%-0.5rem)] sm:p-6">
       <div className="flex items-center gap-2">
-        <Stars rating={review.starRating} />
+        <span aria-label={`${review.starRating} out of 5 stars`} role="img" className="tracking-[0.08em] text-[#d4af37]">{"★".repeat(review.starRating)}{"☆".repeat(5 - review.starRating)}</span>
       </div>
       {text && (
         <p className="mt-3 flex-1 break-words text-[15px] leading-relaxed text-foreground">
