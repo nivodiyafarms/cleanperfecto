@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { SITE_CONTACT } from "@/lib/site-contact";
+import HeroOfferBadge from "./HeroOfferBadge";
 
 function CheckCircleIcon() {
   return (
@@ -81,6 +82,9 @@ export default function Hero() {
               }}
             />
           </div>
+
+          {/* Small active first-cleaning offer badge on the hero photo */}
+          <HeroOfferBadge />
 
           {/* Hero copy */}
           <div className="relative z-10 px-5 pt-2 pb-6 sm:px-8 sm:pt-4 sm:pb-8 md:flex md:min-h-[470px] md:flex-col md:justify-center md:px-10 md:py-14 lg:min-h-[500px] lg:px-12 lg:py-16">

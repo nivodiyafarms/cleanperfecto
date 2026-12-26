@@ -99,3 +99,24 @@ describe("offer popup placement", () => {
     expect(banner.slice(0, banner.indexOf("</Link>"))).toContain("href={quoteHref}");
   });
 });
+
+describe("HeroOfferBadge", () => {
+  it("shows a small up-to offer badge linking to /quote while an offer is active", async () => {
+    const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
+    const html = renderToStaticMarkup(
+      createElement(HeroOfferBadge, { nowIso: "2026-12-26T23:00:00.000Z" })
+    );
+    expect(html).toContain("Up to 20% off");
+    expect(html).toContain("your first cleaning");
+    expect(html).toContain('href="/quote"');
+    expect(readFileSync("src/components/hero/Hero.tsx", "utf8")).toContain("<HeroOfferBadge />");
+  });
+
+  it("renders nothing after the offer ends", async () => {
+    const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
+    const html = renderToStaticMarkup(
+      createElement(HeroOfferBadge, { nowIso: "2027-01-01T06:00:00.000Z" })
+    );
+    expect(html).toBe("");
+  });
+});
