@@ -5,7 +5,6 @@ import { notFound } from "next/navigation";
 import SiteNav from "@/components/nav/SiteNav";
 import SiteFooter from "@/components/footer/SiteFooter";
 import StickyMobileCTA from "@/components/StickyMobileCTA";
-import FirstCleaningOfferBadge from "@/components/hero/FirstCleaningOfferBadge";
 import RealResultsSection from "@/components/sections/RealResultsSection";
 import GoogleReviewsSection from "@/components/sections/GoogleReviewsSection";
 import LocationFaqAccordion from "@/components/locations/LocationFaqAccordion";
@@ -15,6 +14,8 @@ import {
   getPublishedLocationBySlug,
   getPublishedLocations,
 } from "@/lib/locations/locations";
+import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
+import { REWARDS_PAGE_HREF } from "@/lib/referrals/copy";
 import { canonicalUrl, getRobotsMetadata } from "@/lib/seo/site-url";
 import { buildLocationPageJsonLd } from "@/lib/seo/structured-data";
 import { SITE_CONTACT } from "@/lib/site-contact";
@@ -72,31 +73,35 @@ export async function generateMetadata({
 
 function CheckCircleIcon() {
   return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5 shrink-0 text-primary">
-      <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.5" />
-      <path
-        d="m6.75 10.25 2.15 2.15 4.35-4.5"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <span
+      aria-hidden="true"
+      className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-background-alt text-secondary"
+    >
+      <svg viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+        <path
+          d="m5.5 10.25 2.75 2.75 6.25-6.25"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
   );
 }
 
 const TRUST_PILLARS = [
   {
-    title: "24-Hour Make-It-Right Promise",
-    detail: "If anything in your agreed scope is missed, tell us within 24 hours and we return to fix it.",
+    title: "24-hour Make-It-Right Promise",
+    detail: "For missed areas in agreed scope",
   },
   {
-    title: "Supplies Always Included",
-    detail: "Standard cleaning supplies and equipment are built into the quote range you see.",
+    title: "Clear pricing",
+    detail: "Final rate confirmed in advance",
   },
   {
-    title: "Clear Upfront Quote Range",
-    detail: "Honest pricing tailored to your home, with your final rate confirmed before service.",
+    title: "Flexible service",
+    detail: "One-time or recurring visits",
   },
 ] as const;
 
@@ -134,7 +139,7 @@ export default async function CityLocationPage({
   const publishedNearby = nearbyLocations.filter((loc) => loc.published);
   const otherNearby = nearbyLocations.filter((loc) => !loc.published);
   const jsonLd = buildLocationPageJsonLd(location);
-  const nowIso = new Date().toISOString();
+  const activeOffer = getActiveFirstCleaningOffer(new Date());
 
   return (
     <>
@@ -144,88 +149,121 @@ export default async function CityLocationPage({
       />
       <SiteNav />
 
-      <main className="flex-1 bg-background pt-18 sm:pt-20">
-        {/* 1. MOBILE-FIRST HERO — compact above-the-fold at 375x667 & 390x844 */}
-        <section className="relative overflow-hidden bg-foreground px-4 pt-6 pb-8 text-white sm:px-6 sm:pt-10 sm:pb-12 lg:px-8 lg:pt-14 lg:pb-16">
-          <div className="mx-auto grid max-w-6xl items-center gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-12">
-            <div className="min-w-0">
-              <nav aria-label="Breadcrumb" className="text-xs text-white/75 sm:text-sm">
-                <ol className="flex flex-wrap items-center gap-1.5">
-                  <li>
-                    <Link href="/" className="inline-flex min-h-11 items-center hover:text-white">
-                      Home
-                    </Link>
-                  </li>
-                  <li aria-hidden="true">/</li>
-                  <li>
-                    <Link href="/locations" className="inline-flex min-h-11 items-center hover:text-white">
-                      Locations
-                    </Link>
-                  </li>
-                  <li aria-hidden="true">/</li>
-                  <li aria-current="page" className="font-medium text-white">
-                    {location.name}, {location.state}
-                  </li>
-                </ol>
-              </nav>
+      <main className="flex-1 bg-background pt-20 sm:pt-24">
+        {/* 1. BRIGHT, AIRY LIGHT-WASH HERO — compact above-the-fold on mobile (375x667 & 390x844) */}
+        <section className="px-4 pt-2 pb-4 sm:px-6 sm:pt-4 lg:px-8">
+          <div className="mx-auto max-w-6xl">
+            <nav aria-label="Breadcrumb" className="text-xs text-muted sm:text-sm">
+              <ol className="flex flex-wrap items-center gap-1.5">
+                <li>
+                  <Link href="/" className="inline-flex min-h-11 items-center underline-offset-4 hover:text-foreground hover:underline">
+                    Home
+                  </Link>
+                </li>
+                <li aria-hidden="true">/</li>
+                <li>
+                  <Link href="/locations" className="inline-flex min-h-11 items-center underline-offset-4 hover:text-foreground hover:underline">
+                    Locations
+                  </Link>
+                </li>
+                <li aria-hidden="true">/</li>
+                <li aria-current="page" className="font-medium text-foreground">
+                  {location.name}, {location.state}
+                </li>
+              </ol>
+            </nav>
 
-              <h1 className="mt-1 break-words text-3xl font-semibold tracking-tight text-balance text-white sm:text-4xl lg:text-5xl">
-                {location.heroHeadline}
-              </h1>
-
-              <p className="mt-3 max-w-xl text-base leading-relaxed text-white/85 sm:mt-4 sm:text-lg">
-                {location.heroSubheadline}
-              </p>
-
-              <div className="mt-4">
-                <FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />
+            <div className="relative mt-1 overflow-hidden rounded-2xl border border-border bg-background-alt sm:rounded-3xl">
+              {/* Desktop right-side photo fading smoothly into the light-wash left panel */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 hidden w-[58%] md:block">
+                <Image
+                  src="/images/cleanperfecto-hero-poster.webp"
+                  alt=""
+                  fill
+                  priority
+                  sizes="(min-width: 768px) 58vw, 100vw"
+                  className="object-cover object-center"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-background-alt via-background-alt/90 to-transparent" />
               </div>
 
-              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <Link
-                  href={quoteHref}
-                  className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-7 py-3 text-base font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
-                >
-                  Get My Cleaning Quote
-                </Link>
-                <a
-                  href={SITE_CONTACT.phoneHref}
-                  className="inline-flex min-h-12 w-full items-center justify-center rounded-full border border-white/35 px-6 py-3 text-base font-medium text-white transition-colors hover:border-white hover:bg-white/10 sm:w-auto"
-                >
-                  Call or Text Us
-                </a>
-              </div>
+              <div className="relative z-10 max-w-xl p-5 sm:p-8 lg:max-w-2xl lg:px-12 lg:py-14">
+                {activeOffer && (
+                  <p className="mb-3 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-primary/40 bg-background/90 px-3.5 py-1.5 text-xs font-medium text-foreground sm:text-sm">
+                    <span>Get {activeOffer.percent}% off your first cleaning</span>
+                    <Link
+                      href={REWARDS_PAGE_HREF}
+                      className="font-semibold text-secondary underline underline-offset-2 hover:text-foreground"
+                    >
+                      See offer
+                    </Link>
+                  </p>
+                )}
 
-              <p className="mt-3 text-xs text-white/75 sm:text-sm">
-                Enter your {location.name} ZIP in Step 1 for an exact estimate range. Supplies always included.
-              </p>
-            </div>
+                <h1 className="break-words text-3xl font-semibold tracking-tight text-balance text-foreground sm:text-4xl lg:text-5xl">
+                  House cleaning in {location.name}, {location.state}
+                </h1>
 
-            <div className="relative hidden overflow-hidden rounded-2xl border border-white/15 lg:block">
-              <Image
-                src="/images/cleanperfecto-hero-poster.webp"
-                alt={`Clean living space cleaned by CleanPerfecto in ${location.name}, TX`}
-                width={1200}
-                height={900}
-                priority
-                className="h-auto w-full object-cover"
-              />
-            </div>
-          </div>
-        </section>
+                <p className="mt-3 max-w-lg text-base leading-relaxed text-muted sm:mt-4 sm:text-lg">
+                  {location.heroSubheadline}
+                </p>
 
-        {/* 2. TRUST BAR */}
-        <section aria-label="Service guarantees" className="border-b border-border bg-background-alt px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
-            {TRUST_PILLARS.map((pillar) => (
-              <div key={pillar.title} className="flex items-start gap-3">
-                <CheckCircleIcon />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-foreground">{pillar.title}</p>
-                  <p className="mt-0.5 text-sm leading-relaxed text-muted">{pillar.detail}</p>
+                <div className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:items-center sm:gap-3">
+                  <Link
+                    href={quoteHref}
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-6 py-3 text-base font-semibold text-foreground transition-colors hover:bg-secondary sm:w-auto"
+                  >
+                    Get my cleaning quote
+                  </Link>
+                  <a
+                    href={SITE_CONTACT.phoneHref}
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-border bg-background px-6 py-3 text-base font-semibold text-foreground transition-colors hover:border-primary sm:w-auto"
+                  >
+                    Call or text us
+                  </a>
+                </div>
+
+                <p className="mt-3 text-xs text-muted sm:text-sm">
+                  Personalized pricing. Scope confirmed before service.
+                </p>
+
+                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+                  <span aria-label="5 out of 5 stars" className="tracking-tight text-amber-500">
+                    ★★★★★
+                  </span>
+                  <a
+                    href="#reviews"
+                    className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4 transition-colors hover:text-secondary"
+                  >
+                    5.0 on Google
+                  </a>
+                  <span className="text-muted">Reviews across DFW</span>
                 </div>
               </div>
-            ))}
+            </div>
+
+            {/* 2. CRISP 3-ITEM CHECKMARK TRUST STRIP */}
+            <div
+              aria-label="Service guarantees"
+              className="mt-4 grid grid-cols-1 divide-y divide-border border-b border-border pb-4 md:mt-6 md:grid-cols-3 md:divide-x md:divide-y-0 md:pb-6"
+            >
+              {TRUST_PILLARS.map((pillar, index) => (
+                <div
+                  key={pillar.title}
+                  className={`flex items-start gap-3 py-3 md:py-1 ${
+                    index === 0 ? "md:pr-6" : index === 1 ? "md:px-6" : "md:pl-6"
+                  }`}
+                >
+                  <CheckCircleIcon />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground">{pillar.title}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-muted sm:text-sm">
+                      {pillar.detail}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -233,7 +271,7 @@ export default async function CityLocationPage({
         <section
           id="services"
           aria-labelledby="city-services-heading"
-          className="px-4 py-10 sm:px-6 sm:py-14 lg:px-8 lg:py-16"
+          className="px-4 py-8 sm:px-6 sm:py-12 lg:px-8 lg:py-16"
         >
           <div className="mx-auto max-w-6xl">
             <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-12">
@@ -320,7 +358,9 @@ export default async function CityLocationPage({
         <RealResultsSection />
 
         {/* 6. LIVE SYNCED GOOGLE REVIEWS */}
-        <GoogleReviewsSection />
+        <div id="reviews" className="scroll-mt-24">
+          <GoogleReviewsSection />
+        </div>
 
         {/* 7. HOW IT WORKS + TRANSPARENT PRICING */}
         <section
