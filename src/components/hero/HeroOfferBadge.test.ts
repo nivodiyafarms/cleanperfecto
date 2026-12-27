@@ -30,9 +30,15 @@ describe("HeroOfferBadge", () => {
     expect(html).toContain("0d 00h 00m 01s remaining");
   });
 
-  it("renders nothing at and after expiration", () => {
-    expect(render("2027-01-01T06:00:00.000Z")).toBe("");
-    expect(render("2027-01-02T12:00:00.000Z")).toBe("");
+  it("switches to the 15% New Year offer at and after the December expiration, with no end date or countdown", () => {
+    for (const nowIso of ["2027-01-01T06:00:00.000Z", "2027-01-02T12:00:00.000Z"]) {
+      const html = render(nowIso);
+      expect(html).toContain("up to 15%");
+      expect(html).toContain("Limited-time offer");
+      expect(html).not.toContain("Ends ");
+      expect(html).not.toContain("remaining");
+      expect(html).not.toContain("hero-offer-countdown");
+    }
   });
 
   it("renders identical markup in every browser time zone", () => {

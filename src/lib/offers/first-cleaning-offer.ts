@@ -83,12 +83,30 @@ export const OFFER_SWITCH_AT = zonedTimeToUtc(2026, 12, 1, 0, 0, 0, 0, OFFER_TIM
 
 /**
  * January 1, 2027, 00:00:00.000 AM America/Chicago — exclusive end of the
- * December 20% first-cleaning offer. At/after this instant there is no
- * first-cleaning offer (recurring savings are unchanged).
+ * December 20% first-cleaning offer. This is also the instant the New Year
+ * 15% first-cleaning offer starts. Keep this as the December end — do not
+ * move it to turn the New Year offer off.
  */
 export const OFFER_ENDS_AT = zonedTimeToUtc(2027, 1, 1, 0, 0, 0, 0, OFFER_TIMEZONE);
 
-export type FirstCleaningOfferType = "launch" | "standard" | "december";
+/** January 1, 2027, 00:00:00.000 AM America/Chicago — start of the New Year 15% offer. Same instant as the December end. */
+export const NEW_YEAR_OFFER_STARTS_AT = OFFER_ENDS_AT;
+
+/** New Year 2027 first-cleaning discount for new customers. */
+export const NEW_YEAR_OFFER_PERCENT = 15;
+
+/**
+ * Optional exclusive end of the New Year 15% offer.
+ * `null` means the offer has no scheduled end and stays active until it is
+ * turned off. To turn it off later, set this to the Central Time instant it
+ * should stop (for example `zonedTimeToUtc(2027, 3, 1, 0, 0, 0, 0, OFFER_TIMEZONE)`
+ * for March 1, 2027, 12:00 AM CT) in a small Preview change, then release it.
+ * This end is never shown to customers: the New Year offer has no end date
+ * and no countdown.
+ */
+export const NEW_YEAR_OFFER_ENDS_AT: Date | null = null;
+
+export type FirstCleaningOfferType = "launch" | "standard" | "december" | "newyear";
 
 /** Which service types are eligible for the first-cleaning discount. */
 export type EligibleServices = "all";
@@ -98,8 +116,11 @@ export interface ActiveFirstCleaningOffer {
   offerType: FirstCleaningOfferType;
   isLaunchActive: boolean;
   showCountdown: boolean;
-  /** ISO instant the offer expires at (countdown target). */
-  expiresAt: string;
+  /**
+   * ISO instant the offer expires at (countdown target), or null when the
+   * offer has no customer-facing end date (New Year offer).
+   */
+  expiresAt: string | null;
   offerVersion: string;
   /**
    * Which cleaning types are eligible for the first-cleaning discount.
@@ -128,6 +149,16 @@ const STANDARD_OFFER: ActiveFirstCleaningOffer = {
   eligibleServices: "all",
 };
 
+const NEW_YEAR_OFFER: ActiveFirstCleaningOffer = {
+  percent: NEW_YEAR_OFFER_PERCENT,
+  offerType: "newyear",
+  isLaunchActive: false,
+  showCountdown: false,
+  expiresAt: null,
+  offerVersion: "first-cleaning-newyear-2027-01",
+  eligibleServices: "all",
+};
+
 const DECEMBER_OFFER: ActiveFirstCleaningOffer = {
   percent: DECEMBER_OFFER_PERCENT,
   offerType: "december",
@@ -138,12 +169,36 @@ const DECEMBER_OFFER: ActiveFirstCleaningOffer = {
   eligibleServices: "all",
 };
 
+export interface FirstCleaningOfferOptions {
+  /**
+   * Test-only override of NEW_YEAR_OFFER_ENDS_AT, so tests can simulate
+   * turning the New Year offer off. Production callers omit it.
+   */
+  newYearEndsAt?: Date | null;
+}
+
+/** True while the New Year 15% offer is active at `now`. */
+export function isNewYearFirstCleaningOfferActive(
+  now: Date,
+  newYearEndsAt: Date | null = NEW_YEAR_OFFER_ENDS_AT
+): boolean {
+  const ms = now.getTime();
+  if (ms < NEW_YEAR_OFFER_STARTS_AT.getTime()) return false;
+  if (newYearEndsAt && ms >= newYearEndsAt.getTime()) return false;
+  return true;
+}
+
 /**
  * Determines the active first-cleaning offer for a given instant.
  * Pure and deterministic — pass a frozen/mocked `now` in tests.
- * Returns null when no first-cleaning offer is active (at/after OFFER_ENDS_AT).
+ * From Jan 1, 2027 00:00 CT the New Year 15% offer is active until
+ * NEW_YEAR_OFFER_ENDS_AT (no end while that is null). Returns null when no
+ * first-cleaning offer is active.
  */
-export function getActiveFirstCleaningOffer(now: Date): ActiveFirstCleaningOffer | null {
+export function getActiveFirstCleaningOffer(
+  now: Date,
+  options: FirstCleaningOfferOptions = {}
+): ActiveFirstCleaningOffer | null {
   if (now.getTime() <= LAUNCH_OFFER_ENDS_AT.getTime()) {
     return LAUNCH_OFFER;
   }
@@ -152,6 +207,10 @@ export function getActiveFirstCleaningOffer(now: Date): ActiveFirstCleaningOffer
   }
   if (now.getTime() < OFFER_ENDS_AT.getTime()) {
     return DECEMBER_OFFER;
+  }
+  const newYearEndsAt = options.newYearEndsAt !== undefined ? options.newYearEndsAt : NEW_YEAR_OFFER_ENDS_AT;
+  if (isNewYearFirstCleaningOfferActive(now, newYearEndsAt)) {
+    return NEW_YEAR_OFFER;
   }
   return null;
 }
@@ -216,6 +275,14 @@ export const DECEMBER_OFFER_SUPPORTING = "Book during December 2026.";
 
 export const DECEMBER_OFFER_QUALIFICATION =
   "New customers. $99 minimum service total. Discount applies to eligible cleaning charges; excludes add-ons.";
+
+export const NEW_YEAR_OFFER_HEADLINE =
+  "New Year offer: save up to 15% on your first cleaning.";
+
+export const NEW_YEAR_OFFER_SUPPORTING = "New Year offer for new customers.";
+
+/** Shown instead of an end date: the New Year offer has no scheduled end. */
+export const NEW_YEAR_OFFER_TIMING_LABEL = "Limited-time offer";
 
 export const DECEMBER_TERMS_BOOKING_WINDOW =
   "For new customers who start an eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot combine with other offers.";

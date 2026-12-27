@@ -6,6 +6,8 @@
 import {
   DECEMBER_OFFER_HEADLINE,
   DECEMBER_OFFER_QUALIFICATION,
+  NEW_YEAR_OFFER_HEADLINE,
+  NEW_YEAR_OFFER_TIMING_LABEL,
   OFFER_TIMEZONE,
   getActiveFirstCleaningOffer,
   type ActiveFirstCleaningOffer,
@@ -54,12 +56,16 @@ export function buildOfferContent(offer: ActiveFirstCleaningOffer): OfferPopupCo
   const headline =
     offer.offerType === "december"
       ? DECEMBER_OFFER_HEADLINE
-      : `Save up to ${offer.percent}% on your first cleaning.`;
+      : offer.offerType === "newyear"
+        ? NEW_YEAR_OFFER_HEADLINE
+        : `Save up to ${offer.percent}% on your first cleaning.`;
+  // No end date for an offer without a scheduled end (New Year offer).
+  const endsLabel = offer.expiresAt ? formatOfferEndsLabel(offer.expiresAt) : NEW_YEAR_OFFER_TIMING_LABEL;
   return {
     offerVersion: offer.offerVersion,
     eyebrow: "Limited-time offer for new customers",
     headline,
-    endsLabel: formatOfferEndsLabel(offer.expiresAt),
+    endsLabel,
     qualification: OFFER_QUALIFICATION_TEXT,
     ctaLabel: "Get My Cleaning Quote",
   };

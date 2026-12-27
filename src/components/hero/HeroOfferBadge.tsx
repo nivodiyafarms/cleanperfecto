@@ -103,7 +103,9 @@ export default function HeroOfferBadge({ nowIso, quoteHref = "/quote" }: HeroOff
   const { offer, asOfMs } = snapshot;
   if (!offer) return null;
 
-  const endsLabel = formatHeroOfferEndsLabel(offer.expiresAt);
+  // Null when the offer has no scheduled end (New Year offer): show only
+  // "Limited-time offer", with no end date and no countdown.
+  const endsLabel = offer.expiresAt ? formatHeroOfferEndsLabel(offer.expiresAt) : null;
   const countdownText =
     offer.showCountdown && offer.expiresAt
       ? formatCountdown(getCountdownParts(new Date(asOfMs), offer.expiresAt))
@@ -133,8 +135,12 @@ export default function HeroOfferBadge({ nowIso, quoteHref = "/quote" }: HeroOff
         <span className="inline-flex items-center gap-x-1.5 max-[359px]:flex-wrap sm:whitespace-nowrap">
           <ClockIcon />
           <span className="font-semibold">Limited-time offer</span>
-          <span aria-hidden="true">·</span>
-          <span>{endsLabel}</span>
+          {endsLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{endsLabel}</span>
+            </>
+          )}
         </span>
         {countdownText && (
           <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">

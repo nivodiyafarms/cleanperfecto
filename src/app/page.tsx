@@ -37,6 +37,17 @@ export const metadata: Metadata = {
     description:
       "CleanPerfecto provides professional house, deep, move-out, and commercial cleaning across the Dallas–Fort Worth (DFW) area. Get your personalized cleaning quote.",
     url: canonicalUrl("/"),
+    type: "website",
+    siteName: "CleanPerfecto",
+    locale: "en_US",
+    images: [
+      {
+        url: "/images/cleanperfecto-hero-poster.webp",
+        width: 1200,
+        height: 630,
+        alt: "CleanPerfecto professional home cleaning across Dallas–Fort Worth",
+      },
+    ],
   },
 };
 

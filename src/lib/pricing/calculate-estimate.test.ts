@@ -277,7 +277,7 @@ describe("first-cleaning offer integration", () => {
     }
   });
 
-  it("applies no first-cleaning offer at/after January 1, 2027 even for an eligible customer", () => {
+  it("applies the 15% New Year first-cleaning offer from January 1, 2027 for an eligible customer", () => {
     const result = calculateEstimate(
       baseInput({
         cleaningType: "deep",
@@ -288,9 +288,9 @@ describe("first-cleaning offer integration", () => {
       }),
       TEST_OVERRIDES
     );
-    expect(result.activeFirstCleaningOfferPercent).toBeNull();
-    expect(result.firstCleaningDiscount).toBe(0);
-    expect(result.discountProgram).toBe("none");
+    expect(result.activeFirstCleaningOfferPercent).toBe(15);
+    expect(result.firstCleaningDiscount).toBeGreaterThan(0);
+    expect(result.discountProgram).toBe("first_cleaning");
   });
 
   it("applies no discount for an ineligible customer even during an active offer window", () => {
@@ -361,11 +361,11 @@ describe("first-cleaning offer integration", () => {
     expect(withSofa.calculatedTotal).toBeCloseTo(withoutSofa.calculatedTotal + 57);
   });
 
-  it("does not reduce sofa by November 25%, December 20%, or when no offer applies in January", () => {
+  it("does not reduce sofa by November 25%, December 20%, or the January 15% New Year offer", () => {
     const cases: Array<{ asOf: Date; percent: number | null }> = [
       { asOf: new Date("2026-11-15T12:00:00-06:00"), percent: 25 },
       { asOf: new Date("2026-12-15T12:00:00-06:00"), percent: 20 },
-      { asOf: new Date("2027-01-15T12:00:00-06:00"), percent: null },
+      { asOf: new Date("2027-01-15T12:00:00-06:00"), percent: 15 },
     ];
     for (const { asOf, percent } of cases) {
       const withoutSofa = calculateEstimate(

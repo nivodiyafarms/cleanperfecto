@@ -7,6 +7,8 @@ import {
   DECEMBER_OFFER_HEADLINE,
   DECEMBER_OFFER_QUALIFICATION,
   DECEMBER_OFFER_SUPPORTING,
+  NEW_YEAR_OFFER_HEADLINE,
+  NEW_YEAR_OFFER_SUPPORTING,
   formatCountdown,
   getActiveFirstCleaningOffer,
   getCountdownParts,
@@ -99,7 +101,9 @@ export default function FirstCleaningOfferBadge({
         {offer && (
           <>
             <p className="text-sm font-semibold leading-snug text-white sm:text-base">
-              Get {offer.percent}% off your first cleaning
+              {offer.offerType === "newyear"
+                ? NEW_YEAR_OFFER_HEADLINE
+                : `Get ${offer.percent}% off your first cleaning`}
             </p>
             {countdownText && (
               <p className="text-xs font-medium tabular-nums text-white/85">
@@ -136,12 +140,16 @@ export default function FirstCleaningOfferBadge({
 
   const isDecember = offer.offerType === "december";
 
+  const isNewYear = offer.offerType === "newyear";
+
   const supportingText =
     offer.offerType === "launch"
       ? LAUNCH_SUPPORTING_TEXT
       : offer.offerType === "standard"
         ? STANDARD_SUPPORTING_TEXT
-        : DECEMBER_OFFER_SUPPORTING;
+        : isNewYear
+          ? NEW_YEAR_OFFER_SUPPORTING
+          : DECEMBER_OFFER_SUPPORTING;
 
   const deadlineLabel =
     offer.offerType === "launch"
@@ -165,7 +173,12 @@ export default function FirstCleaningOfferBadge({
           : "inline-flex flex-col gap-1.5 rounded-2xl border border-primary/40 bg-foreground/50 px-5 py-3 backdrop-blur-sm sm:py-3.5"
       }
     >
-      {isDecember ? (
+      {isNewYear ? (
+        <>
+          <p className="text-sm font-semibold leading-snug text-white sm:text-base">{NEW_YEAR_OFFER_HEADLINE}</p>
+          <p className="text-xs text-primary/95">{supportingText}</p>
+        </>
+      ) : isDecember ? (
         <>
           <p className="text-sm font-semibold leading-snug text-white sm:text-base">{DECEMBER_OFFER_HEADLINE}</p>
           <p className="text-xs text-primary/95">{supportingText}</p>
@@ -191,7 +204,7 @@ export default function FirstCleaningOfferBadge({
         </p>
       )}
 
-      {isDecember ? (
+      {isDecember || isNewYear ? (
         <p className="text-[11px] leading-snug text-white/65">
           {DECEMBER_OFFER_QUALIFICATION}{" "}
           <Link

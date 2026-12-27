@@ -21,10 +21,15 @@ describe("offer popup content", () => {
     expect(content!.qualification).toContain("excludes add-ons");
   });
 
-  it("is still active one minute before Jan 1, 2027 00:00 CT and gone at that instant", () => {
-    expect(getActiveOfferContent(new Date(OFFER_ENDS_AT.getTime() - 60_000))).not.toBeNull();
-    expect(getActiveOfferContent(OFFER_ENDS_AT)).toBeNull();
-    expect(getActiveOfferContent(new Date("2027-01-15T12:00:00.000Z"))).toBeNull();
+  it("shows December one minute before Jan 1, 2027 00:00 CT and the New Year offer at that instant", () => {
+    const before = getActiveOfferContent(new Date(OFFER_ENDS_AT.getTime() - 60_000));
+    expect(before!.headline).toBe("A Christmas gift from us: save up to 20% on your first cleaning.");
+    expect(getActiveOfferContent(OFFER_ENDS_AT)!.headline).toBe(
+      "New Year offer: save up to 15% on your first cleaning."
+    );
+    expect(getActiveOfferContent(new Date("2027-01-15T12:00:00.000Z"))!.offerVersion).toBe(
+      "first-cleaning-newyear-2027-01"
+    );
   });
 
   it("uses a different session key for each offer version so a new offer can show again", () => {
@@ -53,11 +58,13 @@ describe("RewardsOngoingOffer", () => {
     expect(html).toContain('href="/quote"');
   });
 
-  it("renders nothing after the offer ends", () => {
+  it("shows the New Year 15% offer with no end date from Jan 1, 2027", () => {
     const html = renderToStaticMarkup(
       createElement(RewardsOngoingOffer, { nowIso: "2027-01-01T06:00:00.000Z" })
     );
-    expect(html).toBe("");
+    expect(html).toContain("New Year offer: save up to 15% on your first cleaning.");
+    expect(html).toContain("Limited-time offer");
+    expect(html).not.toContain("Ends ");
   });
 });
 
@@ -116,26 +123,28 @@ describe("HeroOfferBadge", () => {
     expect(html).toMatch(/\d+d \d{2}h \d{2}m \d{2}s remaining/);
   });
 
-  it("renders nothing after the offer ends", async () => {
+  it("shows the 15% New Year offer after the December offer ends", async () => {
     const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
     const html = renderToStaticMarkup(
       createElement(HeroOfferBadge, { nowIso: "2027-01-01T06:00:00.000Z" })
     );
-    expect(html).toBe("");
+    expect(html).toContain("up to 15%");
   });
 });
 
-  it("hides the label and its timer at the exact expiry instant", async () => {
+  it("switches from the December label to the New Year label at the exact December end", async () => {
     const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
     const { OFFER_ENDS_AT } = await import("@/lib/offers/first-cleaning-offer");
     const before = renderToStaticMarkup(
       createElement(HeroOfferBadge, { nowIso: new Date(OFFER_ENDS_AT.getTime() - 1000).toISOString() })
     );
     expect(before).toContain("hero-offer-timer");
+    expect(before).toContain("up to 20%");
     const at = renderToStaticMarkup(
       createElement(HeroOfferBadge, { nowIso: OFFER_ENDS_AT.toISOString() })
     );
-    expect(at).toBe("");
+    expect(at).toContain("up to 15%");
+    expect(at).not.toContain("Ends ");
   });
 
   it("formats the end label from the configured deadline", async () => {

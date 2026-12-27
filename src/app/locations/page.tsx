@@ -22,6 +22,17 @@ export const metadata: Metadata = {
     description:
       "Explore all 52 Dallas–Fort Worth (DFW) cities served by CleanPerfecto. Request a personalized cleaning quote in under a minute.",
     url: canonicalUrl("/locations"),
+    type: "website",
+    siteName: "CleanPerfecto",
+    locale: "en_US",
+    images: [
+      {
+        url: "/images/cleanperfecto-hero-poster.webp",
+        width: 1200,
+        height: 630,
+        alt: "CleanPerfecto professional home cleaning across Dallas–Fort Worth",
+      },
+    ],
   },
 };
 
