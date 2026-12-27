@@ -110,7 +110,10 @@ describe("HeroOfferBadge", () => {
     expect(html).toContain("up to 20%");
     expect(html).toContain("on their first cleaning");
     expect(html).toContain('href="/quote"');
-    expect(readFileSync("src/components/hero/Hero.tsx", "utf8")).toContain("<HeroOfferBadge />");
+    expect(readFileSync("src/components/hero/Hero.tsx", "utf8")).toContain("<HeroOfferBadge nowIso=");
+    expect(html).toContain("Limited-time offer");
+    expect(html).toContain("Ends Dec 31, 11:59 PM CT");
+    expect(html).toMatch(/\d+d \d{2}h \d{2}m \d{2}s remaining/);
   });
 
   it("renders nothing after the offer ends", async () => {
@@ -121,3 +124,23 @@ describe("HeroOfferBadge", () => {
     expect(html).toBe("");
   });
 });
+
+  it("hides the label and its timer at the exact expiry instant", async () => {
+    const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
+    const { OFFER_ENDS_AT } = await import("@/lib/offers/first-cleaning-offer");
+    const before = renderToStaticMarkup(
+      createElement(HeroOfferBadge, { nowIso: new Date(OFFER_ENDS_AT.getTime() - 1000).toISOString() })
+    );
+    expect(before).toContain("hero-offer-timer");
+    const at = renderToStaticMarkup(
+      createElement(HeroOfferBadge, { nowIso: OFFER_ENDS_AT.toISOString() })
+    );
+    expect(at).toBe("");
+  });
+
+  it("formats the end label from the configured deadline", async () => {
+    const { formatHeroOfferEndsLabel } = await import("@/components/hero/HeroOfferBadge");
+    const { OFFER_ENDS_AT, OFFER_SWITCH_AT } = await import("@/lib/offers/first-cleaning-offer");
+    expect(formatHeroOfferEndsLabel(OFFER_ENDS_AT.toISOString())).toBe("Ends Dec 31, 11:59 PM CT");
+    expect(formatHeroOfferEndsLabel(OFFER_SWITCH_AT.toISOString())).toBe("Ends Nov 30, 11:59 PM CT");
+  });

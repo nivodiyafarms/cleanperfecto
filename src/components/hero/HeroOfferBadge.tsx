@@ -1,11 +1,47 @@
+"use client";
+
 import Link from "next/link";
-import { getActiveFirstCleaningOffer } from "@/lib/offers/first-cleaning-offer";
+import { useEffect, useState } from "react";
+import {
+  formatCountdown,
+  getActiveFirstCleaningOffer,
+  getCountdownParts,
+  OFFER_TIMEZONE,
+  type ActiveFirstCleaningOffer,
+} from "@/lib/offers/first-cleaning-offer";
 
 interface HeroOfferBadgeProps {
-  /** Optional fixed clock for tests; defaults to the request time. */
+  /**
+   * Server-rendered instant (ISO string) that seeds the first render, so the
+   * server HTML and the first client render match (no hydration mismatch).
+   * Defaults to the current time when omitted (tests).
+   */
   nowIso?: string;
   /** Quote page link (kept for city-aware callers); defaults to "/quote". */
   quoteHref?: string;
+}
+
+interface OfferSnapshot {
+  asOfMs: number;
+  offer: ActiveFirstCleaningOffer | null;
+}
+
+function computeSnapshot(asOfMs: number): OfferSnapshot {
+  return { asOfMs, offer: getActiveFirstCleaningOffer(new Date(asOfMs)) };
+}
+
+/** "Ends Dec 31, 11:59 PM CT" — expiresAt is exclusive, so use the last active minute. */
+export function formatHeroOfferEndsLabel(expiresAt: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: OFFER_TIMEZONE,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(new Date(new Date(expiresAt).getTime() - 60_000));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `Ends ${get("month")} ${get("day")}, ${get("hour")}:${get("minute")} ${get("dayPeriod")} CT`;
 }
 
 function GiftIcon() {
@@ -36,30 +72,79 @@ function ArrowIcon() {
   );
 }
 
+function ClockIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 shrink-0">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
 /**
  * Turquoise rounded first-cleaning offer label shown directly above the
- * homepage headline (approved "option 1" design). Links to the quote page.
- * Renders nothing when no first-cleaning offer is active.
+ * homepage headline (approved "option 1" design), with a compact timing line
+ * showing the end date and the live countdown from the old offer box.
+ * Links to the quote page. Renders nothing when no first-cleaning offer is
+ * active, including when the offer ends while the page is open.
  */
 export default function HeroOfferBadge({ nowIso, quoteHref = "/quote" }: HeroOfferBadgeProps) {
-  const offer = getActiveFirstCleaningOffer(nowIso ? new Date(nowIso) : new Date());
+  const [snapshot, setSnapshot] = useState<OfferSnapshot>(() =>
+    computeSnapshot(nowIso ? new Date(nowIso).getTime() : Date.now())
+  );
+
+  useEffect(() => {
+    const tick = () => setSnapshot(computeSnapshot(Date.now()));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const { offer, asOfMs } = snapshot;
   if (!offer) return null;
 
+  const endsLabel = formatHeroOfferEndsLabel(offer.expiresAt);
+  const countdownText =
+    offer.showCountdown && offer.expiresAt
+      ? formatCountdown(getCountdownParts(new Date(asOfMs), offer.expiresAt))
+      : null;
+
   return (
-    <Link
-      href={quoteHref}
-      aria-label={`New customers save up to ${offer.percent}% on their first cleaning. Get my cleaning quote.`}
-      data-testid="hero-offer-badge"
-      className="mb-3 mt-1 inline-flex max-w-full items-center gap-[9px] rounded-[22px] bg-[#58c7c9] py-1.5 pl-1.5 pr-3.5 text-[13.5px] font-semibold leading-[1.25] tracking-[-0.005em] text-[#0f2a33] no-underline shadow-[0_6px_18px_rgba(23,35,60,0.14),inset_0_0_0_1px_rgba(255,255,255,0.35)] transition-transform hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#133c40] md:mb-[18px] md:mt-0 md:gap-2.5 md:whitespace-nowrap md:rounded-full md:pr-4 md:text-[15px] md:leading-normal"
-    >
-      <GiftIcon />
-      <span className="flex flex-col md:block">
-        <span>
-          New customers save <b className="font-extrabold">up to {offer.percent}%</b>
-        </span>{" "}
-        <span>on their first cleaning</span>
+    <span className="mb-3 mt-1 inline-flex max-w-full flex-col items-start md:mb-[18px] md:mt-0">
+      <Link
+        href={quoteHref}
+        aria-label={`New customers save up to ${offer.percent}% on their first cleaning. Get my cleaning quote.`}
+        data-testid="hero-offer-badge"
+        className="inline-flex max-w-full items-center gap-[9px] rounded-[22px] bg-[#58c7c9] py-1.5 pl-1.5 pr-3.5 text-[13.5px] font-semibold leading-[1.25] tracking-[-0.005em] text-[#0f2a33] no-underline shadow-[0_6px_18px_rgba(23,35,60,0.14),inset_0_0_0_1px_rgba(255,255,255,0.35)] transition-transform hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#133c40] md:gap-2.5 md:whitespace-nowrap md:rounded-full md:pr-4 md:text-[15px] md:leading-normal"
+      >
+        <GiftIcon />
+        <span className="flex flex-col md:block">
+          <span>
+            New customers save <b className="font-extrabold">up to {offer.percent}%</b>
+          </span>{" "}
+          <span>on their first cleaning</span>
+        </span>
+        <ArrowIcon />
+      </Link>
+      <span
+        data-testid="hero-offer-timer"
+        className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-2 text-[11.5px] font-medium leading-snug text-[#17696b] md:text-[12.5px]"
+      >
+        <span className="inline-flex items-center gap-x-1.5 max-[359px]:flex-wrap sm:whitespace-nowrap">
+          <ClockIcon />
+          <span className="font-semibold">Limited-time offer</span>
+          <span aria-hidden="true">·</span>
+          <span>{endsLabel}</span>
+        </span>
+        {countdownText && (
+          <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="tabular-nums" data-testid="hero-offer-countdown">
+              {countdownText}
+            </span>
+          </span>
+        )}
       </span>
-      <ArrowIcon />
-    </Link>
+    </span>
   );
 }
