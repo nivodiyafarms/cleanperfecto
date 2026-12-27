@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Image from "next/image";
+import { formatGoogleReviewDate } from "@/lib/google-reviews/format-review-date";
 import { isAllowedReviewerPhotoUrl } from "@/lib/google-reviews/reviewer-photo-url";
 import type { PublicFeaturedReview } from "@/lib/google-reviews/types";
 
@@ -103,7 +104,7 @@ function ReviewCard({ review }: { review: PublicFeaturedReview }) {
         <div>
           <p className="font-semibold text-foreground">{review.reviewerDisplayName}</p>
           <p className="text-xs text-muted">
-            {new Date(review.reviewCreatedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+            {formatGoogleReviewDate(review.reviewCreatedAt)}
           </p>
         </div>
       </div>
@@ -364,7 +365,7 @@ function ReferenceReviewCard({ review }: { review: PublicFeaturedReview }) {
           <p className="break-words text-sm font-semibold text-foreground">{review.reviewerDisplayName}</p>
           <p className="text-xs text-[#506077]">
             Google review ·{" "}
-            {new Date(review.reviewCreatedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
+            {formatGoogleReviewDate(review.reviewCreatedAt)}
           </p>
         </div>
       </div>
