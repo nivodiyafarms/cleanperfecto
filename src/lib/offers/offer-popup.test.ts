@@ -101,13 +101,14 @@ describe("offer popup placement", () => {
 });
 
 describe("HeroOfferBadge", () => {
-  it("shows a small up-to offer badge linking to /quote while an offer is active", async () => {
+  it("shows the turquoise up-to offer label linking to /quote while an offer is active", async () => {
     const { default: HeroOfferBadge } = await import("@/components/hero/HeroOfferBadge");
     const html = renderToStaticMarkup(
       createElement(HeroOfferBadge, { nowIso: "2026-12-26T23:00:00.000Z" })
     );
-    expect(html).toContain("Up to 20% off");
-    expect(html).toContain("your first cleaning");
+    expect(html).toContain("New customers save ");
+    expect(html).toContain("up to 20%");
+    expect(html).toContain("on their first cleaning");
     expect(html).toContain('href="/quote"');
     expect(readFileSync("src/components/hero/Hero.tsx", "utf8")).toContain("<HeroOfferBadge />");
   });

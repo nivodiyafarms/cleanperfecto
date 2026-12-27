@@ -83,12 +83,11 @@ export default function Hero() {
             />
           </div>
 
-          {/* Small active first-cleaning offer badge on the hero photo */}
-          <HeroOfferBadge />
-
           {/* Hero copy */}
           <div className="relative z-10 px-5 pt-2 pb-6 sm:px-8 sm:pt-4 sm:pb-8 md:flex md:min-h-[470px] md:flex-col md:justify-center md:px-10 md:py-14 lg:min-h-[500px] lg:px-12 lg:py-16">
             <div className="max-w-[540px]">
+              {/* Turquoise first-cleaning offer label above the headline */}
+              <HeroOfferBadge />
               <h1 className="break-words text-[2.15rem] leading-[1.04] font-bold tracking-[-0.03em] text-foreground sm:text-[3rem] lg:text-[4.15rem]">
                 From lived-in to
                 <br />
