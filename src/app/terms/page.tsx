@@ -103,7 +103,13 @@ export default function TermsPage() {
           eligible checkout by December 31, 2026, 11:59 PM Central Time and complete that checkout within 30 minutes. The cleaning may take place later, subject to availability. Cannot
           combine with other offers.
         </p>
-        <p>Starting January 1, 2027: no first-cleaning offer. Regular recurring savings remain available where they apply.</p>
+        <p>
+          Starting January 1, 2027: New Year offer — up to 15% off your first cleaning for new customers, until
+          CleanPerfecto ends the offer. Applies to Standard, Deep, and Move-In/Move-Out cleaning types. A $99
+          minimum service total applies. Discount applies to eligible cleaning charges and excludes add-ons.
+          Cannot combine with other offers. If this offer ends before you book, an unpaid quote that used it
+          needs a refreshed quote, which you review and accept before payment.
+        </p>
       </LegalSection>
 
       <LegalSection id="referral-rewards" title="Referral rewards">

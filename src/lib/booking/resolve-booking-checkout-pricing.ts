@@ -27,6 +27,7 @@ export type BookingCheckoutPricingFailureReason =
   | "invalid_offer_clock"
   | "december_booking_deadline_passed"
   | "december_booking_window_not_open"
+  | "newyear_offer_not_active"
   | "revised_estimate_acceptance_required"
   | "insufficient_snapshot"
   | "outdoor_extras_not_available_on_prepaid";

@@ -36,13 +36,20 @@ interface QuoteWizardProps {
   /** Server-rendered instant (ISO) for the offer badge — never from query params. */
   nowIso: string;
   initialReferralCode?: string;
+  /** Optional sanitized city name from ?city= to pre-fill Step 2 (editable; never touches ZIP). */
+  initialCity?: string;
 }
 
-export default function QuoteWizard({ nowIso, initialReferralCode = "" }: QuoteWizardProps) {
+export default function QuoteWizard({
+  nowIso,
+  initialReferralCode = "",
+  initialCity = "",
+}: QuoteWizardProps) {
   const [phase, setPhase] = useState<WizardPhase>("step1");
   const [formState, setFormState] = useState<WizardFormState>({
     ...DEFAULT_WIZARD_FORM_STATE,
     referralCode: initialReferralCode,
+    city: initialCity,
   });
   const [step1Attempted, setStep1Attempted] = useState(false);
   const [step2Attempted, setStep2Attempted] = useState(false);

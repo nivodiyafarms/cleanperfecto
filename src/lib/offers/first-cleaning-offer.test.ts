@@ -105,14 +105,17 @@ describe("getActiveFirstCleaningOffer", () => {
     expect(result!.offerType).toBe("december");
   });
 
-  it("returns null at exactly the Jan 1 end (no first-cleaning offer)", () => {
+  it("returns the 15% New Year offer at exactly the Jan 1 end of the December offer", () => {
     const result = getActiveFirstCleaningOffer(OFFER_ENDS_AT);
-    expect(result).toBeNull();
+    expect(result).not.toBeNull();
+    expect(result!.percent).toBe(15);
+    expect(result!.offerType).toBe("newyear");
   });
 
-  it("returns null after the Jan 1 end", () => {
+  it("keeps the 15% New Year offer later in 2027 while it has no end", () => {
     const result = getActiveFirstCleaningOffer(new Date("2027-06-01T00:00:00-05:00"));
-    expect(result).toBeNull();
+    expect(result!.percent).toBe(15);
+    expect(result!.offerType).toBe("newyear");
   });
 
   it("computes the launch deadline as August 31, 2026 11:59:59.999 PM America/Chicago", () => {
@@ -168,14 +171,14 @@ describe("isServiceEligibleForFirstCleaningOffer", () => {
     expect(isServiceEligibleForFirstCleaningOffer(OFFER_SWITCH_AT, "move")).toBe(true);
   });
 
-  it("returns false for all cleaning types at/after the Jan 1 end", () => {
-    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "standard")).toBe(false);
-    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "deep")).toBe(false);
-    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "move")).toBe(false);
+  it("returns true for all cleaning types from the Jan 1 New Year start", () => {
+    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "standard")).toBe(true);
+    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "deep")).toBe(true);
+    expect(isServiceEligibleForFirstCleaningOffer(OFFER_ENDS_AT, "move")).toBe(true);
     const later = new Date("2027-02-01T12:00:00-06:00");
-    expect(isServiceEligibleForFirstCleaningOffer(later, "standard")).toBe(false);
-    expect(isServiceEligibleForFirstCleaningOffer(later, "deep")).toBe(false);
-    expect(isServiceEligibleForFirstCleaningOffer(later, "move")).toBe(false);
+    expect(isServiceEligibleForFirstCleaningOffer(later, "standard")).toBe(true);
+    expect(isServiceEligibleForFirstCleaningOffer(later, "deep")).toBe(true);
+    expect(isServiceEligibleForFirstCleaningOffer(later, "move")).toBe(true);
   });
 });
 

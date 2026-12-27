@@ -251,7 +251,7 @@ describe("frozen quote offer across booking", () => {
     expect(resolved.reason).toBe("december_booking_deadline_passed");
   });
 
-  it("a January quote has no first-cleaning offer", () => {
+  it("a January quote saved with the 15% New Year offer keeps 15%", () => {
     const quoteIssuedAt = new Date("2027-01-05T12:00:00-06:00");
     const input = baseInput({ asOf: quoteIssuedAt, firstCleaningEligible: true });
     const snap = snapshotFor(input);
@@ -267,8 +267,8 @@ describe("frozen quote offer across booking", () => {
       lockedFirstCleaningOfferPercent: resolved.lockedOfferPercent,
     });
 
-    expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBeNull();
-    expect(options.normal.one_time.discountProgram).toBe("none");
+    expect(options.normal.one_time.activeFirstCleaningOfferPercent).toBe(15);
+    expect(options.normal.one_time.discountProgram).toBe("first_cleaning");
   });
 
   it("returning customers never get the first-cleaning offer even with a November asOf", () => {
@@ -370,7 +370,7 @@ describe("service types across cutoffs", () => {
           firstCleaningEligible: true,
         })
       );
-      expect(jan.activeFirstCleaningOfferPercent).toBeNull();
+      expect(jan.activeFirstCleaningOfferPercent).toBe(15);
     }
   );
 

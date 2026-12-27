@@ -24,7 +24,7 @@ describe("FirstCleaningOfferBadge", () => {
       expect(html).not.toContain("See terms");
     });
 
-    it("hides the first-cleaning headline and countdown at Jan 1 2027 00:00 CT while keeping the referral message visible", () => {
+    it("shows the New Year offer without a December countdown at Jan 1 2027 00:00 CT and keeps the referral message", () => {
       const html = renderToStaticMarkup(
         createElement(FirstCleaningOfferBadge, {
           nowIso: "2027-01-01T06:00:00.000Z",
@@ -34,6 +34,8 @@ describe("FirstCleaningOfferBadge", () => {
 
       expect(html).not.toContain("Get 20% off your first cleaning");
       expect(html).not.toContain("Ends Dec 31");
+      expect(html).toContain("New Year offer: save up to 15% on your first cleaning.");
+      expect(html).not.toContain("remaining");
       expect(html).toContain("Refer a friend. You both get $15 off.");
       expect(html).toContain('href="/rewards"');
       expect(html).toContain("Learn more");
@@ -69,14 +71,16 @@ describe("FirstCleaningOfferBadge", () => {
       expect(html).toContain("excludes add-ons. ");
     });
 
-    it("renders nothing at and after Jan 1 2027 00:00 CT", () => {
-      const html = renderToStaticMarkup(
-        createElement(FirstCleaningOfferBadge, {
-          nowIso: "2027-01-01T06:00:00.000Z",
-        })
-      );
-
-      expect(html).toBe("");
+    it("shows the New Year 15% offer with no December wording at and after Jan 1 2027 00:00 CT", () => {
+      for (const nowIso of ["2027-01-01T06:00:00.000Z", "2027-02-10T18:00:00.000Z"]) {
+        const html = renderToStaticMarkup(createElement(FirstCleaningOfferBadge, { nowIso }));
+        expect(html).toContain("New Year offer: save up to 15% on your first cleaning.");
+        expect(html).not.toContain("Christmas");
+        expect(html).not.toContain("December");
+        expect(html).not.toContain("Dec 31");
+        expect(html).not.toContain("remaining");
+        expect(html).toContain("$99 minimum service total");
+      }
     });
   });
 });

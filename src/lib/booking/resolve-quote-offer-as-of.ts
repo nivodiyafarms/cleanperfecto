@@ -1,5 +1,9 @@
 import {
   getActiveFirstCleaningOffer,
+  isNewYearFirstCleaningOfferActive,
+  NEW_YEAR_OFFER_ENDS_AT,
+  NEW_YEAR_OFFER_PERCENT,
+  NEW_YEAR_OFFER_STARTS_AT,
   OFFER_ENDS_AT,
   OFFER_SWITCH_AT,
   OFFER_TIMEZONE,
@@ -70,7 +74,8 @@ export const LATEST_SUPPORTED_QUOTE_INSTANT = zonedTimeToUtc(2027, 12, 31, 23, 5
 export type ResolveQuoteOfferFailureReason =
   | "invalid_offer_clock"
   | "december_booking_deadline_passed"
-  | "december_booking_window_not_open";
+  | "december_booking_window_not_open"
+  | "newyear_offer_not_active";
 
 export type ResolveQuoteOfferResult =
   | {
@@ -101,6 +106,8 @@ export interface ResolveQuoteOfferOptions {
   quoteCreatedAt?: string | null;
   /** Booking wall clock (server). Defaults to now. December 20% requires this inside [OFFER_SWITCH_AT, OFFER_ENDS_AT). */
   bookingNow?: Date;
+  /** Test-only override of NEW_YEAR_OFFER_ENDS_AT to simulate turning the 15% offer off. */
+  newYearEndsAt?: Date | null;
 }
 
 /**
@@ -177,6 +184,7 @@ function inferPercentFromSavedAmounts(
   if (near(0.3)) return { percent: 30, offerType: "launch" };
   if (near(0.25)) return { percent: 25, offerType: "standard" };
   if (near(0.2)) return { percent: 20, offerType: "december" };
+  if (near(0.15)) return { percent: NEW_YEAR_OFFER_PERCENT, offerType: "newyear" };
   return { percent: null, offerType: null };
 }
 
@@ -195,7 +203,15 @@ export function resolveLockedOfferPercent(
     const saved = snapshotResult.activeFirstCleaningOfferPercent;
     if (typeof saved === "number" && Number.isFinite(saved) && saved > 0) {
       const offerType: FirstCleaningOfferType | null =
-        saved === 30 ? "launch" : saved === 25 ? "standard" : saved === 20 ? "december" : derived.offerType;
+        saved === 30
+          ? "launch"
+          : saved === 25
+            ? "standard"
+            : saved === 20
+              ? "december"
+              : saved === NEW_YEAR_OFFER_PERCENT
+                ? "newyear"
+                : derived.offerType;
       return { percent: saved, offerType };
     }
     // Explicit null on the saved result — do not invent a percent from asOf,
@@ -217,6 +233,13 @@ export function resolveLockedOfferPercent(
 
   if (derived.offerType === "launch") {
     // asOf alone in the launch window is not enough without percent/amounts.
+    return { percent: null, offerType: null };
+  }
+
+  if (derived.offerType === "newyear") {
+    // Same rule for the New Year offer: a snapshot without a saved percent
+    // and without saved discount amounts (for example a quote saved with no
+    // offer) is never upgraded to 15% from its timestamp alone.
     return { percent: null, offerType: null };
   }
 
@@ -267,6 +290,25 @@ export function resolveQuoteOfferAsOf(
       return {
         ok: false,
         reason: "december_booking_deadline_passed",
+        message: OFFER_REFRESH_REQUIRED_MESSAGE,
+      };
+    }
+  }
+
+  // New Year 15% quotes: honored only while the 15% offer is active at the
+  // booking wall clock. If it is turned off (NEW_YEAR_OFFER_ENDS_AT set),
+  // unpaid ordinary quotes must request a refreshed quote — never a silent
+  // reprice. Already-open Stripe sessions are reused without this gate, as
+  // for December.
+  if (locked.percent === NEW_YEAR_OFFER_PERCENT || locked.offerType === "newyear") {
+    const newYearEndsAt = options.newYearEndsAt !== undefined ? options.newYearEndsAt : NEW_YEAR_OFFER_ENDS_AT;
+    if (
+      bookingNow.getTime() < NEW_YEAR_OFFER_STARTS_AT.getTime() ||
+      !isNewYearFirstCleaningOfferActive(bookingNow, newYearEndsAt)
+    ) {
+      return {
+        ok: false,
+        reason: "newyear_offer_not_active",
         message: OFFER_REFRESH_REQUIRED_MESSAGE,
       };
     }

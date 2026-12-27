@@ -92,7 +92,10 @@ describe("referral copy", () => {
     expect(home).not.toContain("offer_time_override");
     expect(home).not.toContain("resolveOfferTime");
     expect(home).not.toContain("ReferralOffer");
-    expect(hero).toContain('<FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />');
+    // The offer box moved out of the hero into the expandable extra-content area after the main flow.
+    expect(hero).not.toContain("<FirstCleaningOfferBadge");
+    expect(home).toContain('<FirstCleaningOfferBadge nowIso={nowIso} variant="homepage" />');
+    expect(home.indexOf("<HomeFinalCta />")).toBeLessThan(home.indexOf("<FirstCleaningOfferBadge"));
     expect(offerBadge).toContain("HOMEPAGE_BANNER_HEADLINE");
     expect(offerBadge).toContain("REWARDS_PAGE_HREF");
     expect(offerBadge).toContain("Learn more");

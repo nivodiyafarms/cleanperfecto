@@ -16,7 +16,8 @@ import {
  * - A manual pause is respected until the user presses play again.
  * - prefers-reduced-motion: poster only, tap to play. Autoplay failure falls back to tap-to-play.
  */
-export default function RealResultsSection() {
+export default function RealResultsSection({ variant = "default" }: { variant?: "default" | "reference" } = {}) {
+  const reference = variant === "reference";
   const count = REAL_RESULTS.length;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -141,18 +142,58 @@ export default function RealResultsSection() {
     setPlaying((prev) => (prev[i] === value ? prev : prev.map((p, k) => (k === i ? value : p))));
 
   return (
-    <section id="real-results" aria-labelledby="real-results-heading" className="bg-background px-6 pt-10 pb-0 sm:pt-12 lg:px-8 lg:pt-14">
-      <div className="mx-auto max-w-7xl">
-        <div className="mx-auto max-w-2xl text-center">
-          <h2 id="real-results-heading" className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-            {REAL_RESULTS_HEADING}
-          </h2>
-          <p className="mt-4 text-lg text-muted">Before and after clips from real jobs by our team.</p>
-        </div>
+    <section
+      id="real-results"
+      aria-labelledby="real-results-heading"
+      className={
+        reference
+          ? "scroll-mt-28 bg-background-alt px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20"
+          : "bg-background px-6 pt-10 pb-0 sm:pt-12 lg:px-8 lg:pt-14"
+      }
+    >
+      <div
+        className={
+          reference
+            ? "mx-auto grid max-w-[1190px] grid-cols-1 gap-8 lg:grid-cols-[minmax(0,0.62fr)_minmax(0,1.38fr)] lg:items-center lg:gap-10"
+            : "mx-auto max-w-7xl"
+        }
+      >
+        {reference ? (
+          <div className="min-w-0">
+            <h2
+              id="real-results-heading"
+              className="text-[2rem] leading-[1.08] font-bold tracking-[-0.025em] text-foreground sm:text-[2.6rem] lg:text-[3rem]"
+            >
+              Cleaning you can actually see.
+            </h2>
+            <p className="mt-4 text-[15px] leading-relaxed text-[#506077] sm:text-base">
+              See real cleaning results from CleanPerfecto&apos;s DFW jobs: stovetops, shower glass and bathtub detailing.
+            </p>
+            <a
+              href="#real-results-videos"
+              className="mt-3 inline-flex min-h-11 items-center text-[15px] font-semibold text-[#17696b] underline underline-offset-4 transition-colors hover:text-foreground"
+            >
+              Watch the before-and-after videos
+            </a>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-2xl text-center">
+            <h2 id="real-results-heading" className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+              {REAL_RESULTS_HEADING}
+            </h2>
+            <p className="mt-4 text-lg text-muted">Before and after clips from real jobs by our team.</p>
+          </div>
+        )}
 
+        <div className={reference ? "min-w-0" : undefined}>
         <div
           ref={scrollerRef}
-          className="-mx-6 mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-6 px-6 pb-2 [scrollbar-width:none] md:mx-auto md:grid md:max-w-5xl md:grid-cols-3 md:gap-6 md:overflow-visible md:px-0 lg:mt-10 lg:max-w-7xl lg:grid-cols-6 lg:gap-4"
+          id={reference ? "real-results-videos" : undefined}
+          className={
+            reference
+              ? "-mx-4 flex scroll-mt-32 snap-x snap-mandatory gap-3 overflow-x-auto scroll-px-4 px-4 pb-2 [scrollbar-width:none] sm:-mx-6 sm:scroll-px-6 sm:px-6 lg:mx-0 lg:scroll-px-0 lg:px-0 [&::-webkit-scrollbar]:hidden"
+              : "-mx-6 mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-6 px-6 pb-2 [scrollbar-width:none] md:mx-auto md:grid md:max-w-5xl md:grid-cols-3 md:gap-6 md:overflow-visible md:px-0 lg:mt-10 lg:max-w-7xl lg:grid-cols-6 lg:gap-4"
+          }
           aria-roledescription="carousel"
           aria-label="Before and after videos"
         >
@@ -165,9 +206,19 @@ export default function RealResultsSection() {
               data-index={i}
               aria-roledescription="slide"
               aria-label={`${i + 1} of ${count}: ${item.caption}`}
-              className="w-[min(72vw,calc(60svh*9/16))] shrink-0 snap-start md:w-auto"
+              className={
+                reference
+                  ? "w-[min(62vw,240px)] shrink-0 snap-start sm:w-[220px] lg:w-[calc((100%-1.5rem)/3)]"
+                  : "w-[min(72vw,calc(60svh*9/16))] shrink-0 snap-start md:w-auto"
+              }
             >
-              <div className="relative aspect-[9/16] w-full overflow-hidden rounded-2xl bg-foreground/10 shadow-sm">
+              <div
+                className={
+                  reference
+                    ? "relative aspect-[9/16] w-full overflow-hidden rounded-[14px] bg-foreground/10"
+                    : "relative aspect-[9/16] w-full overflow-hidden rounded-2xl bg-foreground/10 shadow-sm"
+                }
+              >
                 <video
                   ref={(el) => {
                     videoRefs.current[i] = el;
@@ -186,9 +237,14 @@ export default function RealResultsSection() {
                   onPause={() => setPlayingAt(i, false)}
                   onClick={() => togglePlay(i)}
                 />
-                {!playing[i] && (
+                {!playing[i] && !reference && (
                   <span className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white">
                     Watch before &amp; after
+                  </span>
+                )}
+                {reference && (
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#133c40]/90 px-3 py-2.5 pr-14 text-[13px] leading-snug font-semibold text-white">
+                    {item.caption.split(" · ")[0]}
                   </span>
                 )}
                 <button
@@ -209,12 +265,14 @@ export default function RealResultsSection() {
                   )}
                 </button>
               </div>
-              <p className="mt-3 text-center text-sm font-medium text-foreground">{item.caption}</p>
+              {!reference && (
+                <p className="mt-3 text-center text-sm font-medium text-foreground">{item.caption}</p>
+              )}
             </div>
           ))}
         </div>
 
-        <div className="mt-4 flex items-center justify-center gap-4 md:hidden">
+        <div className={reference ? "mt-4 flex items-center justify-center gap-4 lg:justify-start" : "mt-4 flex items-center justify-center gap-4 md:hidden"}>
           <button
             type="button"
             onClick={() => goTo(current - 1)}
@@ -242,8 +300,14 @@ export default function RealResultsSection() {
           </button>
         </div>
 
-        <div className="mt-8 flex justify-center">
-          <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-lg text-foreground">
+        <div className={reference ? "mt-5 flex lg:justify-start" : "mt-8 flex justify-center"}>
+          <p
+            className={
+              reference
+                ? "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[15px] text-foreground"
+                : "flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-lg text-foreground"
+            }
+          >
             <span>Check more videos on</span>
             <a
               href={TIKTOK_URL}
@@ -265,6 +329,7 @@ export default function RealResultsSection() {
               <span>Facebook</span>
             </a>
           </p>
+        </div>
         </div>
       </div>
     </section>
