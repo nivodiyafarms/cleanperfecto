@@ -30,14 +30,23 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
   const durationInput = await resolveDurationInputForVisit(visit);
   const duration = durationInput ? estimateDuration(durationInput) : null;
 
-  // Resolve booking summary data
-  const bookingSummary = await resolveBookingSummaryForVisit(
+  // Resolve booking summary data using single named input object
+  const bookingSummary = await resolveBookingSummaryForVisit({
     visitId,
-    visit.customerId,
-    visit.bookingOrderId,
-    visit.quoteRequestId,
-    visit.visitNumber
-  );
+    customerId: visit.customerId,
+    bookingOrderId: visit.bookingOrderId,
+    quoteRequestId: visit.quoteRequestId,
+    visitNumber: visit.visitNumber,
+    prepaidPackageId: visit.prepaidPackageId,
+    recurringScheduleId: visit.recurringScheduleId,
+    cleaningType: visit.cleaningType,
+    frequency: visit.frequency,
+    serviceAddressLine1: visit.serviceAddressLine1,
+    serviceAddressLine2: visit.serviceAddressLine2,
+    serviceCity: visit.serviceCity,
+    serviceState: visit.serviceState,
+    serviceZip: visit.serviceZip,
+  });
 
   // Once a request has been confirmed (by this action or otherwise), it's
   // no longer schedulable from this page — the scheduling form's own

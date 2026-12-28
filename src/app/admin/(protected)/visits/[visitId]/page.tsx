@@ -139,39 +139,29 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   const bookingAuthorization = buildBookingAuthorizationEvidence(bookingOrder);
 
   // Resolve booking summary data for the BookingSummary component
-  // Pass all available visit data so the resolver can handle prepaid/recurring visits
-  // that don't have a direct booking_order_id
-  const bookingSummary = await resolveBookingSummaryForVisit(
+  // Uses single named input object for clarity
+  const bookingSummary = await resolveBookingSummaryForVisit({
     visitId,
-    visit.customerId,
-    visit.bookingOrderId,
-    visit.quoteRequestId,
-    visit.visitNumber,
-    visit.prepaidPackageId,
-    visit.recurringScheduleId,
-    {
-      cleaningType: visit.cleaningType,
-      frequency: visit.frequency,
-      serviceAddressLine1: visit.serviceAddressLine1,
-      serviceAddressLine2: visit.serviceAddressLine2,
-      serviceCity: visit.serviceCity,
-      serviceState: visit.serviceState,
-      serviceZip: visit.serviceZip,
-    }
-  );
+    customerId: visit.customerId,
+    bookingOrderId: visit.bookingOrderId,
+    quoteRequestId: visit.quoteRequestId,
+    visitNumber: visit.visitNumber,
+    prepaidPackageId: visit.prepaidPackageId,
+    recurringScheduleId: visit.recurringScheduleId,
+    cleaningType: visit.cleaningType,
+    frequency: visit.frequency,
+    serviceAddressLine1: visit.serviceAddressLine1,
+    serviceAddressLine2: visit.serviceAddressLine2,
+    serviceCity: visit.serviceCity,
+    serviceState: visit.serviceState,
+    serviceZip: visit.serviceZip,
+  });
 
-  // The baseline total to use when no service_visit_pricing row exists yet.
-  // Uses the same pricing sources as finalization:
-  // - One-time: booking_orders.calculated_total
-  // - Prepaid: prepaid_packages.effective_price_per_visit (via bookingSummary)
-  // - Recurring: recurring_scope_versions.approved_base_amount (via bookingSummary)
-  // This is what finalizeAndSendAction will send if the admin clicks
-  // "Finalize & Send (no changes)".
-  const bookingBaselineTotal =
-    bookingOrder?.calculatedTotal ??
-    bookingSummary?.effectivePricePerVisit ??
-    bookingSummary?.recurringApprovedBaseAmount ??
-    null;
+  // The baseline total for one-time/agreed-quote visits when no service_visit_pricing exists yet.
+  // PR #36 scope: Only use booking_orders.calculated_total for one-time and agreed-quote.
+  // For recurring/prepaid, bookingSummary.bookedTotal is null to preserve existing production behavior.
+  // The existing production behavior for recurring/prepaid is to show visitPricing?.totalAmount or "No estimate yet".
+  const bookingBaselineTotal = bookingSummary?.bookedTotal ?? bookingOrder?.calculatedTotal ?? null;
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
 
@@ -454,137 +444,51 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5 space-y-4">
           <h2 className="text-sm font-semibold text-foreground">Final Scope &amp; Finalize &amp; Send</h2>
 
-          {/* Final Cleaning Total breakdown - shows booked baseline when no pricing row exists yet */}
-          <div className="rounded-xl bg-background-alt p-3 space-y-2">
-            <p className="text-xs font-medium text-muted">Final Cleaning Total</p>
-            <dl className="space-y-1 text-sm">
-              {/* Booked or applicable visit price */}
-              {bookingBaselineTotal !== null && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">
-                    {bookingSummary?.isPrepaidPackage ? "Per-visit coverage" : "Booked total"}
-                  </dt>
-                  <dd className="font-medium text-foreground">{formatMoney(bookingBaselineTotal)}</dd>
-                </div>
-              )}
-              {bookingBaselineTotal === null && !visitPricing && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">Booked total</dt>
-                  <dd className="text-muted">Price unavailable</dd>
-                </div>
-              )}
-
-              {/* Add-on adjustments from visit pricing (only show if non-zero or if pricing exists) */}
-              {visitPricing && visitPricing.addOnAmount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">Add-on adjustments</dt>
-                  <dd className="text-foreground">+{formatMoney(visitPricing.addOnAmount)}</dd>
-                </div>
-              )}
-
-              {/* Custom charges from visit pricing */}
-              {visitPricing && visitPricing.customChargeAmount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">Custom charges</dt>
-                  <dd className="text-foreground">+{formatMoney(visitPricing.customChargeAmount)}</dd>
-                </div>
-              )}
-
-              {/* Custom discounts from visit pricing */}
-              {visitPricing && visitPricing.customDiscountAmount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">Custom discounts</dt>
-                  <dd className="text-foreground">−{formatMoney(visitPricing.customDiscountAmount)}</dd>
-                </div>
-              )}
-
-              {/* Prepaid coverage for package visits */}
-              {bookingSummary?.isPrepaidPackage && visitPricing && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2">
-                  <dt className="text-muted">Prepaid coverage</dt>
-                  <dd className="text-emerald-700">
-                    −{formatMoney(visitPricing.baseAmount)}
-                    <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">Applied</span>
-                  </dd>
-                </div>
-              )}
-
-              {/* Total to send / Final total - for completed visits, distinguish paid vs outstanding */}
-              <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-2 mt-2">
-                <dt className="font-medium text-foreground">
-                  {visit.status === "completed" ? "Final total" : "Total to send"}
-                </dt>
-                <dd className="font-semibold text-foreground">
-                  {visitPricing
-                    ? formatMoney(visitPricing.totalAmount)
-                    : bookingBaselineTotal !== null
-                      ? formatMoney(bookingBaselineTotal)
-                      : "Price unavailable"}
-                </dd>
-              </div>
-
-              {/* For completed visits with payment, show correct payment status */}
-              {visit.status === "completed" && visitPayment && (
-                <>
-                  {/* Paid in full */}
-                  {visitPayment.status === "paid" && visitPayment.totalAmount !== null && (
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-emerald-700">
-                      <dt className="text-emerald-600">Amount paid (incl. tip & tax)</dt>
-                      <dd className="font-medium">{formatMoney(visitPayment.totalAmount)}</dd>
-                    </div>
-                  )}
-                  {/* Partially refunded */}
-                  {visitPayment.status === "partially_refunded" && visitPayment.totalAmount !== null && (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
-                        <dt>Originally paid</dt>
-                        <dd className="font-medium text-foreground">{formatMoney(visitPayment.totalAmount)}</dd>
-                      </div>
-                      {visitPayment.refundedAmount > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-x-2 text-amber-700">
-                          <dt>Refunded</dt>
-                          <dd className="font-medium">−{formatMoney(visitPayment.refundedAmount)}</dd>
-                        </div>
-                      )}
-                    </>
-                  )}
-                  {/* Fully refunded */}
-                  {visitPayment.status === "refunded" && (
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
-                      <dt>Payment status</dt>
-                      <dd className="font-medium">Fully refunded</dd>
-                    </div>
-                  )}
-                  {/* Unpaid (payment created but not completed) - show outstanding */}
-                  {visitPayment.status === "created" && visitPricing && (
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-amber-700">
-                      <dt className="text-amber-600">Outstanding balance</dt>
-                      <dd className="font-medium">{formatMoney(visitPricing.amountDueFromCustomer)}</dd>
-                    </div>
-                  )}
-                  {/* Failed payment - show outstanding */}
-                  {visitPayment.status === "payment_failed" && visitPricing && (
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-red-700">
-                      <dt className="text-red-600">Payment failed — outstanding</dt>
-                      <dd className="font-medium">{formatMoney(visitPricing.amountDueFromCustomer)}</dd>
-                    </div>
-                  )}
-                </>
-              )}
-              {/* No payment record yet */}
-              {visit.status === "completed" && !visitPayment && visitPricing && (
-                <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
-                  <dt>Payment status</dt>
-                  <dd className="font-medium">No payment record</dd>
-                </div>
-              )}
-            </dl>
-
-            {/* Package inclusion note when applicable */}
-            {bookingSummary?.movePackageLevel === "complete" && (
-              <p className="text-xs text-muted mt-2">Complete Move-In/Move-Out package included.</p>
+          {/* Final Scope pricing - preserves production behavior */}
+          <dl className="space-y-1 text-sm text-foreground">
+            {/* For one-time/agreed-quote visits with no pricing row yet, show the booked baseline */}
+            {bookingBaselineTotal !== null && !visitPricing && !bookingSummary?.isPrepaidPackage && !bookingSummary?.isRecurring && (
+              <>
+                <div>Booked total: {formatMoney(bookingBaselineTotal)}</div>
+                <div className="text-muted">Additional charges: {formatMoney(0)}</div>
+                <div className="text-muted">Adjustments: {formatMoney(0)}</div>
+                <div className="font-medium">Total to send: {formatMoney(bookingBaselineTotal)}</div>
+              </>
             )}
-          </div>
+
+            {/* Production behavior: show visit pricing when available */}
+            {visitPricing && (
+              <>
+                <div>Originally approved: {visitPricing.previouslyApprovedAmount != null ? formatMoney(visitPricing.previouslyApprovedAmount) : "Not yet approved"}</div>
+                {visitPricing.customChargeAmount > 0 && <div className="text-muted">Custom charges: +{formatMoney(visitPricing.customChargeAmount)}</div>}
+                {visitPricing.customDiscountAmount > 0 && <div className="text-muted">Custom discount/credit: -{formatMoney(visitPricing.customDiscountAmount)}</div>}
+                <div>Final (current estimate): {formatMoney(visitPricing.totalAmount)}</div>
+              </>
+            )}
+
+            {/* Fallback when no pricing and no verified booked total (preserves production "No estimate yet") */}
+            {!visitPricing && bookingBaselineTotal === null && (
+              <div>Final (current estimate): No estimate yet</div>
+            )}
+
+            {/* Fallback for prepaid/recurring visits - preserve production behavior */}
+            {!visitPricing && (bookingSummary?.isPrepaidPackage || bookingSummary?.isRecurring) && (
+              <div>Final (current estimate): No estimate yet</div>
+            )}
+
+            <div>
+              Customer approval required:{" "}
+              <span className={visitPricing?.requiresCustomerApproval ? "font-semibold text-amber-700" : "font-semibold text-emerald-700"}>
+                {visitPricing?.requiresCustomerApproval ? "YES" : "NO"}
+              </span>
+            </div>
+            <div className="text-xs text-muted">Final Total sent: {finalTotalAlreadySent ? "Yes" : "Not yet"}</div>
+          </dl>
+
+          {/* Package inclusion note when applicable */}
+          {bookingSummary?.movePackageLevel === "complete" && (
+            <p className="text-xs text-muted">Complete Move-In/Move-Out package included.</p>
+          )}
 
           {/* Original approved amount - only show if different from current */}
           {visitPricing?.previouslyApprovedAmount !== null &&

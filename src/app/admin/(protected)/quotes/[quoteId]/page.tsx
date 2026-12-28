@@ -189,8 +189,8 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
           {/* Explanatory note for internal estimate vs booked total */}
           {internalCalculatedEstimate !== null && (
             <p className="mt-2 text-xs text-muted">
-              The internal estimate is a mid-point from the pricing engine, not shown to customers.
-              {booked && booked.calculatedTotal !== null && " The booked total below becomes the authoritative amount for finalization."}
+              The internal estimate is used to calculate the quoted range.
+              {booked && booked.calculatedTotal !== null && " The booked total reflects the customer's booking price."}
             </p>
           )}
 

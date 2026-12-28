@@ -102,31 +102,17 @@ export function BookingSummary({
           </div>
         )}
 
-        {hasBookedTotal && (
+        {/* Booked total - only shown for verified one-time and agreed-quote bookings
+            PR #36 scope: prepaid/recurring financial displays deferred to separate PR */}
+        {hasBookedTotal && !data.isPrepaidPackage && !data.isRecurring && (
           <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-            <span className="font-medium text-foreground">
-              {data.isPrepaidPackage ? "Per-visit coverage" : "Booked total"}
-            </span>
+            <span className="font-medium text-foreground">Booked total</span>
             <span className="font-semibold text-foreground">{formatMoney(data.bookedTotal!)}</span>
           </div>
         )}
 
         {!hasBookedTotal && !hasQuotedRange && (
           <p className="text-sm text-muted">Price unavailable</p>
-        )}
-
-        {data.isPrepaidPackage && data.prepaidPackageTotal !== null && (
-          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-            <span className="text-muted">Package total ({data.visitCount ?? 6} visits)</span>
-            <span className="text-foreground">{formatMoney(data.prepaidPackageTotal)}</span>
-          </div>
-        )}
-
-        {data.isPrepaidPackage && data.effectivePricePerVisit !== null && (
-          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-            <span className="text-muted">Effective per-visit</span>
-            <span className="text-foreground">{formatMoney(data.effectivePricePerVisit)}</span>
-          </div>
         )}
       </div>
 
