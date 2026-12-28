@@ -1,9 +1,25 @@
 import Link from "next/link";
 import { listRequestedServiceVisits } from "@/lib/admin/queries/service-visits";
-import { formatCadenceLabel, formatInstant } from "@/lib/admin/format";
+import { batchResolveBookingSummaryForVisits, getCleaningTypeLabel } from "@/lib/admin/queries/booking-summary";
+import { formatInstant, formatMoney } from "@/lib/admin/format";
 
 export default async function AdminRequestsPage() {
   const requests = await listRequestedServiceVisits();
+
+  // Batch-fetch booking summary data to avoid N+1 queries
+  const summaryMap = await batchResolveBookingSummaryForVisits(
+    requests.map((r) => ({
+      id: r.id,
+      customerId: r.customerId,
+      bookingOrderId: r.bookingOrderId,
+      cleaningType: r.cleaningType,
+      frequency: r.frequency,
+      visitNumber: r.visitNumber,
+      serviceCity: r.serviceCity,
+      serviceState: r.serviceState,
+      serviceZip: r.serviceZip,
+    }))
+  );
 
   return (
     <div>
@@ -14,25 +30,53 @@ export default async function AdminRequestsPage() {
         <p className="mt-6 text-sm text-muted">No pending requests.</p>
       ) : (
         <ul className="mt-6 divide-y divide-border rounded-2xl border border-border bg-surface">
-          {requests.map((visit) => (
-            <li key={visit.id}>
-              <Link href={`/admin/requests/${visit.id}`} className="flex items-center justify-between gap-4 p-4 text-sm hover:bg-background-alt">
-                <div>
-                  <p className="font-medium text-foreground">{visit.customerName}</p>
-                  <p className="text-muted">
-                    {formatCadenceLabel(visit.cleaningType)}
-                    {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
-                  </p>
-                  {(visit.serviceCity || visit.serviceZip) && (
-                    <p className="text-muted">{[visit.serviceCity, visit.serviceState, visit.serviceZip].filter(Boolean).join(", ")}</p>
-                  )}
-                </div>
-                <div className="text-right">
-                  <p className="font-medium text-foreground">Requested {formatInstant(visit.requestedStartAt)}</p>
-                </div>
-              </Link>
-            </li>
-          ))}
+          {requests.map((visit) => {
+            const summary = summaryMap.get(visit.id);
+            const hasPrice = summary?.bookedTotal !== null;
+            const cleaningTypeLabel = summary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType);
+
+            return (
+              <li key={visit.id}>
+                <Link href={`/admin/requests/${visit.id}`} className="flex flex-col gap-1 p-4 text-sm hover:bg-background-alt sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium text-foreground">{visit.customerName}</span>
+                      {hasPrice && (
+                        <span className="font-semibold text-foreground">{formatMoney(summary!.bookedTotal!)}</span>
+                      )}
+                      {!hasPrice && summary?.quotedRangeUpper !== null && summary?.quotedRangeUpper !== undefined && (
+                        <span className="text-muted">~{formatMoney(summary.quotedRangeUpper)}</span>
+                      )}
+                    </div>
+                    <p className="text-muted">
+                      {cleaningTypeLabel}
+                      {summary?.movePackageLevel === "complete" && " · Complete"}
+                      {visit.visitNumber ? ` · Visit #${visit.visitNumber}` : ""}
+                    </p>
+                    {(summary?.bedrooms !== null && summary?.bedrooms !== undefined) ||
+                     (summary?.fullBathrooms !== null && summary?.fullBathrooms !== undefined) ? (
+                      <p className="text-muted">
+                        {summary?.bedrooms != null && `${summary.bedrooms} Bed`}
+                        {summary?.bedrooms != null && summary?.fullBathrooms != null && " · "}
+                        {summary?.fullBathrooms != null && `${summary.fullBathrooms} Bath`}
+                        {summary?.squareFeet != null && ` · ${summary.squareFeet.toLocaleString()} sq ft`}
+                      </p>
+                    ) : null}
+                    {(visit.serviceCity || visit.serviceZip) && (
+                      <p className="text-muted">
+                        {[visit.serviceCity, visit.serviceState, visit.serviceZip].filter(Boolean).join(", ")}
+                        {" · "}
+                        {summary?.frequencyLabel ?? "One-time"}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right text-muted sm:flex-shrink-0">
+                    <p>{formatInstant(visit.requestedStartAt)}</p>
+                  </div>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

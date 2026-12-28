@@ -6,6 +6,7 @@ import { CANCELLATION_POLICY_TIERS } from "@/lib/booking/cancellation-policy";
 import { listCleaners } from "@/lib/admin/queries/cleaners";
 import { findServiceVisitDetail, listServiceFeeAssessments, listServiceVisitEvents } from "@/lib/admin/queries/service-visits";
 import { resolveDurationInputForVisit } from "@/lib/admin/queries/visit-scope";
+import { resolveBookingSummaryForVisit, getCleaningTypeLabel } from "@/lib/admin/queries/booking-summary";
 import { cancelVisitAction, completeVisitAction, markWorkFinishedAction, reassignCleanersAction, rescheduleVisitAction, waiveFeeAction } from "@/lib/admin/actions/schedule-actions";
 import { confirmVisitPricingAction, editRecurringCadenceAction, editRecurringVisitDateAction } from "@/lib/admin/actions/recurring-actions";
 import {
@@ -22,7 +23,7 @@ import { retryNotificationAction } from "@/lib/admin/actions/notification-action
 import { resendConsentRequestAction, retrySignedConsentDocumentAction, setReviewRequestSuppressedAction } from "@/lib/admin/actions/consent-actions";
 import { collectServiceFeeAction, recordExternalPaymentAction, refundPaymentAction, retryTaxReversalAction, retryTaxSyncAction } from "@/lib/admin/actions/payment-actions";
 import { buildBookingAuthorizationEvidence } from "@/lib/admin/booking-authorization-evidence";
-import { formatCadenceLabel, formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admin/format";
+import { formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admin/format";
 import { hasCapability } from "@/lib/admin/rbac/capabilities";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { computeVisitProgressStatus, formatVisitProgressStatusLabel } from "@/lib/admin/visit-progress-status";
@@ -41,6 +42,7 @@ import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quant
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
 import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
+import { BookingSummary } from "@/components/admin/BookingSummary";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
 const QUANTIFIED_ADD_ONS = Object.values(QUANTIFIED_ADD_ON_CATALOG);
@@ -132,8 +134,25 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   // CANCELLATION_POLICY_TIERS/SAVED_PAYMENT_AUTHORIZATION_COPY constants),
   // so a historical booking keeps showing exactly what it accepted at
   // booking time. See buildBookingAuthorizationEvidence's own doc comment.
-  const bookingOrder = visit.bookingOrderId ? await createSupabaseBookingRepository().findBookingOrderById(visit.bookingOrderId) : null;
+  const bookingRepo = createSupabaseBookingRepository();
+  const bookingOrder = visit.bookingOrderId ? await bookingRepo.findBookingOrderById(visit.bookingOrderId) : null;
   const bookingAuthorization = buildBookingAuthorizationEvidence(bookingOrder);
+
+  // Resolve booking summary data for the BookingSummary component
+  const bookingSummary = await resolveBookingSummaryForVisit(
+    visitId,
+    visit.customerId,
+    visit.bookingOrderId,
+    visit.quoteRequestId,
+    visit.visitNumber
+  );
+
+  // The baseline total to use when no service_visit_pricing row exists yet.
+  // This is exactly what finalizeAndSendAction will send if the admin clicks
+  // "Finalize & Send (no changes)" — the booking's calculated_total, frozen
+  // at booking time. Never display a fallback that differs from what
+  // finalization would actually charge.
+  const bookingBaselineTotal = bookingOrder?.calculatedTotal ?? null;
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
 
@@ -208,7 +227,8 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           ? `${formatInstant(visit.confirmedStartAt)} – ${localTimeOf(visit.confirmedEndAt)}`
           : formatInstant(visit.requestedStartAt)}
         {" · "}
-        {formatCadenceLabel(visit.cleaningType)}
+        {bookingSummary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType)}
+        {bookingSummary?.movePackageLevel === "complete" && " · Complete"}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
       </p>
       {(visit.serviceAddressLine1 || visit.serviceCity) && (
@@ -221,6 +241,14 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       {visit.assignedCleaners.length > 0 && (
         <p className="text-sm text-muted">Assigned: {visit.assignedCleaners.map((c) => c.cleanerName).join(", ")}</p>
       )}
+
+      {/* Booking Summary - shows full quote/booking details */}
+      {bookingSummary && (
+        <div className="mt-6">
+          <BookingSummary data={bookingSummary} showQuoteLink={true} showContact={true} />
+        </div>
+      )}
+
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-surface p-5">
@@ -407,11 +435,87 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5 space-y-4">
           <h2 className="text-sm font-semibold text-foreground">Final Scope &amp; Finalize &amp; Send</h2>
 
-          <dl className="space-y-1 text-sm text-foreground">
-            <div>Originally approved: {visitPricing?.previouslyApprovedAmount !== null && visitPricing?.previouslyApprovedAmount !== undefined ? formatMoney(visitPricing.previouslyApprovedAmount) : "Not yet approved"}</div>
-            {visitPricing && visitPricing.customChargeAmount > 0 && <div className="text-muted">Custom charges: +{formatMoney(visitPricing.customChargeAmount)}</div>}
-            {visitPricing && visitPricing.customDiscountAmount > 0 && <div className="text-muted">Custom discount/credit: -{formatMoney(visitPricing.customDiscountAmount)}</div>}
-            <div>Final (current estimate): {visitPricing ? formatMoney(visitPricing.totalAmount) : "No estimate yet"}</div>
+          {/* Final Cleaning Total breakdown - shows booked baseline when no pricing row exists yet */}
+          <div className="rounded-xl bg-background-alt p-3 space-y-2">
+            <p className="text-xs font-medium text-muted">Final Cleaning Total</p>
+            <dl className="space-y-1 text-sm">
+              {/* Booked total - always show when available */}
+              {bookingBaselineTotal !== null && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Booked total</dt>
+                  <dd className="font-medium text-foreground">{formatMoney(bookingBaselineTotal)}</dd>
+                </div>
+              )}
+
+              {/* Additional charges from visit pricing */}
+              {visitPricing && visitPricing.customChargeAmount > 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Additional charges</dt>
+                  <dd className="text-foreground">+{formatMoney(visitPricing.customChargeAmount)}</dd>
+                </div>
+              )}
+              {visitPricing && visitPricing.customChargeAmount === 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Additional charges</dt>
+                  <dd className="text-muted">$0.00</dd>
+                </div>
+              )}
+              {!visitPricing && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Additional charges</dt>
+                  <dd className="text-muted">$0.00</dd>
+                </div>
+              )}
+
+              {/* Adjustments/discounts from visit pricing */}
+              {visitPricing && visitPricing.customDiscountAmount > 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Adjustments / discounts</dt>
+                  <dd className="text-foreground">-{formatMoney(visitPricing.customDiscountAmount)}</dd>
+                </div>
+              )}
+              {visitPricing && visitPricing.customDiscountAmount === 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Adjustments / discounts</dt>
+                  <dd className="text-muted">$0.00</dd>
+                </div>
+              )}
+              {!visitPricing && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-muted">Adjustments / discounts</dt>
+                  <dd className="text-muted">$0.00</dd>
+                </div>
+              )}
+
+              {/* Total to send - critical: show booking baseline when no visit pricing exists */}
+              <div className="flex items-center justify-between border-t border-border pt-2 mt-2">
+                <dt className="font-medium text-foreground">Total to send</dt>
+                <dd className="font-semibold text-foreground">
+                  {visitPricing
+                    ? formatMoney(visitPricing.totalAmount)
+                    : bookingBaselineTotal !== null
+                      ? formatMoney(bookingBaselineTotal)
+                      : "Price unavailable"}
+                </dd>
+              </div>
+            </dl>
+
+            {/* Package inclusion note when applicable */}
+            {bookingSummary?.movePackageLevel === "complete" && (
+              <p className="text-xs text-muted mt-2">Complete Move-In/Move-Out package included.</p>
+            )}
+          </div>
+
+          {/* Original approved amount - only show if different from current */}
+          {visitPricing?.previouslyApprovedAmount !== null &&
+            visitPricing?.previouslyApprovedAmount !== undefined &&
+            visitPricing.previouslyApprovedAmount !== visitPricing.totalAmount && (
+            <p className="text-xs text-muted">
+              Previously approved: {formatMoney(visitPricing.previouslyApprovedAmount)}
+            </p>
+          )}
+
+          <div className="flex items-center gap-4 text-sm">
             <div>
               Customer approval required:{" "}
               <span className={visitPricing?.requiresCustomerApproval ? "font-semibold text-amber-700" : "font-semibold text-emerald-700"}>
@@ -419,7 +523,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               </span>
             </div>
             <div className="text-xs text-muted">Final Total sent: {finalTotalAlreadySent ? "Yes" : "Not yet"}</div>
-          </dl>
+          </div>
 
           {isRevisionInProgress && (
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
