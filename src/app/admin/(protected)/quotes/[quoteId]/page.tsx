@@ -88,12 +88,10 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
   const isAgreedQuote = isAgreedQuoteSnapshot(quote.pricingSnapshot);
   const agreedQuoteMeta = getAgreedQuoteMeta(quote.pricingSnapshot);
 
-  // Extract Move-In/Move-Out calculation details
+  // Extract Move-In/Move-Out package details (breakdown removed - unreliable when reconstructing)
   const isMoveClean = quote.cleaningType === "move";
   const movePackageLevel = quoteResult?.movePackageLevel ?? quoteInput?.movePackageLevel ?? null;
   const moveCompleteUpgrade = quoteResult?.moveCompleteUpgrade ?? null;
-  const moveFloorApplied = quoteResult?.moveFloorApplied ?? null;
-  const moveEquivalentDeepTotal = quoteResult?.moveEquivalentDeepTotal ?? null;
 
   // First-cleaning discount details
   const hasFirstCleaningDiscount = quoteResult?.discountProgram === "first_cleaning";
@@ -188,6 +186,14 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
             </div>
           )}
 
+          {/* Explanatory note for internal estimate vs booked total */}
+          {internalCalculatedEstimate !== null && (
+            <p className="mt-2 text-xs text-muted">
+              The internal estimate is a mid-point from the pricing engine, not shown to customers.
+              {booked && booked.calculatedTotal !== null && " The booked total below becomes the authoritative amount for finalization."}
+            </p>
+          )}
+
           {/* Booked total (when booked) */}
           {booked && booked.calculatedTotal !== null && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-2 mt-2">
@@ -205,46 +211,9 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
           )}
         </dl>
 
-        {/* Move-In/Move-Out calculation breakdown (admin detail) */}
-        {isMoveClean && (moveFloorApplied !== null || moveEquivalentDeepTotal !== null) && (
-          <details className="mt-4 rounded-lg border border-border p-3">
-            <summary className="cursor-pointer text-xs font-medium text-muted">
-              Move-In/Move-Out calculation details
-            </summary>
-            <dl className="mt-2 space-y-1 text-xs text-muted">
-              {moveFloorApplied !== null && (
-                <div className="flex flex-wrap justify-between gap-x-2">
-                  <dt>Move floor applied</dt>
-                  <dd className="text-foreground">{moveFloorApplied ? "Yes" : "No"}</dd>
-                </div>
-              )}
-              {moveEquivalentDeepTotal !== null && (
-                <div className="flex flex-wrap justify-between gap-x-2">
-                  <dt>Move equivalent deep total</dt>
-                  <dd className="text-foreground">{formatMoney(moveEquivalentDeepTotal)}</dd>
-                </div>
-              )}
-              {movePackageLevel === "complete" && moveCompleteUpgrade !== null && (
-                <div className="flex flex-wrap justify-between gap-x-2">
-                  <dt>Complete package upgrade</dt>
-                  <dd className="text-foreground">+{formatMoney(moveCompleteUpgrade)}</dd>
-                </div>
-              )}
-              {moveEquivalentDeepTotal !== null && moveCompleteUpgrade !== null && (
-                <div className="flex flex-wrap justify-between gap-x-2 border-t border-border pt-1 mt-1">
-                  <dt className="font-medium">Calculated total</dt>
-                  <dd className="font-medium text-foreground">
-                    {formatMoney(moveEquivalentDeepTotal + moveCompleteUpgrade)}
-                  </dd>
-                </div>
-              )}
-              <p className="mt-2 text-xs text-muted">
-                This breakdown shows how the pricing engine calculated the Move-In/Move-Out estimate.
-                The customer-facing quoted range may differ due to range rounding.
-              </p>
-            </dl>
-          </details>
-        )}
+        {/* Note: Move calculation breakdown removed per user request - unreliable when reconstructing
+            pricing from intermediate snapshot values. The displayed totals (quoted range, internal estimate,
+            booked total) are the authoritative saved amounts. */}
 
         {/* Agreed quote details */}
         {isAgreedQuote && agreedQuoteMeta && (

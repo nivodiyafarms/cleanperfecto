@@ -139,20 +139,39 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   const bookingAuthorization = buildBookingAuthorizationEvidence(bookingOrder);
 
   // Resolve booking summary data for the BookingSummary component
+  // Pass all available visit data so the resolver can handle prepaid/recurring visits
+  // that don't have a direct booking_order_id
   const bookingSummary = await resolveBookingSummaryForVisit(
     visitId,
     visit.customerId,
     visit.bookingOrderId,
     visit.quoteRequestId,
-    visit.visitNumber
+    visit.visitNumber,
+    visit.prepaidPackageId,
+    visit.recurringScheduleId,
+    {
+      cleaningType: visit.cleaningType,
+      frequency: visit.frequency,
+      serviceAddressLine1: visit.serviceAddressLine1,
+      serviceAddressLine2: visit.serviceAddressLine2,
+      serviceCity: visit.serviceCity,
+      serviceState: visit.serviceState,
+      serviceZip: visit.serviceZip,
+    }
   );
 
   // The baseline total to use when no service_visit_pricing row exists yet.
-  // This is exactly what finalizeAndSendAction will send if the admin clicks
-  // "Finalize & Send (no changes)" — the booking's calculated_total, frozen
-  // at booking time. Never display a fallback that differs from what
-  // finalization would actually charge.
-  const bookingBaselineTotal = bookingOrder?.calculatedTotal ?? null;
+  // Uses the same pricing sources as finalization:
+  // - One-time: booking_orders.calculated_total
+  // - Prepaid: prepaid_packages.effective_price_per_visit (via bookingSummary)
+  // - Recurring: recurring_scope_versions.approved_base_amount (via bookingSummary)
+  // This is what finalizeAndSendAction will send if the admin clicks
+  // "Finalize & Send (no changes)".
+  const bookingBaselineTotal =
+    bookingOrder?.calculatedTotal ??
+    bookingSummary?.effectivePricePerVisit ??
+    bookingSummary?.recurringApprovedBaseAmount ??
+    null;
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
 
@@ -504,22 +523,60 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                 </dd>
               </div>
 
-              {/* For completed visits with payment, show paid vs outstanding */}
+              {/* For completed visits with payment, show correct payment status */}
               {visit.status === "completed" && visitPayment && (
                 <>
+                  {/* Paid in full */}
                   {visitPayment.status === "paid" && visitPayment.totalAmount !== null && (
                     <div className="flex flex-wrap items-center justify-between gap-x-2 text-emerald-700">
                       <dt className="text-emerald-600">Amount paid (incl. tip & tax)</dt>
                       <dd className="font-medium">{formatMoney(visitPayment.totalAmount)}</dd>
                     </div>
                   )}
-                  {visitPayment.status !== "paid" && visitPricing && (
+                  {/* Partially refunded */}
+                  {visitPayment.status === "partially_refunded" && visitPayment.totalAmount !== null && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
+                        <dt>Originally paid</dt>
+                        <dd className="font-medium text-foreground">{formatMoney(visitPayment.totalAmount)}</dd>
+                      </div>
+                      {visitPayment.refundedAmount > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 text-amber-700">
+                          <dt>Refunded</dt>
+                          <dd className="font-medium">−{formatMoney(visitPayment.refundedAmount)}</dd>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {/* Fully refunded */}
+                  {visitPayment.status === "refunded" && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
+                      <dt>Payment status</dt>
+                      <dd className="font-medium">Fully refunded</dd>
+                    </div>
+                  )}
+                  {/* Unpaid (payment created but not completed) - show outstanding */}
+                  {visitPayment.status === "created" && visitPricing && (
                     <div className="flex flex-wrap items-center justify-between gap-x-2 text-amber-700">
                       <dt className="text-amber-600">Outstanding balance</dt>
                       <dd className="font-medium">{formatMoney(visitPricing.amountDueFromCustomer)}</dd>
                     </div>
                   )}
+                  {/* Failed payment - show outstanding */}
+                  {visitPayment.status === "payment_failed" && visitPricing && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-red-700">
+                      <dt className="text-red-600">Payment failed — outstanding</dt>
+                      <dd className="font-medium">{formatMoney(visitPricing.amountDueFromCustomer)}</dd>
+                    </div>
+                  )}
                 </>
+              )}
+              {/* No payment record yet */}
+              {visit.status === "completed" && !visitPayment && visitPricing && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted">
+                  <dt>Payment status</dt>
+                  <dd className="font-medium">No payment record</dd>
+                </div>
               )}
             </dl>
 

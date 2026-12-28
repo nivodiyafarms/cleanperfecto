@@ -7,6 +7,7 @@ export default async function AdminRequestsPage() {
   const requests = await listRequestedServiceVisits();
 
   // Batch-fetch booking summary data to avoid N+1 queries
+  // Include prepaidPackageId so prepaid visits without direct booking orders resolve correctly
   const summaryMap = await batchResolveBookingSummaryForVisits(
     requests.map((r) => ({
       id: r.id,
@@ -18,6 +19,9 @@ export default async function AdminRequestsPage() {
       serviceCity: r.serviceCity,
       serviceState: r.serviceState,
       serviceZip: r.serviceZip,
+      prepaidPackageId: r.prepaidPackageId,
+      // Note: recurringScheduleId not available on AdminScheduleVisit - recurring visits
+      // without a booking_order_id will show fallback pricing
     }))
   );
 
