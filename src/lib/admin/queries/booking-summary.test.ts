@@ -5,6 +5,7 @@ import {
   getPropertyTypeLabel,
   getConditionLabel,
   getSizeTierLabel,
+  type BookingTypeKind,
 } from "./booking-summary";
 
 describe("getCleaningTypeLabel", () => {
@@ -150,5 +151,17 @@ describe("getSizeTierLabel", () => {
 
   it("returns '—' for undefined", () => {
     expect(getSizeTierLabel(undefined)).toBe("—");
+  });
+});
+
+describe("BookingTypeKind type", () => {
+  it("supports all expected booking type kinds", () => {
+    const kinds: BookingTypeKind[] = ["one_time", "recurring", "prepaid_package", "agreed_quote", "unknown"];
+    expect(kinds).toHaveLength(5);
+    expect(kinds).toContain("one_time");
+    expect(kinds).toContain("recurring");
+    expect(kinds).toContain("prepaid_package");
+    expect(kinds).toContain("agreed_quote");
+    expect(kinds).toContain("unknown");
   });
 });

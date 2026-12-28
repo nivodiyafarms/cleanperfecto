@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { BookingSummaryData } from "@/lib/admin/queries/booking-summary";
+import type { BookingSummaryData, BookingTypeKind } from "@/lib/admin/queries/booking-summary";
 import { formatMoney } from "@/lib/admin/format";
 
 interface BookingSummaryProps {
@@ -12,10 +12,32 @@ interface BookingSummaryProps {
   showQuoteLink?: boolean;
 }
 
+/** Format booking type for display */
+function formatBookingType(kind: BookingTypeKind, isRecurring: boolean, visitNumber: number | null): string {
+  switch (kind) {
+    case "prepaid_package":
+      return visitNumber ? `Prepaid · Visit #${visitNumber}` : "Prepaid Package";
+    case "agreed_quote":
+      return "Agreed Quote";
+    case "recurring":
+      return visitNumber ? `Recurring · Visit #${visitNumber}` : "Recurring";
+    case "one_time":
+      return "One-time";
+    default:
+      return isRecurring ? "Recurring" : "One-time";
+  }
+}
+
 /**
  * Reusable booking summary card for admin pages.
  * Displays booked total, quoted range, property details, package/add-ons,
  * discounts, and customer contact info.
+ *
+ * PRICING DISPLAY:
+ * - Shows booking's calculated_total as the authoritative "Booked total"
+ * - For prepaid packages, shows per-visit coverage separately
+ * - Marks agreed quotes distinctly
+ * - Shows Complete Move package exactly once with "Included" badge
  */
 export function BookingSummary({
   data,
@@ -26,16 +48,15 @@ export function BookingSummary({
   const hasBookedTotal = data.bookedTotal !== null;
   const hasQuotedRange = data.quotedRangeLower !== null && data.quotedRangeUpper !== null;
   const hasDiscount = data.firstCleaningDiscount !== null && data.firstCleaningDiscount > 0;
-  const hasExtras = data.extras.length > 0;
   const isMoveComplete = data.movePackageLevel === "complete";
 
-  // Build package label
-  let packageLabel: string | null = null;
-  if (isMoveComplete) {
-    packageLabel = "Complete Move-In/Move-Out";
-  } else if (data.isPrepaidPackage && data.visitCount) {
-    packageLabel = `${data.visitCount}-Visit Prepaid Package`;
-  }
+  // Filter out move_package entries from extras to avoid duplication
+  // (we display the Complete package separately with consistent formatting)
+  const filteredExtras = data.bookedExtras.filter((line) => line.kind !== "move_package");
+  const hasExtras = filteredExtras.length > 0;
+
+  // Build package/booking type label
+  const bookingTypeLabel = formatBookingType(data.bookingTypeKind, data.isRecurring, data.visitNumber);
 
   return (
     <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
@@ -45,10 +66,14 @@ export function BookingSummary({
       <div className="mt-3">
         <p className="font-medium text-foreground">{data.cleaningTypeLabel}</p>
         <p className="text-sm text-muted">
-          {packageLabel && <span>{packageLabel} · </span>}
-          {data.frequencyLabel}
-          {data.visitNumber && <span> · Visit #{data.visitNumber}</span>}
+          {bookingTypeLabel}
+          {data.frequencyLabel && data.bookingTypeKind !== "one_time" && ` · ${data.frequencyLabel}`}
         </p>
+        {data.isAgreedQuote && (
+          <span className="mt-1 inline-block rounded bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-800">
+            Agreed Quote
+          </span>
+        )}
       </div>
 
       {/* Pricing section - always visible */}
@@ -56,7 +81,7 @@ export function BookingSummary({
         <p className="text-xs font-medium text-muted">Pricing</p>
 
         {hasQuotedRange && (
-          <div className="flex items-center justify-between text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
             <span className="text-muted">Quoted range</span>
             <span className="text-foreground">
               {formatMoney(data.quotedRangeLower!)}–{formatMoney(data.quotedRangeUpper!)}
@@ -65,7 +90,7 @@ export function BookingSummary({
         )}
 
         {hasDiscount && (
-          <div className="flex items-center justify-between text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
             <span className="text-muted">
               First-cleaning discount
               {data.firstCleaningDiscountPercent && ` (${data.firstCleaningDiscountPercent}%)`}
@@ -78,9 +103,9 @@ export function BookingSummary({
         )}
 
         {hasBookedTotal && (
-          <div className="flex items-center justify-between text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
             <span className="font-medium text-foreground">
-              {data.isPrepaidPackage ? "Package total" : "Booked total"}
+              {data.isPrepaidPackage ? "Per-visit coverage" : "Booked total"}
             </span>
             <span className="font-semibold text-foreground">{formatMoney(data.bookedTotal!)}</span>
           </div>
@@ -90,9 +115,16 @@ export function BookingSummary({
           <p className="text-sm text-muted">Price unavailable</p>
         )}
 
+        {data.isPrepaidPackage && data.prepaidPackageTotal !== null && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+            <span className="text-muted">Package total ({data.visitCount ?? 6} visits)</span>
+            <span className="text-foreground">{formatMoney(data.prepaidPackageTotal)}</span>
+          </div>
+        )}
+
         {data.isPrepaidPackage && data.effectivePricePerVisit !== null && (
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted">Per-visit value</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+            <span className="text-muted">Effective per-visit</span>
             <span className="text-foreground">{formatMoney(data.effectivePricePerVisit)}</span>
           </div>
         )}
@@ -103,22 +135,24 @@ export function BookingSummary({
         <div className="mt-4 space-y-2">
           <p className="text-xs font-medium text-muted">Package & Add-ons</p>
           <ul className="space-y-1 text-sm">
-            {isMoveComplete && data.moveCompleteUpgrade !== null && (
-              <li className="flex items-center justify-between">
-                <span className="text-foreground">Complete Move-In/Move-Out</span>
-                <span className="text-foreground">
-                  {formatMoney(data.moveCompleteUpgrade)}
+            {/* Complete Move package - shown exactly once */}
+            {isMoveComplete && (
+              <li className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className="min-w-0 break-words text-foreground">Complete Move-In/Move-Out package</span>
+                <span className="flex-shrink-0 text-foreground">
+                  {data.moveCompleteUpgrade !== null ? formatMoney(data.moveCompleteUpgrade) : "—"}
                   <span className="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Included</span>
                 </span>
               </li>
             )}
-            {data.extras.map((line, index) => (
-              <li key={`${line.label}-${index}`} className="flex items-center justify-between">
-                <span className="text-foreground">
+            {/* Other extras (excluding move_package which is shown above) */}
+            {filteredExtras.map((line, index) => (
+              <li key={`${line.label}-${index}`} className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className="min-w-0 break-words text-foreground">
                   {line.label}
                   {line.quantityLabel && <span className="text-muted"> ({line.quantityLabel})</span>}
                 </span>
-                <span className="text-foreground">
+                <span className="flex-shrink-0 text-foreground">
                   {line.customQuote ? (
                     <span className="text-muted">Custom quote</span>
                   ) : line.amount !== null ? (
@@ -136,11 +170,21 @@ export function BookingSummary({
               </li>
             ))}
           </ul>
-          {(isMoveComplete || hasExtras) && (
-            <p className="text-xs text-muted">
-              Package and selected extras are already included in the booked total.
-            </p>
-          )}
+          <p className="text-xs text-muted">
+            Package and selected extras are already included in the booked total.
+          </p>
+        </div>
+      )}
+
+      {/* Extras changed indicator */}
+      {data.extrasChanged && expanded && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2">
+          <p className="text-xs font-medium text-amber-800">
+            Extras changed from original quote
+          </p>
+          <p className="mt-1 text-xs text-amber-700">
+            The customer modified their selections before booking.
+          </p>
         </div>
       )}
 
@@ -161,7 +205,8 @@ export function BookingSummary({
                 <dd className="text-foreground">{data.fullBathrooms}</dd>
               </>
             )}
-            {data.halfBathrooms !== null && data.halfBathrooms > 0 && (
+            {/* Show half bathrooms even when zero */}
+            {data.halfBathrooms !== null && (
               <>
                 <dt className="text-muted">Half bathrooms</dt>
                 <dd className="text-foreground">{data.halfBathrooms}</dd>
@@ -202,7 +247,10 @@ export function BookingSummary({
               <div>
                 <dt className="sr-only">Phone</dt>
                 <dd>
-                  <a href={`tel:${data.customerPhone}`} className="text-secondary hover:underline">
+                  <a
+                    href={`tel:${data.customerPhone}`}
+                    className="inline-block min-h-[44px] min-w-[44px] py-2 text-secondary hover:underline"
+                  >
                     {data.customerPhone}
                   </a>
                 </dd>
@@ -212,7 +260,10 @@ export function BookingSummary({
               <div>
                 <dt className="sr-only">Email</dt>
                 <dd>
-                  <a href={`mailto:${data.customerEmail}`} className="text-secondary hover:underline">
+                  <a
+                    href={`mailto:${data.customerEmail}`}
+                    className="inline-block min-h-[44px] min-w-[44px] break-all py-2 text-secondary hover:underline"
+                  >
                     {data.customerEmail}
                   </a>
                 </dd>
@@ -239,68 +290,12 @@ export function BookingSummary({
         <div className="mt-4">
           <Link
             href={`/admin/quotes/${data.quoteRequestId}`}
-            className="text-sm font-medium text-secondary hover:underline"
+            className="inline-block min-h-[44px] min-w-[44px] py-2 text-sm font-medium text-secondary hover:underline"
           >
             View full quote →
           </Link>
         </div>
       )}
-    </div>
-  );
-}
-
-/**
- * Compact booking summary for list views.
- */
-export function BookingSummaryCompact({
-  data,
-}: {
-  data: {
-    cleaningTypeLabel: string;
-    frequencyLabel: string;
-    bookedTotal: number | null;
-    quotedRangeUpper: number | null;
-    movePackageLevel: "basic" | "complete" | null;
-    visitNumber: number | null;
-    bedrooms: number | null;
-    fullBathrooms: number | null;
-    serviceCity: string | null;
-    serviceState: string | null;
-    serviceZip: string | null;
-  };
-}) {
-  const hasPrice = data.bookedTotal !== null;
-  const isMoveComplete = data.movePackageLevel === "complete";
-
-  return (
-    <div className="text-sm">
-      <div className="flex items-baseline gap-2">
-        {hasPrice && <span className="font-semibold text-foreground">{formatMoney(data.bookedTotal!)}</span>}
-        {!hasPrice && data.quotedRangeUpper !== null && (
-          <span className="text-muted">~{formatMoney(data.quotedRangeUpper)}</span>
-        )}
-        {!hasPrice && data.quotedRangeUpper === null && (
-          <span className="text-muted">Price unavailable</span>
-        )}
-      </div>
-      <p className="text-muted">
-        {data.cleaningTypeLabel}
-        {isMoveComplete && " · Complete"}
-        {data.visitNumber && ` · Visit #${data.visitNumber}`}
-      </p>
-      {(data.bedrooms !== null || data.fullBathrooms !== null) && (
-        <p className="text-muted">
-          {data.bedrooms !== null && `${data.bedrooms} Bed`}
-          {data.bedrooms !== null && data.fullBathrooms !== null && " · "}
-          {data.fullBathrooms !== null && `${data.fullBathrooms} Bath`}
-        </p>
-      )}
-      {(data.serviceCity || data.serviceState || data.serviceZip) && (
-        <p className="text-muted">
-          {[data.serviceCity, data.serviceState, data.serviceZip].filter(Boolean).join(", ")}
-        </p>
-      )}
-      <p className="text-muted">{data.frequencyLabel}</p>
     </div>
   );
 }

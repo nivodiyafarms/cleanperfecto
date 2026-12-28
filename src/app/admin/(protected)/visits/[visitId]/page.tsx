@@ -439,57 +439,62 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           <div className="rounded-xl bg-background-alt p-3 space-y-2">
             <p className="text-xs font-medium text-muted">Final Cleaning Total</p>
             <dl className="space-y-1 text-sm">
-              {/* Booked total - always show when available */}
+              {/* Booked or applicable visit price */}
               {bookingBaselineTotal !== null && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Booked total</dt>
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">
+                    {bookingSummary?.isPrepaidPackage ? "Per-visit coverage" : "Booked total"}
+                  </dt>
                   <dd className="font-medium text-foreground">{formatMoney(bookingBaselineTotal)}</dd>
                 </div>
               )}
+              {bookingBaselineTotal === null && !visitPricing && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">Booked total</dt>
+                  <dd className="text-muted">Price unavailable</dd>
+                </div>
+              )}
 
-              {/* Additional charges from visit pricing */}
+              {/* Add-on adjustments from visit pricing (only show if non-zero or if pricing exists) */}
+              {visitPricing && visitPricing.addOnAmount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">Add-on adjustments</dt>
+                  <dd className="text-foreground">+{formatMoney(visitPricing.addOnAmount)}</dd>
+                </div>
+              )}
+
+              {/* Custom charges from visit pricing */}
               {visitPricing && visitPricing.customChargeAmount > 0 && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Additional charges</dt>
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">Custom charges</dt>
                   <dd className="text-foreground">+{formatMoney(visitPricing.customChargeAmount)}</dd>
                 </div>
               )}
-              {visitPricing && visitPricing.customChargeAmount === 0 && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Additional charges</dt>
-                  <dd className="text-muted">$0.00</dd>
-                </div>
-              )}
-              {!visitPricing && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Additional charges</dt>
-                  <dd className="text-muted">$0.00</dd>
-                </div>
-              )}
 
-              {/* Adjustments/discounts from visit pricing */}
+              {/* Custom discounts from visit pricing */}
               {visitPricing && visitPricing.customDiscountAmount > 0 && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Adjustments / discounts</dt>
-                  <dd className="text-foreground">-{formatMoney(visitPricing.customDiscountAmount)}</dd>
-                </div>
-              )}
-              {visitPricing && visitPricing.customDiscountAmount === 0 && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Adjustments / discounts</dt>
-                  <dd className="text-muted">$0.00</dd>
-                </div>
-              )}
-              {!visitPricing && (
-                <div className="flex items-center justify-between">
-                  <dt className="text-muted">Adjustments / discounts</dt>
-                  <dd className="text-muted">$0.00</dd>
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">Custom discounts</dt>
+                  <dd className="text-foreground">−{formatMoney(visitPricing.customDiscountAmount)}</dd>
                 </div>
               )}
 
-              {/* Total to send - critical: show booking baseline when no visit pricing exists */}
-              <div className="flex items-center justify-between border-t border-border pt-2 mt-2">
-                <dt className="font-medium text-foreground">Total to send</dt>
+              {/* Prepaid coverage for package visits */}
+              {bookingSummary?.isPrepaidPackage && visitPricing && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dt className="text-muted">Prepaid coverage</dt>
+                  <dd className="text-emerald-700">
+                    −{formatMoney(visitPricing.baseAmount)}
+                    <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">Applied</span>
+                  </dd>
+                </div>
+              )}
+
+              {/* Total to send / Final total - for completed visits, distinguish paid vs outstanding */}
+              <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-2 mt-2">
+                <dt className="font-medium text-foreground">
+                  {visit.status === "completed" ? "Final total" : "Total to send"}
+                </dt>
                 <dd className="font-semibold text-foreground">
                   {visitPricing
                     ? formatMoney(visitPricing.totalAmount)
@@ -498,6 +503,24 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                       : "Price unavailable"}
                 </dd>
               </div>
+
+              {/* For completed visits with payment, show paid vs outstanding */}
+              {visit.status === "completed" && visitPayment && (
+                <>
+                  {visitPayment.status === "paid" && visitPayment.totalAmount !== null && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-emerald-700">
+                      <dt className="text-emerald-600">Amount paid (incl. tip & tax)</dt>
+                      <dd className="font-medium">{formatMoney(visitPayment.totalAmount)}</dd>
+                    </div>
+                  )}
+                  {visitPayment.status !== "paid" && visitPricing && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-amber-700">
+                      <dt className="text-amber-600">Outstanding balance</dt>
+                      <dd className="font-medium">{formatMoney(visitPricing.amountDueFromCustomer)}</dd>
+                    </div>
+                  )}
+                </>
+              )}
             </dl>
 
             {/* Package inclusion note when applicable */}

@@ -33,7 +33,12 @@ export default async function AdminRequestsPage() {
           {requests.map((visit) => {
             const summary = summaryMap.get(visit.id);
             const hasPrice = summary?.bookedTotal !== null;
+            const hasQuotedRange = summary?.quotedRangeLower !== null && summary?.quotedRangeUpper !== null;
             const cleaningTypeLabel = summary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType);
+
+            // Location parts (may be empty)
+            const locationParts = [visit.serviceCity, visit.serviceState, summary?.serviceZip ?? visit.serviceZip].filter(Boolean);
+            const hasLocation = locationParts.length > 0;
 
             return (
               <li key={visit.id}>
@@ -44,31 +49,34 @@ export default async function AdminRequestsPage() {
                       {hasPrice && (
                         <span className="font-semibold text-foreground">{formatMoney(summary!.bookedTotal!)}</span>
                       )}
-                      {!hasPrice && summary?.quotedRangeUpper !== null && summary?.quotedRangeUpper !== undefined && (
-                        <span className="text-muted">~{formatMoney(summary.quotedRangeUpper)}</span>
+                      {!hasPrice && hasQuotedRange && (
+                        <span className="text-muted">
+                          Quoted: {formatMoney(summary!.quotedRangeLower!)}–{formatMoney(summary!.quotedRangeUpper!)}
+                        </span>
+                      )}
+                      {!hasPrice && !hasQuotedRange && (
+                        <span className="text-muted">Price unavailable</span>
                       )}
                     </div>
                     <p className="text-muted">
                       {cleaningTypeLabel}
                       {summary?.movePackageLevel === "complete" && " · Complete"}
                       {visit.visitNumber ? ` · Visit #${visit.visitNumber}` : ""}
+                      {summary?.isAgreedQuote && " · Agreed Quote"}
                     </p>
-                    {(summary?.bedrooms !== null && summary?.bedrooms !== undefined) ||
-                     (summary?.fullBathrooms !== null && summary?.fullBathrooms !== undefined) ? (
+                    {(summary?.bedrooms != null || summary?.fullBathrooms != null) && (
                       <p className="text-muted">
                         {summary?.bedrooms != null && `${summary.bedrooms} Bed`}
                         {summary?.bedrooms != null && summary?.fullBathrooms != null && " · "}
                         {summary?.fullBathrooms != null && `${summary.fullBathrooms} Bath`}
                         {summary?.squareFeet != null && ` · ${summary.squareFeet.toLocaleString()} sq ft`}
                       </p>
-                    ) : null}
-                    {(visit.serviceCity || visit.serviceZip) && (
-                      <p className="text-muted">
-                        {[visit.serviceCity, visit.serviceState, visit.serviceZip].filter(Boolean).join(", ")}
-                        {" · "}
-                        {summary?.frequencyLabel ?? "One-time"}
-                      </p>
                     )}
+                    {/* Show frequency always, location when available */}
+                    <p className="text-muted">
+                      {hasLocation && `${locationParts.join(", ")} · `}
+                      {summary?.frequencyLabel ?? "One-time"}
+                    </p>
                   </div>
                   <div className="text-right text-muted sm:flex-shrink-0">
                     <p>{formatInstant(visit.requestedStartAt)}</p>

@@ -3,7 +3,7 @@ import "server-only";
 import type { BookingOrderRow } from "@/lib/booking/types";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { quoteDisplayAmount, type PricingSnapshotRow } from "./quotes";
+import type { PricingSnapshotRow } from "./quotes";
 import { extrasLinesFromSnapshot, type ExtraLine } from "@/lib/quote/extras-lines";
 import { SERVICES } from "@/lib/services";
 
@@ -16,6 +16,16 @@ export function getCleaningTypeLabel(cleaningType: string | null): string {
   const service = SERVICES.find((s) => s.id === cleaningType);
   return service?.name ?? cleaningType;
 }
+
+/**
+ * Booking type classification for display purposes.
+ */
+export type BookingTypeKind =
+  | "one_time"
+  | "recurring"
+  | "prepaid_package"
+  | "agreed_quote"
+  | "unknown";
 
 /**
  * Frequency label: converts frequency enum values to customer-facing text.
@@ -124,7 +134,7 @@ export interface BookingSummaryData {
   /** Condition label */
   conditionLabel: string;
 
-  /** Service address - full formatted string */
+  /** Service address - full formatted string (includes ZIP) */
   serviceAddress: string | null;
   /** Service city */
   serviceCity: string | null;
@@ -137,7 +147,7 @@ export interface BookingSummaryData {
   quotedRangeLower: number | null;
   /** Original quoted range upper bound */
   quotedRangeUpper: number | null;
-  /** Booked total (from booking_orders.calculated_total or display_range_upper) */
+  /** Booked total (from booking_orders.calculated_total — the actual amount for finalization) */
   bookedTotal: number | null;
   /** First-cleaning discount amount applied */
   firstCleaningDiscount: number | null;
@@ -148,11 +158,21 @@ export interface BookingSummaryData {
 
   /** Complete Move package upgrade price if applicable */
   moveCompleteUpgrade: number | null;
-  /** Add-ons/extras with pricing info */
-  extras: ExtraLine[];
+  /** Add-ons/extras with pricing info from booking snapshot (what was actually booked) */
+  bookedExtras: ExtraLine[];
+  /** Add-ons/extras from original quote snapshot (for comparison when different) */
+  originalQuotedExtras: ExtraLine[];
+  /** Whether booked extras differ from originally quoted extras */
+  extrasChanged: boolean;
 
   /** Is this a prepaid package? */
   isPrepaidPackage: boolean;
+  /** Is this a recurring booking (not prepaid)? */
+  isRecurring: boolean;
+  /** Is this an agreed quote booking? */
+  isAgreedQuote: boolean;
+  /** Booking type classification */
+  bookingTypeKind: BookingTypeKind;
   /** Number of visits in package */
   visitCount: number | null;
   /** Prepaid package total */
@@ -160,8 +180,11 @@ export interface BookingSummaryData {
   /** Effective per-visit price */
   effectivePricePerVisit: number | null;
 
-  /** Visit number within package */
+  /** Visit number within package or recurring schedule */
   visitNumber: number | null;
+
+  /** Internal calculated estimate (from pricing engine, before rounding to customer-facing range) */
+  internalCalculatedEstimate: number | null;
 }
 
 /**
@@ -173,9 +196,37 @@ export async function getBookingOrderById(bookingOrderId: string): Promise<Booki
   return repo.findBookingOrderById(bookingOrderId);
 }
 
+/** Check if a quote has agreed-quote metadata in its snapshot */
+function isAgreedQuoteSnapshot(snapshot: PricingSnapshotRow | null): boolean {
+  if (!snapshot) return false;
+  // Agreed quotes have agreedQuote metadata in their snapshot
+  const rawSnapshot = snapshot as Record<string, unknown>;
+  return rawSnapshot.agreedQuote != null;
+}
+
+/** Compare two extras arrays for differences */
+function extrasSignature(lines: ExtraLine[]): string {
+  return JSON.stringify(
+    lines.map((line) => ({
+      kind: line.kind,
+      label: line.label,
+      amount: line.amount,
+      quantityLabel: line.quantityLabel,
+    })).sort((a, b) => a.label.localeCompare(b.label))
+  );
+}
+
 /**
  * Resolves full BookingSummaryData for a service visit.
  * Uses booking_orders and quote_requests to build the summary.
+ *
+ * PRICING ACCURACY: Uses the same saved pricing sources as finalization:
+ * - One-time: booking_orders.calculated_total (frozen at booking time)
+ * - Agreed quote: The negotiated price from the booking snapshot
+ * - Recurring: Would use recurring_scope_versions.approved_base_amount (not shown here, requires visit pricing)
+ * - Prepaid: Per-visit coverage from booking + any additional amount due from visit pricing
+ *
+ * Never recalculates using today's pricing catalog.
  */
 export async function resolveBookingSummaryForVisit(
   visitId: string,
@@ -201,18 +252,19 @@ export async function resolveBookingSummaryForVisit(
   let bookingOrder: BookingOrderRow | null = null;
   let quoteSnapshot: PricingSnapshotRow | null = null;
   let customerMessage: string | null = null;
+  let quoteZip: string | null = null;
 
   // Fetch booking order if available
   if (bookingOrderId) {
     bookingOrder = await bookingRepo.findBookingOrderById(bookingOrderId);
   }
 
-  // Fetch quote request for additional details (message, original quote)
+  // Fetch quote request for additional details (message, original quote, ZIP)
   const quoteId = quoteRequestId ?? bookingOrder?.quoteRequestId ?? null;
   if (quoteId) {
     const { data: quote, error: quoteError } = await supabase
       .from("quote_requests")
-      .select("id,message,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,prepaid_package_total")
+      .select("id,message,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,prepaid_package_total,zip")
       .eq("id", quoteId)
       .maybeSingle();
 
@@ -223,6 +275,7 @@ export async function resolveBookingSummaryForVisit(
     if (quote) {
       customerMessage = quote.message;
       quoteSnapshot = quote.pricing_snapshot as PricingSnapshotRow | null;
+      quoteZip = quote.zip as string | null;
     }
   }
 
@@ -231,20 +284,55 @@ export async function resolveBookingSummaryForVisit(
     return null;
   }
 
-  const snapshot = bookingOrder?.pricingSnapshot ?? quoteSnapshot;
+  // Use booking snapshot as primary source (what was actually booked)
+  const bookingSnapshot = bookingOrder?.pricingSnapshot ?? null;
+  const snapshot = bookingSnapshot ?? quoteSnapshot;
   const input = snapshot?.input;
   const result = snapshot?.result;
 
-  // Extract extras from the snapshot
-  const extras = extrasLinesFromSnapshot(snapshot);
+  // Extract extras from booking snapshot (what was booked) and original quote (for comparison)
+  const bookedExtras = extrasLinesFromSnapshot(bookingSnapshot);
+  const originalQuotedExtras = quoteSnapshot ? extrasLinesFromSnapshot(quoteSnapshot) : [];
+  const extrasChanged = quoteSnapshot !== null && bookingSnapshot !== null &&
+    extrasSignature(bookedExtras) !== extrasSignature(originalQuotedExtras);
 
-  // Build address string
+  // Determine booking type
+  const isPrepaidPackage = bookingOrder?.bookingType === "prepaid_package";
+  const frequency = bookingOrder?.frequency ?? input?.frequency ?? null;
+  const isRecurring = !isPrepaidPackage && frequency !== null && frequency !== "one_time";
+  const isAgreedQuote = isAgreedQuoteSnapshot(bookingSnapshot) || isAgreedQuoteSnapshot(quoteSnapshot);
+
+  let bookingTypeKind: BookingTypeKind = "unknown";
+  if (isPrepaidPackage) {
+    bookingTypeKind = "prepaid_package";
+  } else if (isAgreedQuote) {
+    bookingTypeKind = "agreed_quote";
+  } else if (isRecurring) {
+    bookingTypeKind = "recurring";
+  } else if (bookingOrder) {
+    bookingTypeKind = "one_time";
+  }
+
+  // Get ZIP from booking snapshot input, booking address, or quote
+  const serviceZip = input?.zip ?? quoteZip ?? null;
+
+  // Build address string with ZIP
   const addressParts = [
     bookingOrder?.serviceAddressLine1,
     bookingOrder?.serviceAddressLine2,
     bookingOrder?.serviceCity,
     bookingOrder?.serviceState,
+    serviceZip,
   ].filter(Boolean);
+
+  // For one-time bookings, bookedTotal is calculated_total (the finalization baseline).
+  // For prepaid packages, we show the per-visit effective price, not the package total.
+  // Never use quoteDisplayAmount which could return prepaid_package_total — that's for
+  // the package listing, not individual visit display.
+  const bookedTotal = bookingOrder?.calculatedTotal ?? result?.calculatedTotal ?? null;
+
+  // Internal calculated estimate (before customer-facing range was applied)
+  const internalCalculatedEstimate = result?.calculatedTotal ?? null;
 
   return {
     customerName: customer?.name ?? "Unknown customer",
@@ -268,17 +356,11 @@ export async function resolveBookingSummaryForVisit(
     serviceAddress: addressParts.length > 0 ? addressParts.join(", ") : null,
     serviceCity: bookingOrder?.serviceCity ?? null,
     serviceState: bookingOrder?.serviceState ?? null,
-    serviceZip: null, // Not stored on booking_orders, would need quote
+    serviceZip,
 
     quotedRangeLower: bookingOrder?.displayRangeLower ?? result?.range?.lower ?? null,
     quotedRangeUpper: bookingOrder?.displayRangeUpper ?? result?.range?.upper ?? null,
-    bookedTotal: bookingOrder
-      ? quoteDisplayAmount({
-          prepaid_package_total: bookingOrder.prepaidPackageTotal,
-          display_range_upper: bookingOrder.displayRangeUpper,
-          calculated_total: bookingOrder.calculatedTotal,
-        })
-      : result?.calculatedTotal ?? null,
+    bookedTotal,
     firstCleaningDiscount:
       result?.discountProgram === "first_cleaning" && typeof result?.firstCleaningDiscount === "number"
         ? result.firstCleaningDiscount
@@ -293,14 +375,21 @@ export async function resolveBookingSummaryForVisit(
       result?.movePackageLevel === "complete" && typeof result?.moveCompleteUpgrade === "number"
         ? result.moveCompleteUpgrade
         : null,
-    extras,
+    bookedExtras,
+    originalQuotedExtras,
+    extrasChanged,
 
-    isPrepaidPackage: bookingOrder?.bookingType === "prepaid_package",
+    isPrepaidPackage,
+    isRecurring,
+    isAgreedQuote,
+    bookingTypeKind,
     visitCount: bookingOrder?.visitCount ?? result?.visitCount ?? null,
     prepaidPackageTotal: bookingOrder?.prepaidPackageTotal ?? result?.prepaidPackageTotal ?? null,
     effectivePricePerVisit: bookingOrder?.effectivePricePerVisit ?? result?.effectivePricePerVisit ?? null,
 
     visitNumber,
+
+    internalCalculatedEstimate,
   };
 }
 
@@ -310,7 +399,10 @@ export interface BookingSummaryListItem {
   customerName: string;
   cleaningTypeLabel: string;
   frequencyLabel: string;
+  /** The actual booked total (calculated_total) — the finalization baseline */
   bookedTotal: number | null;
+  /** Original quoted range upper bound (for display when bookedTotal unavailable) */
+  quotedRangeLower: number | null;
   quotedRangeUpper: number | null;
   serviceCity: string | null;
   serviceState: string | null;
@@ -320,11 +412,18 @@ export interface BookingSummaryListItem {
   squareFeet: number | null;
   visitNumber: number | null;
   movePackageLevel: "basic" | "complete" | null;
+  /** Booking type classification */
+  bookingTypeKind: BookingTypeKind;
+  /** Is this an agreed quote? */
+  isAgreedQuote: boolean;
 }
 
 /**
  * Batch-fetches booking summary data for multiple visits.
  * Optimized to avoid N+1 queries - fetches all bookings in one query.
+ *
+ * PRICING ACCURACY: Uses calculated_total (the actual finalization baseline),
+ * never substitutes promotional prices or recalculates with today's catalog.
  */
 export async function batchResolveBookingSummaryForVisits(
   visits: Array<{
@@ -352,8 +451,11 @@ export async function batchResolveBookingSummaryForVisits(
     string,
     {
       calculated_total: number | null;
+      display_range_lower: number | null;
       display_range_upper: number | null;
       prepaid_package_total: number | null;
+      booking_type: string | null;
+      frequency: string | null;
       pricing_snapshot: PricingSnapshotRow | null;
     }
   >();
@@ -361,7 +463,7 @@ export async function batchResolveBookingSummaryForVisits(
   if (bookingOrderIds.length > 0) {
     const { data: bookingOrders, error } = await supabase
       .from("booking_orders")
-      .select("id,calculated_total,display_range_upper,prepaid_package_total,pricing_snapshot")
+      .select("id,calculated_total,display_range_lower,display_range_upper,prepaid_package_total,booking_type,frequency,pricing_snapshot")
       .in("id", bookingOrderIds);
 
     if (error) {
@@ -371,8 +473,11 @@ export async function batchResolveBookingSummaryForVisits(
     for (const order of bookingOrders ?? []) {
       bookingOrdersMap.set(order.id, {
         calculated_total: order.calculated_total != null ? Number(order.calculated_total) : null,
+        display_range_lower: order.display_range_lower != null ? Number(order.display_range_lower) : null,
         display_range_upper: order.display_range_upper != null ? Number(order.display_range_upper) : null,
         prepaid_package_total: order.prepaid_package_total != null ? Number(order.prepaid_package_total) : null,
+        booking_type: order.booking_type as string | null,
+        frequency: order.frequency as string | null,
         pricing_snapshot: order.pricing_snapshot as PricingSnapshotRow | null,
       });
     }
@@ -402,13 +507,9 @@ export async function batchResolveBookingSummaryForVisits(
     const input = snapshot?.input;
     const snapshotResult = snapshot?.result;
 
-    const bookedTotal = booking
-      ? quoteDisplayAmount({
-          prepaid_package_total: booking.prepaid_package_total,
-          display_range_upper: booking.display_range_upper,
-          calculated_total: booking.calculated_total,
-        })
-      : null;
+    // Use calculated_total directly — this is the finalization baseline.
+    // Never use quoteDisplayAmount which could return prepaid_package_total.
+    const bookedTotal = booking?.calculated_total ?? null;
 
     // Extract property details from pricing snapshot if available
     const bedrooms = input?.rooms?.bedrooms ?? null;
@@ -419,21 +520,41 @@ export async function batchResolveBookingSummaryForVisits(
     const movePackageLevel: "basic" | "complete" | null =
       input?.cleaningType === "move" ? (input?.movePackageLevel ?? snapshotResult?.movePackageLevel ?? "basic") : null;
 
+    // Determine booking type
+    const isPrepaidPackage = booking?.booking_type === "prepaid_package";
+    const frequency = booking?.frequency ?? visit.frequency ?? input?.frequency ?? null;
+    const isRecurring = !isPrepaidPackage && frequency !== null && frequency !== "one_time";
+    const isAgreedQuote = isAgreedQuoteSnapshot(snapshot ?? null);
+
+    let bookingTypeKind: BookingTypeKind = "unknown";
+    if (isPrepaidPackage) {
+      bookingTypeKind = "prepaid_package";
+    } else if (isAgreedQuote) {
+      bookingTypeKind = "agreed_quote";
+    } else if (isRecurring) {
+      bookingTypeKind = "recurring";
+    } else if (booking) {
+      bookingTypeKind = "one_time";
+    }
+
     result.set(visit.id, {
       visitId: visit.id,
       customerName: customerNameMap.get(visit.customerId) ?? "Unknown customer",
       cleaningTypeLabel: getCleaningTypeLabel(visit.cleaningType ?? input?.cleaningType ?? null),
       frequencyLabel: getFrequencyLabel(visit.frequency ?? input?.frequency ?? null),
       bookedTotal,
+      quotedRangeLower: booking?.display_range_lower ?? snapshotResult?.range?.lower ?? null,
       quotedRangeUpper: booking?.display_range_upper ?? snapshotResult?.range?.upper ?? null,
       serviceCity: visit.serviceCity,
       serviceState: visit.serviceState,
-      serviceZip: visit.serviceZip,
+      serviceZip: visit.serviceZip ?? input?.zip ?? null,
       bedrooms,
       fullBathrooms,
       squareFeet,
       visitNumber: visit.visitNumber,
       movePackageLevel,
+      bookingTypeKind,
+      isAgreedQuote,
     });
   }
 
