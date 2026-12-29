@@ -8,8 +8,10 @@ import RewardsOngoingOffer from "@/components/offers/RewardsOngoingOffer";
 import { resolveNormalBookingCheckoutPricing } from "@/lib/booking/resolve-booking-checkout-pricing";
 import {
   decemberOfferCheckoutExpiresAtUnix,
+  firstCleaningOfferCheckoutExpiresAtUnix,
   resolveLockedOfferPercent,
   resolveQuoteOfferAsOf,
+  shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "@/lib/booking/resolve-quote-offer-as-of";
 import {
   NEW_YEAR_OFFER_ENDS_AT,
@@ -196,15 +198,17 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(checkout.ok).toBe(false);
   });
 
-  it("keeps the December 30-minute Stripe grace unchanged", () => {
+  it("keeps the December 30-minute Stripe grace and extends the same TTL to New Year 15%", () => {
     const created = new Date("2026-12-31T23:50:00-06:00");
     expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(Math.floor(created.getTime() / 1000) + 1800);
     expect(decemberOfferCheckoutExpiresAtUnix(MIDNIGHT)).toBeNull();
+    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
+    expect(firstCleaningOfferCheckoutExpiresAtUnix(FEBRUARY)).toBe(Math.floor(FEBRUARY.getTime() / 1000) + 1800);
     const attempt = readFileSync("src/lib/booking/create-checkout-attempt.ts", "utf8");
-    // Reuse of an already-open session skips the cutoff gate.
-    const reuse = attempt.slice(attempt.indexOf("if (active)"), attempt.indexOf("params.assertStillBookable?.()"));
-    expect(reuse).toContain('liveSession.status === "open"');
-    expect(reuse).not.toContain("assertStillBookable?.()");
+    // Reuse of an already-open session skips the cutoff gate; expired sessions
+    // never bypass offer eligibility.
+    expect(attempt).toContain("isLiveSessionReusable");
+    expect(attempt).toContain("CheckoutExpiredRefreshError");
   });
 
   it("preserves explicit no-offer snapshots in January", () => {
@@ -241,12 +245,15 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(resolved.lockedOfferPercent).toBe(25);
   });
 
-  it("does not apply the December session expiry to 15% bookings", () => {
+  it("applies the shared 30-minute first-cleaning checkout expiry to 15% and 20% bookings", () => {
     for (const file of [
       "src/lib/booking/create-normal-booking-checkout.ts",
       "src/lib/booking/create-prepaid-package-checkout.ts",
     ]) {
-      expect(readFileSync(file, "utf8")).toContain("offerResolved.lockedOfferPercent === 20");
+      const source = readFileSync(file, "utf8");
+      expect(source).toContain("shouldApplyFirstCleaningOfferCheckoutExpiry");
+      expect(source).toContain("firstCleaningOfferCheckoutExpiresAtUnix");
+      expect(source).not.toContain("offerResolved.lockedOfferPercent === 20");
     }
   });
 });

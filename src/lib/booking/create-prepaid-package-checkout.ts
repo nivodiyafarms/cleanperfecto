@@ -17,8 +17,10 @@ import { getQuoteForBooking } from "./get-quote-for-booking";
 import { PREPAID_FREQUENCY_LABELS } from "./labels";
 import { resolvePrepaidBookingCheckoutPricing } from "./resolve-booking-checkout-pricing";
 import {
-  decemberOfferCheckoutExpiresAtUnix,
+  CheckoutExpiredRefreshError,
+  firstCleaningOfferCheckoutExpiresAtUnix,
   resolveQuoteOfferAsOf,
+  shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
@@ -56,8 +58,9 @@ export type CreatePrepaidPackageCheckoutResult =
 /**
  * Server action for the 6+ Cleaning Prepaid Package path: always a revised
  * estimate vs the one-visit quote (requires acceptance), freezes a booking
- * order, and redirects to Stripe Checkout in `payment` mode. December promo
- * sessions use expires_at = creation + 30 minutes.
+ * order, and redirects to Stripe Checkout in `payment` mode. First-cleaning
+ * promo sessions (December 20%, New Year 15%, future) use expires_at =
+ * creation + 30 minutes.
  */
 export async function createPrepaidPackageCheckout(
   raw: PrepaidBookingSelectionInput
@@ -81,7 +84,8 @@ export async function createPrepaidPackageCheckout(
     assertCanCreateStripeCharge();
 
     // Prepaid is always a revised estimate vs the one-visit quote snapshot.
-    // December window still gates new promo sessions; expires_at is +30 min.
+    // First-cleaning offer windows still gate new promo sessions; promo
+    // sessions get expires_at = creation + 30 minutes.
     const bookedAt = new Date();
 
     const eligibility = await checkFirstCleaningEligibility(
@@ -225,10 +229,12 @@ export async function createPrepaidPackageCheckout(
     const isAch = raw.paymentMethod === "us_bank_account";
     const achIncentive = isAch ? applyAchIncentive(cardSubtotal) : null;
     const chargedSubtotal = achIncentive ? achIncentive.achSubtotal : cardSubtotal;
-    const decemberExpiresAt =
-      offerResolved.lockedOfferPercent === 20
-        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
-        : null;
+    const offerCheckoutExpiresAt = shouldApplyFirstCleaningOfferCheckoutExpiry(
+      offerResolved.lockedOfferPercent,
+      offerResolved.offerType
+    )
+      ? firstCleaningOfferCheckoutExpiresAtUnix(bookedAt)
+      : null;
 
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
@@ -250,7 +256,7 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
-              expiresAtUnix: decemberExpiresAt,
+              expiresAtUnix: offerCheckoutExpiresAt,
             })
           : createPrepaidCardCheckoutSession(stripe, {
               stripeCustomerId,
@@ -260,7 +266,7 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
-              expiresAtUnix: decemberExpiresAt,
+              expiresAtUnix: offerCheckoutExpiresAt,
             }),
       // Only blocks NEW session creation after cutoff; reuse of an open
       // pre-cutoff session is allowed until its original expires_at.
@@ -278,7 +284,7 @@ export async function createPrepaidPackageCheckout(
 
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
   } catch (error) {
-    if (error instanceof OfferRefreshRequiredError) {
+    if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {

@@ -52,7 +52,7 @@ describe("createSetupCheckoutSession", () => {
     expect(capturedParams).not.toHaveProperty("payment_intent_data");
   });
 
-  it("passes expires_at when provided (December offer +30 minutes)", async () => {
+  it("passes expires_at when provided (first-cleaning offer +30 minutes)", async () => {
     let capturedParams: Record<string, unknown> = {};
     const stripe = fakeStripe(async (params) => {
       capturedParams = params as Record<string, unknown>;
@@ -107,7 +107,7 @@ describe("createPrepaidCardCheckoutSession", () => {
     expect(JSON.stringify(capturedParams)).not.toMatch(/tax_rate|"percentage"/i);
   });
 
-  it("passes expires_at when provided for December prepaid sessions", async () => {
+  it("passes expires_at when provided for first-cleaning promo prepaid sessions", async () => {
     let capturedParams: Record<string, unknown> = {};
     const stripe = fakeStripe(async (params) => {
       capturedParams = params as Record<string, unknown>;

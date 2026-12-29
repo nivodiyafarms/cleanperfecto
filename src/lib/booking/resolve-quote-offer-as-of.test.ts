@@ -331,13 +331,23 @@ describe("historical August 30% snapshot integrity", () => {
   });
 });
 
-describe("decemberOfferCheckoutExpiresAtUnix", () => {
+describe("decemberOfferCheckoutExpiresAtUnix / firstCleaningOfferCheckoutExpiresAtUnix", () => {
   it("is creation + 30 minutes, not 24h∩offerEnd", async () => {
-    const { decemberOfferCheckoutExpiresAtUnix } = await import("./resolve-quote-offer-as-of");
+    const {
+      decemberOfferCheckoutExpiresAtUnix,
+      firstCleaningOfferCheckoutExpiresAtUnix,
+      shouldApplyFirstCleaningOfferCheckoutExpiry,
+    } = await import("./resolve-quote-offer-as-of");
     const created = new Date("2026-12-15T12:00:00-06:00");
     expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(
       Math.floor(created.getTime() / 1000) + 30 * 60
     );
+    expect(firstCleaningOfferCheckoutExpiresAtUnix(created)).toBe(
+      Math.floor(created.getTime() / 1000) + 30 * 60
+    );
+    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(20, "december")).toBe(true);
+    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
+    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(25, "standard")).toBe(false);
   });
 });
 

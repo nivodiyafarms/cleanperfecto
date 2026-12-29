@@ -8,6 +8,12 @@ import { type PaymentMode, resolvePaymentMode } from "@/lib/config/runtime-env";
 import { fulfillNormalBooking } from "../fulfill-normal-booking";
 import { sendPrepaidPackageSuccessEmails } from "../email/send-prepaid-package-success-emails";
 import type { BookingRepository } from "../repository";
+import {
+  parseTrustedOfferInstant,
+  resolveLockedOfferPercent,
+  sessionMatchesAuthorizedAmount,
+  wasCheckoutSessionCreatedInsideOfferWindow,
+} from "../resolve-quote-offer-as-of";
 import type { PrepaidFrequency } from "../types";
 import { reconcileVisitPayment, reconcileVisitPaymentRefund } from "@/lib/payments/reconcile-visit-payment";
 import type { VisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
@@ -198,6 +204,35 @@ async function finalizeVerifiedPayment(
     !PREPAID_FREQUENCIES.has(bookingOrder.frequency as PrepaidFrequency)
   ) {
     return;
+  }
+
+  // Cross-check the settled session against the amount we authorized when
+  // the payment attempt was created. Log-only — never reject a legitimate
+  // paid session solely because this webhook arrived late (ACH settlement
+  // and Stripe retries are expected to land after the promo wall clock).
+  const paymentAttempt = await repo.findPaymentAttemptBySessionId(session.id);
+  if (paymentAttempt && !sessionMatchesAuthorizedAmount(paymentAttempt.amount, session.amount_subtotal)) {
+    console.error(
+      `[booking] prepaid authorized-amount mismatch for booking_order ${bookingOrderId}: payment_attempt.amount=${paymentAttempt.amount}, session.amount_subtotal_cents=${session.amount_subtotal}`
+    );
+  }
+
+  // Promo-window check uses session.created (when checkout started), never
+  // Date.now() / webhook arrival — so delayed ACH and duplicate/late
+  // webhooks still fulfill a session that was legitimately opened inside
+  // the offer window.
+  const snapshotInput = bookingOrder.pricingSnapshot?.input;
+  const snapshotResult = bookingOrder.pricingSnapshot?.result;
+  const trustedAsOf =
+    parseTrustedOfferInstant(snapshotInput?.asOf as unknown) ??
+    parseTrustedOfferInstant(snapshotResult?.calculatedAt) ??
+    new Date(session.created * 1000);
+  const locked = resolveLockedOfferPercent(trustedAsOf, snapshotResult);
+  const sessionCreatedAt = new Date(session.created * 1000);
+  if (!wasCheckoutSessionCreatedInsideOfferWindow(sessionCreatedAt, locked.percent, locked.offerType)) {
+    console.error(
+      `[booking] prepaid session created outside first-cleaning offer window for booking_order ${bookingOrderId}: session.created=${sessionCreatedAt.toISOString()}, lockedPercent=${locked.percent}, offerType=${locked.offerType} — fulfilling anyway because payment already succeeded (late webhook must not reverse a legitimate charge)`
+    );
   }
 
   // Authoritative Stripe-reported amounts — never trusted from our own

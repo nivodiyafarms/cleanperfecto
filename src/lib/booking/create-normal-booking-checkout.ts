@@ -20,8 +20,10 @@ import {
   resolveNormalBookingCheckoutPricing,
 } from "./resolve-booking-checkout-pricing";
 import {
-  decemberOfferCheckoutExpiresAtUnix,
+  CheckoutExpiredRefreshError,
+  firstCleaningOfferCheckoutExpiresAtUnix,
   resolveQuoteOfferAsOf,
+  shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { createSetupCheckoutSession } from "./stripe/checkout-sessions";
@@ -278,10 +280,17 @@ export async function createNormalBookingCheckout(
     );
 
     const siteUrl = getSiteUrl();
-    const decemberExpiresAt =
-      offerResolved.lockedOfferPercent === 20
-        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
-        : null;
+    // First-cleaning promo sessions (December 20%, New Year 15%, future):
+    // Stripe expires_at = creation + 30 minutes. Historical launch/standard
+    // quotes and non-promo bookings keep Stripe's default session lifetime.
+    // Optional post-booking card-save (/add-card) and Final Total links are
+    // separate flows and are never given this promo expiry.
+    const offerCheckoutExpiresAt = shouldApplyFirstCleaningOfferCheckoutExpiry(
+      offerResolved.lockedOfferPercent,
+      offerResolved.offerType
+    )
+      ? firstCleaningOfferCheckoutExpiresAtUnix(bookedAt)
+      : null;
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
@@ -296,10 +305,11 @@ export async function createNormalBookingCheckout(
           successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
           cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
           idempotencyKey,
-          expiresAtUnix: decemberExpiresAt,
+          expiresAtUnix: offerCheckoutExpiresAt,
         }),
-      // Re-check December deadline before reusing an open session that may
-      // have been created before midnight and is being resumed after.
+      // Only blocks NEW session creation after the offer window closes;
+      // reuse of a still-open pre-cutoff session is allowed until its
+      // original expires_at (never extended).
       assertStillBookable: () => {
         const again = resolveQuoteOfferAsOf(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
@@ -318,7 +328,7 @@ export async function createNormalBookingCheckout(
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
     }
   } catch (error) {
-    if (error instanceof OfferRefreshRequiredError) {
+    if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {
