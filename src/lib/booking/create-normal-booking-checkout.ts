@@ -20,7 +20,9 @@ import {
   resolveNormalBookingCheckoutPricing,
 } from "./resolve-booking-checkout-pricing";
 import {
+  CheckoutAlreadySettlingError,
   CheckoutExpiredRefreshError,
+  CheckoutSessionConflictError,
   firstCleaningOfferCheckoutExpiresAtUnix,
   resolveQuoteOfferAsOf,
   shouldApplyFirstCleaningOfferCheckoutExpiry,
@@ -280,17 +282,16 @@ export async function createNormalBookingCheckout(
     );
 
     const siteUrl = getSiteUrl();
-    // First-cleaning promo sessions (December 20%, New Year 15%, future):
-    // Stripe expires_at = creation + 30 minutes. Historical launch/standard
+    // First-cleaning promo sessions (December 20%, New Year 15%): Stripe
+    // expires_at = create-time + 31 minutes (see
+    // FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS). Historical launch/standard
     // quotes and non-promo bookings keep Stripe's default session lifetime.
-    // Optional post-booking card-save (/add-card) and Final Total links are
-    // separate flows and are never given this promo expiry.
-    const offerCheckoutExpiresAt = shouldApplyFirstCleaningOfferCheckoutExpiry(
+    // Agreed-quote, optional add-card, and Final Total flows are separate
+    // and never receive this promo expiry.
+    const requirePromoCheckoutTtl = shouldApplyFirstCleaningOfferCheckoutExpiry(
       offerResolved.lockedOfferPercent,
       offerResolved.offerType
-    )
-      ? firstCleaningOfferCheckoutExpiresAtUnix(bookedAt)
-      : null;
+    );
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
@@ -298,18 +299,22 @@ export async function createNormalBookingCheckout(
       mode: "setup",
       stripeCustomerId,
       amount: null,
-      createSession: (idempotencyKey) =>
+      requirePromoCheckoutTtl,
+      // Expires_at is computed inside getOrCreate immediately before Stripe
+      // create (after eligibility recheck) — never from the earlier bookedAt.
+      resolveExpiresAtUnix: () =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(new Date()) : null,
+      createSession: ({ idempotencyKey, expiresAtUnix }) =>
         createSetupCheckoutSession(stripe, {
           stripeCustomerId,
           bookingOrderId: bookingOrder.id,
           successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
           cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
           idempotencyKey,
-          expiresAtUnix: offerCheckoutExpiresAt,
+          expiresAtUnix,
         }),
-      // Only blocks NEW session creation after the offer window closes;
-      // reuse of a still-open pre-cutoff session is allowed until its
-      // original expires_at (never extended).
+      // Rechecked immediately before NEW session create; reuse of a still-
+      // open pre-cutoff session is allowed until its original expires_at.
       assertStillBookable: () => {
         const again = resolveQuoteOfferAsOf(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
@@ -330,6 +335,9 @@ export async function createNormalBookingCheckout(
   } catch (error) {
     if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
+    if (error instanceof CheckoutSessionConflictError || error instanceof CheckoutAlreadySettlingError) {
+      return { ok: false, stage: "failed", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };

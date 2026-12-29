@@ -340,10 +340,10 @@ describe("decemberOfferCheckoutExpiresAtUnix / firstCleaningOfferCheckoutExpires
     } = await import("./resolve-quote-offer-as-of");
     const created = new Date("2026-12-15T12:00:00-06:00");
     expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(
-      Math.floor(created.getTime() / 1000) + 30 * 60
+      Math.floor(created.getTime() / 1000) + 31 * 60
     );
     expect(firstCleaningOfferCheckoutExpiresAtUnix(created)).toBe(
-      Math.floor(created.getTime() / 1000) + 30 * 60
+      Math.floor(created.getTime() / 1000) + 31 * 60
     );
     expect(shouldApplyFirstCleaningOfferCheckoutExpiry(20, "december")).toBe(true);
     expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);

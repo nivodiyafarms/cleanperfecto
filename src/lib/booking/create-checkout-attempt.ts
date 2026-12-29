@@ -1,13 +1,22 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import type { BookingRepository } from "./repository";
 import {
+  CheckoutAlreadySettlingError,
   CheckoutExpiredRefreshError,
+  CheckoutSessionConflictError,
+  FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS,
+  isOverlongLegacySessionForPromoCheckout,
   sessionMatchesAuthorizedAmount,
 } from "./resolve-quote-offer-as-of";
 import type { PaymentAttemptMode, PaymentMethodType } from "./types";
+
+export interface CreateCheckoutSessionArgs {
+  idempotencyKey: string;
+  /** Computed immediately before Stripe create — never earlier in the request. */
+  expiresAtUnix: number | null;
+}
 
 export interface GetOrCreateCheckoutSessionUrlParams {
   repo: BookingRepository;
@@ -23,100 +32,202 @@ export interface GetOrCreateCheckoutSessionUrlParams {
   packageSubtotalBeforeAchIncentive?: number | null;
   /** ACH prepaid attempts only — the dollar amount saved by the ACH incentive. Null otherwise. */
   achSavingsAmount?: number | null;
-  /** Receives a freshly generated idempotency key for exactly this one Stripe create-call. */
-  createSession: (idempotencyKey: string) => Promise<Stripe.Checkout.Session>;
+  /**
+   * Creates the Stripe session. Receives a stable idempotency key for this
+   * logical attempt and expiresAtUnix computed immediately before the call.
+   */
+  createSession: (args: CreateCheckoutSessionArgs) => Promise<Stripe.Checkout.Session>;
   /**
    * Optional gate before creating a NEW Stripe session (e.g. first-cleaning
-   * offer start/cutoff). Not run on reuse of an already-open session — a
-   * customer who started before the cutoff may finish within the original
-   * expires_at. Reuse never extends expires_at.
+   * offer start/cutoff). Rechecked immediately before create. Not run on
+   * reuse of an already-open valid session — a customer who started before
+   * the cutoff may finish within the original expires_at. Reuse never
+   * extends expires_at.
    */
   assertStillBookable?: () => void;
+  /**
+   * When true, new sessions get promo TTL and legacy overlong open sessions
+   * must not be reused. Computed by the caller from the locked offer.
+   */
+  requirePromoCheckoutTtl?: boolean;
+  /**
+   * Returns expires_at unix for a NEW session. Invoked immediately before
+   * Stripe create (after eligibility recheck). Null = Stripe default lifetime.
+   */
+  resolveExpiresAtUnix?: () => number | null;
 }
 
-function isLiveSessionReusable(
-  liveSession: Stripe.Checkout.Session,
-  authorizedAmount: number | null
-): liveSession is Stripe.Checkout.Session & { url: string } {
+function buildStableIdempotencyKey(params: {
+  bookingOrderId: string;
+  attemptIndex: number;
+  mode: PaymentAttemptMode;
+  amount: number | null;
+  paymentMethodType: PaymentMethodType | null | undefined;
+}): string {
+  const amountPart = params.amount == null ? "na" : String(Math.round(params.amount * 100));
+  const pmPart = params.paymentMethodType ?? "na";
+  return `bo_checkout_${params.bookingOrderId}_${params.attemptIndex}_${params.mode}_${amountPart}_${pmPart}`;
+}
+
+/** Returns the reusable Checkout URL, or null when the live session must not be reused. */
+function reusableLiveSessionUrl(params: {
+  liveSession: Stripe.Checkout.Session;
+  authorizedAmount: number | null;
+  requireAmounts: boolean;
+  requirePromoCheckoutTtl: boolean;
+}): string | null {
+  const { liveSession } = params;
   if (liveSession.status !== "open" || !liveSession.url) {
-    return false;
+    return null;
   }
-  // Defense in depth: Stripe usually flips status to "expired" at expires_at,
-  // but never hand back a session whose expires_at has already passed.
   if (typeof liveSession.expires_at === "number" && liveSession.expires_at * 1000 <= Date.now()) {
-    return false;
+    return null;
   }
-  // Never reuse a payment session whose Stripe subtotal no longer matches the
-  // amount this booking authorized (stale / tampered / wrong-method attempt).
-  if (!sessionMatchesAuthorizedAmount(authorizedAmount, liveSession.amount_subtotal)) {
-    return false;
+  if (params.requirePromoCheckoutTtl && isOverlongLegacySessionForPromoCheckout(liveSession)) {
+    return null;
   }
-  return true;
+  if (
+    !sessionMatchesAuthorizedAmount(params.authorizedAmount, liveSession.amount_subtotal, {
+      requireAmounts: params.requireAmounts,
+    })
+  ) {
+    return null;
+  }
+  return liveSession.url;
 }
 
 /**
  * The "one active Checkout Session per booking order, safe retry after
  * expiry" half of booking-creation idempotency (the other half —
  * "one booking_orders row per submission" — lives in
- * repository.insertBookingOrder). Reuses a still-open prior attempt's
- * session URL when one exists; otherwise creates a fresh attempt with a
- * fresh Stripe idempotency key, so an expired/failed session can always be
- * retried without ever creating a second booking order — unless the
- * promotional window no longer allows a new discounted session, in which
- * case the customer is told to refresh their quote.
+ * repository.insertBookingOrder).
+ *
+ * Rules:
+ * - Reuse only valid, matching, unexpired sessions (never extend expires_at).
+ * - Never create another payable session when one is completed or processing.
+ * - Open session with a different authorized amount: block (no silent replace).
+ * - Do not reuse overlong legacy sessions for newly time-limited promotions.
+ * - Stable Stripe idempotency keys per logical attempt index; eligibility
+ *   rechecked and expires_at computed immediately before create.
+ *
+ * Note: a UNIQUE partial index on one open payment_attempt per booking is
+ * NOT present in the schema — concurrent duplicates are mitigated via
+ * stable Stripe idempotency keys + unique session-id insert recovery, but
+ * not fully eliminated at the DB layer (report separately).
  */
 export async function getOrCreateCheckoutSessionUrl(params: GetOrCreateCheckoutSessionUrlParams): Promise<string> {
+  const requirePromoCheckoutTtl = params.requirePromoCheckoutTtl === true;
+  const requireAmounts = params.mode === "payment";
+
+  const completed = await params.repo.findCompletedPaymentAttemptForBookingOrder(params.bookingOrderId);
+  if (completed) {
+    throw new CheckoutAlreadySettlingError();
+  }
+
   let priorSessionUnusable = false;
   const active = await params.repo.findActivePaymentAttempt(params.bookingOrderId);
   if (active) {
-    const liveSession = await params.stripe.checkout.sessions.retrieve(active.stripeCheckoutSessionId);
-    if (isLiveSessionReusable(liveSession, params.amount)) {
-      // Reuse an already-open session without re-running the offer
-      // start-cutoff gate: a customer who started checkout before the
-      // deadline may finish within the session's original expires_at
-      // (+30 min for first-cleaning promo sessions). Reuse never extends
-      // expires_at and never recovers an expired/invalid session.
-      return liveSession.url;
+    if (active.status === "processing") {
+      throw new CheckoutAlreadySettlingError();
     }
-    // Falls through: our DB still shows created/processing but Stripe's
-    // own session status says otherwise (e.g. expired, and the expiry
-    // webhook hasn't landed yet), or the open session failed amount/
-    // expiry validation — create a fresh attempt below rather than
-    // sending the customer to a dead or mismatched session.
+
+    const liveSession = await params.stripe.checkout.sessions.retrieve(active.stripeCheckoutSessionId);
+
+    if (liveSession.status === "complete") {
+      throw new CheckoutAlreadySettlingError();
+    }
+
+    const pastExpiry =
+      typeof liveSession.expires_at === "number" && liveSession.expires_at * 1000 <= Date.now();
+
+    const reusableUrl = reusableLiveSessionUrl({
+      liveSession,
+      authorizedAmount: params.amount,
+      requireAmounts,
+      requirePromoCheckoutTtl,
+    });
+    if (reusableUrl) {
+      return reusableUrl;
+    }
+
+    // Still-open Stripe session that we must not silently replace:
+    // amount mismatch or overlong legacy under promo rules. Past expires_at
+    // (status lag) is treated as unusable and may create a new attempt.
+    if (liveSession.status === "open" && liveSession.url && !pastExpiry) {
+      const amountMatches = sessionMatchesAuthorizedAmount(params.amount, liveSession.amount_subtotal, {
+        requireAmounts,
+      });
+      if (!amountMatches && (requireAmounts || params.amount != null)) {
+        throw new CheckoutSessionConflictError();
+      }
+      if (requirePromoCheckoutTtl && isOverlongLegacySessionForPromoCheckout(liveSession)) {
+        throw new CheckoutSessionConflictError(
+          "Your existing checkout session can't be reused for this promotional offer. Please contact CleanPerfecto — we will not open a second payment session automatically."
+        );
+      }
+      throw new CheckoutSessionConflictError();
+    }
+
     priorSessionUnusable = true;
   }
 
-  // New sessions only — block creating a promotional discounted session
-  // after the offer window / eligibility no longer allows it. Does not run
-  // on reuse of a still-valid open session (see above).
   try {
     params.assertStillBookable?.();
   } catch (error) {
-    // Expired/invalid discounted session + offer no longer bookable → clear
-    // recovery copy. A first attempt that never opened Checkout keeps the
-    // caller's original offer-refresh message.
     if (priorSessionUnusable) {
       throw new CheckoutExpiredRefreshError();
     }
     throw error;
   }
 
-  const idempotencyKey = randomUUID();
-  const session = await params.createSession(idempotencyKey);
+  // expires_at computed immediately before Stripe create (after eligibility).
+  const expiresAtUnix = params.resolveExpiresAtUnix?.() ?? null;
+  if (
+    requirePromoCheckoutTtl &&
+    expiresAtUnix != null &&
+    expiresAtUnix - Math.floor(Date.now() / 1000) < 30 * 60
+  ) {
+    // Stripe rejects expires_at < creation+30m; refuse rather than under-TTL.
+    throw new CheckoutExpiredRefreshError();
+  }
+
+  const attemptIndex = await params.repo.countPaymentAttempts(params.bookingOrderId);
+  const idempotencyKey = buildStableIdempotencyKey({
+    bookingOrderId: params.bookingOrderId,
+    attemptIndex,
+    mode: params.mode,
+    amount: params.amount,
+    paymentMethodType: params.paymentMethodType,
+  });
+
+  const session = await params.createSession({ idempotencyKey, expiresAtUnix });
   if (!session.url) {
     throw new Error("[booking] Stripe Checkout Session created with no url");
   }
 
-  await params.repo.insertPaymentAttempt({
-    bookingOrderId: params.bookingOrderId,
-    mode: params.mode,
-    stripeCheckoutSessionId: session.id,
-    stripeCustomerId: params.stripeCustomerId,
-    amount: params.amount,
-    paymentMethodType: params.paymentMethodType ?? null,
-    packageSubtotalBeforeAchIncentive: params.packageSubtotalBeforeAchIncentive ?? null,
-    achSavingsAmount: params.achSavingsAmount ?? null,
-  });
+  try {
+    await params.repo.insertPaymentAttempt({
+      bookingOrderId: params.bookingOrderId,
+      mode: params.mode,
+      stripeCheckoutSessionId: session.id,
+      stripeCustomerId: params.stripeCustomerId,
+      amount: params.amount,
+      paymentMethodType: params.paymentMethodType ?? null,
+      packageSubtotalBeforeAchIncentive: params.packageSubtotalBeforeAchIncentive ?? null,
+      achSavingsAmount: params.achSavingsAmount ?? null,
+    });
+  } catch (error) {
+    // Concurrent create with the same Stripe idempotency key: session
+    // already inserted by the twin request — recover that row's URL.
+    const existing = await params.repo.findPaymentAttemptBySessionId(session.id);
+    if (existing?.stripeCheckoutSessionId === session.id && session.url) {
+      return session.url;
+    }
+    throw error;
+  }
+
+  // Document TTL constant usage for operators reading this path.
+  void FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS;
 
   return session.url;
 }

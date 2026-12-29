@@ -311,6 +311,17 @@ export function createSupabaseBookingRepository(): BookingRepository {
       return data ? toPaymentAttemptRow(data) : null;
     },
 
+    async countPaymentAttempts(bookingOrderId: string): Promise<number> {
+      const { count, error } = await supabase
+        .from("payment_attempts")
+        .select("id", { count: "exact", head: true })
+        .eq("booking_order_id", bookingOrderId);
+      if (error) {
+        throw new Error(`[booking] payment_attempts count failed: ${error.message}`);
+      }
+      return count ?? 0;
+    },
+
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {
       const { data, error } = await supabase
         .from("payment_attempts")

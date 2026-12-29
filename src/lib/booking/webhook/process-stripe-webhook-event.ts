@@ -9,11 +9,10 @@ import { fulfillNormalBooking } from "../fulfill-normal-booking";
 import { sendPrepaidPackageSuccessEmails } from "../email/send-prepaid-package-success-emails";
 import type { BookingRepository } from "../repository";
 import {
-  parseTrustedOfferInstant,
-  resolveLockedOfferPercent,
-  sessionMatchesAuthorizedAmount,
-  wasCheckoutSessionCreatedInsideOfferWindow,
-} from "../resolve-quote-offer-as-of";
+  validatePrepaidCheckoutSettlement,
+  validateSetupCheckoutSettlement,
+} from "../checkout-settlement-validation";
+import { parseTrustedOfferInstant, resolveLockedOfferPercent } from "../resolve-quote-offer-as-of";
 import type { PrepaidFrequency } from "../types";
 import { reconcileVisitPayment, reconcileVisitPaymentRefund } from "@/lib/payments/reconcile-visit-payment";
 import type { VisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
@@ -132,7 +131,57 @@ async function handleSetupSessionCompleted(
   if (setupIntent.status !== "succeeded") {
     // Not yet — leave the attempt as-is; a later event (or Stripe retry of
     // this same event, per the claim-webhook-event crash-recovery design)
-    // will re-check.
+    // will re-check. Transient — do not mark failed.
+    return;
+  }
+
+  const paymentAttempt = await repo.findPaymentAttemptBySessionId(session.id);
+  const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
+  if (!paymentAttempt || !bookingOrder) {
+    // Missing local rows is unexpected; throw so the webhook stays retryable.
+    throw new Error(
+      `[booking] setup settlement missing payment_attempt or booking_order for session ${session.id} / booking ${bookingOrderId}`
+    );
+  }
+
+  const snapshotInput = bookingOrder.pricingSnapshot?.input;
+  const snapshotResult = bookingOrder.pricingSnapshot?.result;
+  const trustedAsOf =
+    parseTrustedOfferInstant(snapshotInput?.asOf as unknown) ??
+    parseTrustedOfferInstant(snapshotResult?.calculatedAt) ??
+    new Date(session.created * 1000);
+  const locked = resolveLockedOfferPercent(trustedAsOf, snapshotResult);
+
+  const validation = validateSetupCheckoutSettlement({
+    bookingOrderId,
+    session: {
+      id: session.id,
+      metadata: session.metadata,
+      customer: session.customer as string | { id: string } | null,
+      created: session.created,
+      expires_at: session.expires_at ?? null,
+    },
+    paymentAttempt: {
+      bookingOrderId: paymentAttempt.bookingOrderId,
+      stripeCheckoutSessionId: paymentAttempt.stripeCheckoutSessionId,
+      stripeCustomerId: paymentAttempt.stripeCustomerId,
+    },
+    setupIntentStatus: setupIntent.status,
+    lockedOfferPercent: locked.percent,
+    offerType: locked.offerType,
+  });
+
+  if (!validation.ok) {
+    // Permanent identity/promo failures: preserve SetupIntent evidence, do
+    // not fulfill, do not throw (avoid infinite Stripe retries). Transient
+    // "not succeeded yet" is handled above with an early return.
+    console.error(
+      `[booking] setup settlement validation failed for booking_order ${bookingOrderId}: ${validation.reason} — not fulfilling; payment_attempt kept with setup_intent evidence`
+    );
+    await repo.updatePaymentAttemptBySessionId(session.id, {
+      status: "failed",
+      stripeSetupIntentId: setupIntentId,
+    });
     return;
   }
 
@@ -144,10 +193,7 @@ async function handleSetupSessionCompleted(
   // Payments V1: capture the resulting PaymentMethod regardless of whether
   // schedulingRepo is wired — best-effort, never blocks the existing
   // booking-confirmation flow below.
-  const bookingOrderForPaymentMethod = await repo.findBookingOrderById(bookingOrderId);
-  if (bookingOrderForPaymentMethod) {
-    await capturePaymentMethodFromSetupIntent(stripe, repo, bookingOrderForPaymentMethod.customerId, setupIntent).catch(() => {});
-  }
+  await capturePaymentMethodFromSetupIntent(stripe, repo, bookingOrder.customerId, setupIntent).catch(() => {});
 
   // Visit creation, the awaiting_payment_method -> pending_confirmation
   // transition, agreed-quote completion, confirmation emails and the
@@ -190,14 +236,17 @@ async function finalizeVerifiedPayment(
     paymentMethod = (paymentIntent.payment_method as Stripe.PaymentMethod | null) ?? null;
   }
 
-  await repo.updatePaymentAttemptBySessionId(session.id, {
-    status: "completed",
-    ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
-  });
-
   const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
+  const paymentAttempt = await repo.findPaymentAttemptBySessionId(session.id);
+  if (!bookingOrder || !paymentAttempt) {
+    // Missing local rows — retryable (transient read/replication), not a
+    // silent fulfill.
+    throw new Error(
+      `[booking] prepaid settlement missing payment_attempt or booking_order for session ${session.id} / booking ${bookingOrderId}`
+    );
+  }
+
   if (
-    !bookingOrder ||
     bookingOrder.bookingType !== "prepaid_package" ||
     bookingOrder.prepaidPackageTotal === null ||
     bookingOrder.effectivePricePerVisit === null ||
@@ -206,21 +255,6 @@ async function finalizeVerifiedPayment(
     return;
   }
 
-  // Cross-check the settled session against the amount we authorized when
-  // the payment attempt was created. Log-only — never reject a legitimate
-  // paid session solely because this webhook arrived late (ACH settlement
-  // and Stripe retries are expected to land after the promo wall clock).
-  const paymentAttempt = await repo.findPaymentAttemptBySessionId(session.id);
-  if (paymentAttempt && !sessionMatchesAuthorizedAmount(paymentAttempt.amount, session.amount_subtotal)) {
-    console.error(
-      `[booking] prepaid authorized-amount mismatch for booking_order ${bookingOrderId}: payment_attempt.amount=${paymentAttempt.amount}, session.amount_subtotal_cents=${session.amount_subtotal}`
-    );
-  }
-
-  // Promo-window check uses session.created (when checkout started), never
-  // Date.now() / webhook arrival — so delayed ACH and duplicate/late
-  // webhooks still fulfill a session that was legitimately opened inside
-  // the offer window.
   const snapshotInput = bookingOrder.pricingSnapshot?.input;
   const snapshotResult = bookingOrder.pricingSnapshot?.result;
   const trustedAsOf =
@@ -228,33 +262,66 @@ async function finalizeVerifiedPayment(
     parseTrustedOfferInstant(snapshotResult?.calculatedAt) ??
     new Date(session.created * 1000);
   const locked = resolveLockedOfferPercent(trustedAsOf, snapshotResult);
-  const sessionCreatedAt = new Date(session.created * 1000);
-  if (!wasCheckoutSessionCreatedInsideOfferWindow(sessionCreatedAt, locked.percent, locked.offerType)) {
+
+  // Fail-closed: amount/currency/identity/promo-window validation. Promo
+  // window uses session.created (never webhook arrival), so delayed ACH is
+  // honored when the session was opened inside the authorized window.
+  // A $500 charge against a $600 authorization must NEVER activate a $600
+  // package. We do not auto-refund or discard payment evidence.
+  const validation = validatePrepaidCheckoutSettlement({
+    bookingOrderId,
+    session: {
+      id: session.id,
+      metadata: session.metadata,
+      customer: session.customer as string | { id: string } | null,
+      currency: session.currency,
+      amount_subtotal: session.amount_subtotal ?? null,
+      amount_total: session.amount_total ?? null,
+      total_details: session.total_details ?? null,
+      created: session.created,
+      expires_at: session.expires_at ?? null,
+      payment_status: session.payment_status,
+    },
+    paymentAttempt: {
+      bookingOrderId: paymentAttempt.bookingOrderId,
+      stripeCheckoutSessionId: paymentAttempt.stripeCheckoutSessionId,
+      stripeCustomerId: paymentAttempt.stripeCustomerId,
+      amount: paymentAttempt.amount,
+      currency: paymentAttempt.currency,
+    },
+    lockedOfferPercent: locked.percent,
+    offerType: locked.offerType,
+  });
+
+  if (!validation.ok) {
+    // Preserve PaymentIntent evidence on the attempt; leave booking in
+    // awaiting_payment. Mark attempt failed so ops can see it via existing
+    // payment_attempts + stripe_webhook_events ledgers. Do NOT activate.
+    // Permanent mismatches return without throwing so Stripe does not retry
+    // forever; there is no dedicated admin mismatch-review queue yet
+    // (reported separately — would need a migration/new workflow).
     console.error(
-      `[booking] prepaid session created outside first-cleaning offer window for booking_order ${bookingOrderId}: session.created=${sessionCreatedAt.toISOString()}, lockedPercent=${locked.percent}, offerType=${locked.offerType} — fulfilling anyway because payment already succeeded (late webhook must not reverse a legitimate charge)`
+      `[booking] prepaid settlement validation FAILED for booking_order ${bookingOrderId}: ${validation.reason} — NOT activating package; payment evidence preserved on payment_attempt`
     );
+    await repo.updatePaymentAttemptBySessionId(session.id, {
+      status: "failed",
+      ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
+    });
+    return;
   }
 
-  // Authoritative Stripe-reported amounts — never trusted from our own
-  // pricing-engine snapshot, never recomputed from current tax rates.
-  // amount_total/amount_subtotal/total_details are populated by Stripe on
-  // every Checkout Session by default (no expand needed). packageTotalPaid
-  // itself is left sourced from the pricing engine's snapshot exactly as
-  // before (that IS the exact pre-tax number Stripe was told to charge as
-  // the line item, and refund-prepaid-package.ts's principal-refund math
-  // already depends on this specific value) — only cross-checked here, so
-  // a genuine mismatch is visible without ever silently overriding it.
+  await repo.updatePaymentAttemptBySessionId(session.id, {
+    status: "completed",
+    ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
+  });
+
+  // Authoritative Stripe-reported amounts. packageTotalPaid stays the
+  // pricing-engine prepaidPackageTotal (unchanged prepaid pricing) — the
+  // settlement validator already confirmed session.amount_subtotal matches
+  // the payment_attempt authorized charge (including ACH incentive).
   const principal = bookingOrder.prepaidPackageTotal;
   const taxAmount = session.total_details?.amount_tax !== undefined && session.total_details?.amount_tax !== null ? roundToCents(session.total_details.amount_tax / 100) : null;
   const totalAmountPaid = session.amount_total !== undefined && session.amount_total !== null ? roundToCents(session.amount_total / 100) : null;
-  if (taxAmount !== null && totalAmountPaid !== null) {
-    const expectedTotal = roundToCents(principal + taxAmount);
-    if (Math.abs(expectedTotal - totalAmountPaid) > 0.01) {
-      console.error(
-        `[booking] prepaid package total mismatch for booking_order ${bookingOrderId}: package_total_paid (${principal}) + tax_amount (${taxAmount}) = ${expectedTotal}, but Stripe reported amount_total ${totalAmountPaid}`
-      );
-    }
-  }
 
   let stripeTaxTransactionId: string | null = null;
   if (paymentGateway && paymentIntentId) {

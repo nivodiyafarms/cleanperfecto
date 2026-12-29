@@ -26,8 +26,24 @@ export const INVALID_OFFER_CLOCK_MESSAGE =
 export const CHECKOUT_EXPIRED_REFRESH_MESSAGE =
   "Your checkout has expired. Please refresh your quote to see current pricing.";
 
-/** Stripe's minimum Checkout Session lifetime — also our promo-session TTL. */
-export const FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS = 30 * 60;
+/**
+ * Technical Stripe Checkout Session lifetime for first-cleaning promo
+ * sessions: **31 minutes (1,860 seconds)**.
+ *
+ * Stripe requires `expires_at` ≥ creation + 30 minutes. The extra minute
+ * absorbs clock skew and network latency between our "now" and Stripe's
+ * session `created` timestamp so creates are not rejected for being under
+ * the 30-minute minimum. That is ~1 minute of potential customer grace
+ * beyond the advertised 30-minute completion window — document for owner
+ * approval before release.
+ */
+export const FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS = 31 * 60;
+
+/** Offer types that use promotional Checkout Session expiry (shared config). */
+const PROMO_CHECKOUT_EXPIRY_OFFER_TYPES: ReadonlySet<FirstCleaningOfferType> = new Set([
+  "december",
+  "newyear",
+]);
 
 /**
  * Thrown when an expired/invalid discounted Checkout Session cannot be
@@ -38,6 +54,26 @@ export class CheckoutExpiredRefreshError extends Error {
   constructor(message: string = CHECKOUT_EXPIRED_REFRESH_MESSAGE) {
     super(message);
     this.name = "CheckoutExpiredRefreshError";
+  }
+}
+
+/** Open session amount/currency mismatch — do not silently replace. */
+export class CheckoutSessionConflictError extends Error {
+  constructor(
+    message: string = "Your existing checkout doesn't match the current authorized amount. Please contact CleanPerfecto so we can safely continue — we will not open a second payment session automatically."
+  ) {
+    super(message);
+    this.name = "CheckoutSessionConflictError";
+  }
+}
+
+/** Completed or still-processing payment — never open another payable session. */
+export class CheckoutAlreadySettlingError extends Error {
+  constructor(
+    message: string = "A payment for this booking is already completed or still processing. Please wait or contact CleanPerfecto — we will not start a second checkout."
+  ) {
+    super(message);
+    this.name = "CheckoutAlreadySettlingError";
   }
 }
 
@@ -361,11 +397,12 @@ export function requireQuoteOfferAsOf(baseInput: CalculationInput, options: Reso
 
 /**
  * True when NEW Stripe Checkout sessions for this locked first-cleaning offer
- * should receive `expires_at = creation + 30 minutes`.
+ * should receive `expires_at = creation + 31 minutes` (see TTL constant).
  *
- * Applies to December 20%, New Year 15%, and any future first-cleaning offer
- * type. Historical launch (30%) / standard (25%) quotes keep their prior
- * booking rules and do not force a 30-minute Stripe expiry.
+ * Only offer types listed in the shared first-cleaning offer configuration
+ * (`december`, `newyear`) qualify. Historical launch (30%) / standard (25%)
+ * quotes keep prior booking rules. Unknown future types must be added to
+ * `PROMO_CHECKOUT_EXPIRY_OFFER_TYPES` explicitly — they never default on.
  */
 export function shouldApplyFirstCleaningOfferCheckoutExpiry(
   lockedOfferPercent: number | null,
@@ -374,26 +411,25 @@ export function shouldApplyFirstCleaningOfferCheckoutExpiry(
   if (lockedOfferPercent == null || !(lockedOfferPercent > 0)) {
     return false;
   }
-  if (offerType === "launch" || offerType === "standard") {
+  if (!offerType || !PROMO_CHECKOUT_EXPIRY_OFFER_TYPES.has(offerType)) {
     return false;
   }
-  // december, newyear, and any future offer types carrying a discount.
   return true;
 }
 
 /**
  * Stripe Checkout `expires_at` for a first-cleaning-discounted session:
- * session creation time + 30 minutes (Stripe's minimum allowed lifetime).
- * Reuse must never extend this — callers pass the creation instant only when
- * creating a NEW session.
+ * wall-clock at create time + 31 minutes. Call this immediately before
+ * `checkout.sessions.create` (after DB/customer lookups). Reuse must never
+ * extend an existing session's expires_at.
  */
 export function firstCleaningOfferCheckoutExpiresAtUnix(sessionCreatedAt: Date = new Date()): number {
   return Math.floor(sessionCreatedAt.getTime() / 1000) + FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS;
 }
 
 /**
- * December-specific wrapper kept for existing call sites/tests: same +30
- * minute TTL, but returns null when the booking wall clock is already at/after
+ * December-specific wrapper kept for existing call sites/tests: same TTL,
+ * but returns null when the booking wall clock is already at/after
  * OFFER_ENDS_AT (no new promotional December session). Prefer
  * firstCleaningOfferCheckoutExpiresAtUnix + shouldApply… for new code.
  */
@@ -410,7 +446,9 @@ export function decemberOfferCheckoutExpiresAtUnix(sessionCreatedAt: Date = new 
  * (never the webhook arrival time / Date.now()) so a delayed ACH settlement
  * or late webhook delivery never fails this check for a legitimate payment.
  *
- * Returns true for non-promo / historical sessions (nothing to gate).
+ * Non-promo / historical sessions (launch/standard/null): always true.
+ * Unknown future offer types: **false** until their window is added to the
+ * shared offer configuration — never default unknown windows to valid.
  */
 export function wasCheckoutSessionCreatedInsideOfferWindow(
   sessionCreatedAt: Date,
@@ -418,9 +456,10 @@ export function wasCheckoutSessionCreatedInsideOfferWindow(
   offerType: FirstCleaningOfferType | null,
   options: { newYearEndsAt?: Date | null } = {}
 ): boolean {
-  if (!shouldApplyFirstCleaningOfferCheckoutExpiry(lockedOfferPercent, offerType)) {
-    return true;
-  }
+  // No promotional checkout window for historical / non-promo quotes.
+  if (lockedOfferPercent == null) return true;
+  if (offerType === "launch" || offerType === "standard") return true;
+
   const ms = sessionCreatedAt.getTime();
   if (!Number.isFinite(ms)) {
     return false;
@@ -432,25 +471,45 @@ export function wasCheckoutSessionCreatedInsideOfferWindow(
     const newYearEndsAt = options.newYearEndsAt !== undefined ? options.newYearEndsAt : NEW_YEAR_OFFER_ENDS_AT;
     return isNewYearFirstCleaningOfferActive(sessionCreatedAt, newYearEndsAt);
   }
-  // Future offer types: honor the session that was created under then-current rules.
-  return true;
+  // Unknown / future offer types without an explicit shared-config window.
+  return false;
 }
 
 /**
- * Cross-check a Stripe Checkout Session's amount_subtotal (cents) against the
- * dollar amount we authorized when inserting the payment attempt. Missing
- * either side is treated as "no mismatch detected" — never invent a failure.
+ * Cross-check Stripe amount_subtotal (cents) against the authorized attempt
+ * amount (dollars). For payable sessions, **missing either side fails** —
+ * never treat absence as agreement.
  */
 export function sessionMatchesAuthorizedAmount(
   authorizedAmountDollars: number | null | undefined,
-  sessionAmountSubtotalCents: number | null | undefined
+  sessionAmountSubtotalCents: number | null | undefined,
+  options: { requireAmounts?: boolean } = {}
 ): boolean {
+  const requireAmounts = options.requireAmounts === true;
   if (authorizedAmountDollars == null || sessionAmountSubtotalCents == null) {
-    return true;
+    return !requireAmounts;
   }
   if (!Number.isFinite(authorizedAmountDollars) || !Number.isFinite(sessionAmountSubtotalCents)) {
-    return true;
+    return !requireAmounts;
   }
   const authorizedCents = Math.round(authorizedAmountDollars * 100);
   return Math.abs(authorizedCents - sessionAmountSubtotalCents) <= 1;
+}
+
+/**
+ * True when a live open session's lifetime is too long to reuse for a
+ * newly time-limited promotional checkout (legacy ~24h sessions).
+ */
+export function isOverlongLegacySessionForPromoCheckout(
+  liveSession: { created?: number | null; expires_at?: number | null },
+  nowUnix: number = Math.floor(Date.now() / 1000)
+): boolean {
+  if (typeof liveSession.expires_at !== "number") {
+    return true;
+  }
+  const created = typeof liveSession.created === "number" ? liveSession.created : nowUnix;
+  const lifetimeSeconds = liveSession.expires_at - created;
+  // Allow a small skew above our technical TTL; anything near Stripe's
+  // default day-long lifetime must not be reused for promo checkouts.
+  return lifetimeSeconds > FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS + 120;
 }

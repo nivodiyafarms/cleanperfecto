@@ -143,7 +143,20 @@ export function createFakeBookingRepository(
       return null;
     },
 
+    async countPaymentAttempts(bookingOrderId: string): Promise<number> {
+      let count = 0;
+      for (const attempt of paymentAttemptsById.values()) {
+        if (attempt.bookingOrderId === bookingOrderId) count += 1;
+      }
+      return count;
+    },
+
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {
+      if (paymentAttemptsBySessionId.has(row.stripeCheckoutSessionId)) {
+        throw new Error(
+          `[booking] payment_attempts insert failed: duplicate key value violates unique constraint "payment_attempts_stripe_checkout_session_id_key"`
+        );
+      }
       const id = randomUUID();
       const created: PaymentAttemptRow = {
         id,

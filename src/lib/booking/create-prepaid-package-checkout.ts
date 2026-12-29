@@ -17,7 +17,9 @@ import { getQuoteForBooking } from "./get-quote-for-booking";
 import { PREPAID_FREQUENCY_LABELS } from "./labels";
 import { resolvePrepaidBookingCheckoutPricing } from "./resolve-booking-checkout-pricing";
 import {
+  CheckoutAlreadySettlingError,
   CheckoutExpiredRefreshError,
+  CheckoutSessionConflictError,
   firstCleaningOfferCheckoutExpiresAtUnix,
   resolveQuoteOfferAsOf,
   shouldApplyFirstCleaningOfferCheckoutExpiry,
@@ -59,8 +61,9 @@ export type CreatePrepaidPackageCheckoutResult =
  * Server action for the 6+ Cleaning Prepaid Package path: always a revised
  * estimate vs the one-visit quote (requires acceptance), freezes a booking
  * order, and redirects to Stripe Checkout in `payment` mode. First-cleaning
- * promo sessions (December 20%, New Year 15%, future) use expires_at =
- * creation + 30 minutes.
+ * promo sessions (December 20%, New Year 15%) use expires_at = create-time
+ * + 31 minutes (see FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS). Prepaid
+ * package discounts are unchanged — only Checkout Session lifetime is gated.
  */
 export async function createPrepaidPackageCheckout(
   raw: PrepaidBookingSelectionInput
@@ -229,12 +232,12 @@ export async function createPrepaidPackageCheckout(
     const isAch = raw.paymentMethod === "us_bank_account";
     const achIncentive = isAch ? applyAchIncentive(cardSubtotal) : null;
     const chargedSubtotal = achIncentive ? achIncentive.achSubtotal : cardSubtotal;
-    const offerCheckoutExpiresAt = shouldApplyFirstCleaningOfferCheckoutExpiry(
+    // Conservative promo-quote expiry for prepaid Checkout only — package
+    // discount math (prepaid_package / ACH incentive) is unchanged.
+    const requirePromoCheckoutTtl = shouldApplyFirstCleaningOfferCheckoutExpiry(
       offerResolved.lockedOfferPercent,
       offerResolved.offerType
-    )
-      ? firstCleaningOfferCheckoutExpiresAtUnix(bookedAt)
-      : null;
+    );
 
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
@@ -246,7 +249,10 @@ export async function createPrepaidPackageCheckout(
       paymentMethodType: raw.paymentMethod,
       packageSubtotalBeforeAchIncentive: achIncentive ? cardSubtotal : null,
       achSavingsAmount: achIncentive ? achIncentive.achSavingsAmount : null,
-      createSession: (idempotencyKey) =>
+      requirePromoCheckoutTtl,
+      resolveExpiresAtUnix: () =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(new Date()) : null,
+      createSession: ({ idempotencyKey, expiresAtUnix }) =>
         isAch
           ? createPrepaidAchCheckoutSession(stripe, {
               stripeCustomerId,
@@ -256,7 +262,7 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
-              expiresAtUnix: offerCheckoutExpiresAt,
+              expiresAtUnix,
             })
           : createPrepaidCardCheckoutSession(stripe, {
               stripeCustomerId,
@@ -266,9 +272,9 @@ export async function createPrepaidPackageCheckout(
               successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
               cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
               idempotencyKey,
-              expiresAtUnix: offerCheckoutExpiresAt,
+              expiresAtUnix,
             }),
-      // Only blocks NEW session creation after cutoff; reuse of an open
+      // Rechecked immediately before NEW session create; reuse of an open
       // pre-cutoff session is allowed until its original expires_at.
       assertStillBookable: () => {
         const again = resolveQuoteOfferAsOf(quote.baseInput, {
@@ -286,6 +292,9 @@ export async function createPrepaidPackageCheckout(
   } catch (error) {
     if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
+    if (error instanceof CheckoutSessionConflictError || error instanceof CheckoutAlreadySettlingError) {
+      return { ok: false, stage: "failed", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };

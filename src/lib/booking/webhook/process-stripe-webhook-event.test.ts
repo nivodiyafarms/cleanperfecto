@@ -144,10 +144,21 @@ function checkoutSessionEvent(
   type: "checkout.session.completed" | "checkout.session.async_payment_succeeded" | "checkout.session.async_payment_failed" | "checkout.session.expired",
   session: Partial<Stripe.Checkout.Session> & { id: string }
 ): Stripe.Event {
+  const created = session.created ?? Math.floor(Date.now() / 1000) - 60;
   return {
     id: `evt_${session.id}`,
     type,
-    data: { object: session as Stripe.Checkout.Session },
+    data: {
+      object: {
+        currency: "usd",
+        customer: "cus_1",
+        amount_subtotal: 60000,
+        amount_total: 60000,
+        created,
+        expires_at: created + 31 * 60,
+        ...session,
+      } as Stripe.Checkout.Session,
+    },
   } as unknown as Stripe.Event;
 }
 
@@ -310,6 +321,10 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
         mode: "payment",
         payment_status: "paid",
         payment_intent: "pi_tax_3",
+        // Explicitly omit amount_total / total_details (override helper defaults)
+        // while keeping amount_subtotal for fail-closed amount validation.
+        amount_total: null as unknown as number,
+        total_details: null as unknown as Stripe.Checkout.Session.TotalDetails,
         metadata: { booking_order_id: bookingOrder.id },
       })
     );
@@ -752,7 +767,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("payment_completed");
   });
 
-  it("does not reject a legitimate paid session solely because amount cross-check logs a mismatch", async () => {
+  it("never activates a $600 package when Stripe settled $500 (underpay fail-closed)", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const { repo, state } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput("prepaid_package"));
@@ -776,16 +791,189 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
         mode: "payment",
         payment_status: "paid",
         payment_intent: "pi_amt_mismatch",
-        created: Math.floor(Date.now() / 1000),
-        // Deliberately mismatched vs payment_attempt.amount 600 → 50000 cents.
+        created: Math.floor(Date.now() / 1000) - 60,
+        // $500 settled vs $600 authorized — must never activate.
         amount_subtotal: 50000,
         amount_total: 50000,
         metadata: { booking_order_id: bookingOrder.id },
       })
     );
 
-    expect(state.prepaidPackagesByBookingOrderId.size).toBe(1);
-    expect(errorSpy.mock.calls.some((call) => String(call[0]).includes("authorized-amount mismatch"))).toBe(true);
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
+    expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment");
+    const attempt = await repo.findPaymentAttemptBySessionId("cs_amt_mismatch");
+    expect(attempt?.status).toBe("failed");
+    expect(attempt?.stripePaymentIntentId).toBe("pi_amt_mismatch");
+    expect(errorSpy.mock.calls.some((call) => String(call[0]).includes("authorized amount mismatch"))).toBe(true);
+    errorSpy.mockRestore();
+  });
+
+  it("missing required payment amounts fail validation and do not activate", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { repo, state } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput("prepaid_package"));
+    await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
+    await repo.insertPaymentAttempt({
+      bookingOrderId: bookingOrder.id,
+      mode: "payment",
+      stripeCheckoutSessionId: "cs_missing_amt",
+      stripeCustomerId: "cus_1",
+      amount: 600,
+      paymentMethodType: "card",
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+
+    await processStripeWebhookEvent(
+      fakeStripe(),
+      repo,
+      checkoutSessionEvent("checkout.session.completed", {
+        id: "cs_missing_amt",
+        mode: "payment",
+        payment_status: "paid",
+        payment_intent: "pi_missing_amt",
+        amount_subtotal: null as unknown as number,
+        amount_total: null as unknown as number,
+        metadata: { booking_order_id: bookingOrder.id },
+      })
+    );
+
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
+    expect((await repo.findPaymentAttemptBySessionId("cs_missing_amt"))?.status).toBe("failed");
+    errorSpy.mockRestore();
+  });
+
+  it("currency mismatch fails validation and does not activate", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { repo, state } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput("prepaid_package"));
+    await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
+    await repo.insertPaymentAttempt({
+      bookingOrderId: bookingOrder.id,
+      mode: "payment",
+      stripeCheckoutSessionId: "cs_cur",
+      stripeCustomerId: "cus_1",
+      amount: 600,
+      paymentMethodType: "card",
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+
+    await processStripeWebhookEvent(
+      fakeStripe(),
+      repo,
+      checkoutSessionEvent("checkout.session.completed", {
+        id: "cs_cur",
+        mode: "payment",
+        payment_status: "paid",
+        payment_intent: "pi_cur",
+        currency: "eur",
+        amount_subtotal: 60000,
+        amount_total: 60000,
+        metadata: { booking_order_id: bookingOrder.id },
+      })
+    );
+
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
+    errorSpy.mockRestore();
+  });
+
+  it("rejects out-of-window prepaid promo completion and preserves payment evidence", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { repo, state } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder({
+      ...minimalBookingOrderInput("prepaid_package"),
+      pricingSnapshot: {
+        input: { asOf: new Date("2026-12-31T23:50:00-06:00") } as never,
+        result: {
+          activeFirstCleaningOfferPercent: 20,
+          discountProgram: "prepaid_package",
+          calculatedAt: "2026-12-31T23:50:00.000-06:00",
+        } as never,
+      },
+    });
+    await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
+    await repo.insertPaymentAttempt({
+      bookingOrderId: bookingOrder.id,
+      mode: "payment",
+      stripeCheckoutSessionId: "cs_oob",
+      stripeCustomerId: "cus_1",
+      amount: 600,
+      paymentMethodType: "card",
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+
+    // Promo-TTL session whose Stripe created timestamp is after the cutoff.
+    const afterCutoff = Math.floor(new Date("2027-01-01T06:00:00.000Z").getTime() / 1000);
+    await processStripeWebhookEvent(
+      fakeStripe(),
+      repo,
+      checkoutSessionEvent("checkout.session.completed", {
+        id: "cs_oob",
+        mode: "payment",
+        payment_status: "paid",
+        payment_intent: "pi_oob",
+        created: afterCutoff,
+        expires_at: afterCutoff + 31 * 60,
+        amount_subtotal: 60000,
+        amount_total: 60000,
+        metadata: { booking_order_id: bookingOrder.id },
+      })
+    );
+
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
+    expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment");
+    const attempt = await repo.findPaymentAttemptBySessionId("cs_oob");
+    expect(attempt?.status).toBe("failed");
+    expect(attempt?.stripePaymentIntentId).toBe("pi_oob");
+    errorSpy.mockRestore();
+  });
+});
+
+describe("processStripeWebhookEvent — out-of-window setup completion", () => {
+  it("does not fulfill a promo setup session created after the December cutoff", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { repo, state } = createFakeBookingRepository();
+    const bookingOrder = await repo.insertBookingOrder({
+      ...minimalBookingOrderInput("normal"),
+      pricingSnapshot: {
+        input: { asOf: new Date("2026-12-31T23:50:00-06:00") } as never,
+        result: {
+          activeFirstCleaningOfferPercent: 20,
+          calculatedAt: "2026-12-31T23:50:00.000-06:00",
+        } as never,
+      },
+    });
+    await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await repo.insertPaymentAttempt({
+      bookingOrderId: bookingOrder.id,
+      mode: "setup",
+      stripeCheckoutSessionId: "cs_setup_oob",
+      stripeCustomerId: "cus_1",
+      amount: null,
+      paymentMethodType: null,
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+
+    const afterCutoff = Math.floor(new Date("2027-01-01T06:00:00.000Z").getTime() / 1000);
+    await processStripeWebhookEvent(
+      fakeStripe(),
+      repo,
+      checkoutSessionEvent("checkout.session.completed", {
+        id: "cs_setup_oob",
+        mode: "setup",
+        setup_intent: "seti_oob",
+        created: afterCutoff,
+        expires_at: afterCutoff + 31 * 60,
+        metadata: { booking_order_id: bookingOrder.id },
+      })
+    );
+
+    expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment_method");
+    expect((await repo.findPaymentAttemptBySessionId("cs_setup_oob"))?.status).toBe("failed");
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
     errorSpy.mockRestore();
   });
 });

@@ -312,13 +312,35 @@ describe("website card-less booking", () => {
   it("delayed/stale Stripe setup webhook after a card-less booking does not duplicate visit, emails, or change status", async () => {
     await bookCardless();
     const order = await onlyOrder();
+    // Abandoned setup attempt from before the customer chose card-less booking.
+    await booking.repo.insertPaymentAttempt({
+      bookingOrderId: order.id,
+      mode: "setup",
+      stripeCheckoutSessionId: "cs_stale",
+      stripeCustomerId: "cus_1",
+      amount: null,
+      paymentMethodType: null,
+      packageSubtotalBeforeAchIncentive: null,
+      achSavingsAmount: null,
+    });
+    const created = Math.floor(Date.now() / 1000) - 120;
     const event = {
       id: "evt_stale",
       type: "checkout.session.completed",
       livemode: false,
-      data: { object: { id: "cs_stale", mode: "setup", setup_intent: "seti_stale", metadata: { booking_order_id: order.id } } },
+      data: {
+        object: {
+          id: "cs_stale",
+          mode: "setup",
+          setup_intent: "seti_stale",
+          customer: "cus_1",
+          created,
+          expires_at: created + 31 * 60,
+          metadata: { booking_order_id: order.id },
+        },
+      },
     } as unknown as Stripe.Event;
-    const stripe = { setupIntents: { retrieve: async () => ({ status: "succeeded", payment_method: null, customer: null }) } } as unknown as Stripe;
+    const stripe = { setupIntents: { retrieve: async () => ({ status: "succeeded", payment_method: null, customer: "cus_1" }) } } as unknown as Stripe;
     await processStripeWebhookEvent(stripe, booking.repo, event, scheduling.repo, consent.repo);
     expect(visits()).toHaveLength(1);
     expect(h.emails).toHaveLength(1);

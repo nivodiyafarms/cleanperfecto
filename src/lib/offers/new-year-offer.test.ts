@@ -198,12 +198,12 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(checkout.ok).toBe(false);
   });
 
-  it("keeps the December 30-minute Stripe grace and extends the same TTL to New Year 15%", () => {
+  it("keeps the December Stripe grace (31-minute technical TTL) and extends it to New Year 15%", () => {
     const created = new Date("2026-12-31T23:50:00-06:00");
-    expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(Math.floor(created.getTime() / 1000) + 1800);
+    expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(Math.floor(created.getTime() / 1000) + 1860);
     expect(decemberOfferCheckoutExpiresAtUnix(MIDNIGHT)).toBeNull();
     expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
-    expect(firstCleaningOfferCheckoutExpiresAtUnix(FEBRUARY)).toBe(Math.floor(FEBRUARY.getTime() / 1000) + 1800);
+    expect(firstCleaningOfferCheckoutExpiresAtUnix(FEBRUARY)).toBe(Math.floor(FEBRUARY.getTime() / 1000) + 1860);
     const attempt = readFileSync("src/lib/booking/create-checkout-attempt.ts", "utf8");
     // Reuse of an already-open session skips the cutoff gate; expired sessions
     // never bypass offer eligibility.
