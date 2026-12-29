@@ -18,14 +18,17 @@ export default function EnvironmentBanner() {
 
   if (data.configurationError) {
     return (
-      <div role="alert" className="border-b border-red-200 bg-red-50 px-6 py-2 text-sm font-medium text-red-800">
+      <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs font-medium text-red-800 sm:px-6 sm:text-sm">
         Configuration error — payments and environment safety checks cannot be verified: {data.message}
       </div>
     );
   }
 
   return (
-    <div role="status" className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-2 text-sm font-medium ${SEVERITY_CLASSES[data.severity]}`}>
+    <div
+      role="status"
+      className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-4 py-1.5 text-xs font-medium sm:gap-x-3 sm:px-6 sm:text-sm ${SEVERITY_CLASSES[data.severity]}`}
+    >
       <span>{data.label}</span>
       <span aria-hidden="true" className="opacity-50">
         ·
