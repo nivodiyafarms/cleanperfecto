@@ -236,7 +236,9 @@ describe("admin quotes auth protection", () => {
     expect(fs.existsSync("src/app/admin/(protected)/quotes/[quoteId]/page.tsx")).toBe(true);
     const layout = fs.readFileSync("src/app/admin/(protected)/layout.tsx", "utf8");
     expect(layout).toContain("await requireAdmin()");
-    expect(layout).toContain('{ href: "/admin/quotes", label: "Quotes" }');
+    expect(layout).toContain("AdminShellNav");
+    const navItems = fs.readFileSync("src/lib/admin/nav-items.ts", "utf8");
+    expect(navItems).toContain('{ href: "/admin/quotes", label: "Quotes"');
     const proxy = fs.existsSync("src/proxy.ts") ? fs.readFileSync("src/proxy.ts", "utf8") : "";
     // Unauthenticated visitors are redirected before any /admin page renders.
     expect(proxy === "" || proxy.includes("/admin")).toBe(true);
