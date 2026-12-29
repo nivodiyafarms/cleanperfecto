@@ -1,6 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { readAttributionFromCookie } from "@/lib/attribution/read-attribution";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   sendAdminQuoteRequestNotification,
@@ -143,6 +144,9 @@ export async function submitQuoteRequest(
   // know both values without requiring a privilege this table doesn't grant.
   const id = randomUUID();
   const createdAt = new Date().toISOString();
+  // First-touch attribution from the signed cookie — null on failure must
+  // never block this legacy homepage quote path.
+  const attribution = await readAttributionFromCookie();
 
   try {
     const { error } = await supabase.from("quote_requests").insert({
@@ -155,6 +159,7 @@ export async function submitQuoteRequest(
       service_id: validated.serviceId,
       preferred_date: validated.preferredDate,
       message: validated.message,
+      attribution,
     });
 
     if (error) {

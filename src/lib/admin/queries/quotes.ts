@@ -1,5 +1,7 @@
 import "server-only";
 
+import { isAttributionRecord } from "@/lib/attribution/labels";
+import type { AttributionRecord } from "@/lib/attribution/types";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { CalculationInput, CalculationResult } from "@/lib/pricing/types";
 import { ADMIN_QUOTES_PAGE_SIZE, deriveQuoteStatus, sanitizeQuoteSearch, type AdminQuoteStatus } from "@/lib/admin/quotes/quote-status";
@@ -23,6 +25,7 @@ export interface AdminQuoteListItem {
   createdAt: string;
   amount: number | null;
   status: AdminQuoteStatus;
+  attribution: AttributionRecord | null;
 }
 
 export interface AdminQuoteListResult {
@@ -34,7 +37,7 @@ export interface AdminQuoteListResult {
 }
 
 const QUOTE_LIST_SELECT =
-  "id,name,email,phone,zip,property_type,cleaning_type,service_id,entry_channel,estimate_type,status,created_at,calculated_total,display_range_upper,prepaid_package_total";
+  "id,name,email,phone,zip,property_type,cleaning_type,service_id,entry_channel,estimate_type,status,created_at,calculated_total,display_range_upper,prepaid_package_total,attribution";
 
 interface QuoteListRow {
   id: string;
@@ -52,6 +55,11 @@ interface QuoteListRow {
   calculated_total: number | string | null;
   display_range_upper: number | string | null;
   prepaid_package_total: number | string | null;
+  attribution: unknown;
+}
+
+function mapAttribution(value: unknown): AttributionRecord | null {
+  return isAttributionRecord(value) ? value : null;
 }
 
 function num(value: number | string | null | undefined): number | null {
@@ -148,6 +156,7 @@ export async function listAdminQuotes(options: { search?: string; page?: number 
       createdAt: row.created_at,
       amount: quoteDisplayAmount(row),
       status: deriveQuoteStatus({ quoteStatus: row.status, bookingStatuses: bookings.get(row.id) ?? [] }),
+      attribution: mapAttribution(row.attribution),
     })),
     total,
     page,
@@ -200,6 +209,7 @@ export interface AdminQuoteDetail {
   leadSource: string | null;
   leadSourceDetail: string | null;
   referralCode: string | null;
+  attribution: AttributionRecord | null;
   amount: number | null;
   pricingSnapshot: PricingSnapshotRow | null;
   status: AdminQuoteStatus;
@@ -236,6 +246,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     lead_source: string | null;
     lead_source_detail: string | null;
     referral_code: string | null;
+    attribution: unknown;
     pricing_snapshot: PricingSnapshotRow | null;
   };
 
@@ -293,6 +304,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     leadSource: row.lead_source,
     leadSourceDetail: row.lead_source_detail,
     referralCode: row.referral_code,
+    attribution: mapAttribution(row.attribution),
     amount: quoteDisplayAmount(row),
     pricingSnapshot: row.pricing_snapshot,
     status: deriveQuoteStatus({ quoteStatus: row.status, bookingStatuses: bookings.map((b) => b.status) }),

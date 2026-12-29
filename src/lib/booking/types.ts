@@ -1,3 +1,4 @@
+import type { AttributionRecord } from "@/lib/attribution/types";
 import type {
   AddOnId,
   CalculationInput,
@@ -62,6 +63,8 @@ export interface QuoteRequestForBookingRow {
   serviceCity: string | null;
   serviceState: string | null;
   referralCode?: string | null;
+  /** First-touch marketing attribution frozen on the quote; copied to the booking at insert. */
+  attribution?: AttributionRecord | null;
 }
 
 export type NotBookableReason =
@@ -97,6 +100,8 @@ export interface BookableQuote {
   serviceCity: string | null;
   serviceState: string | null;
   referralCode?: string | null;
+  /** Copied from quote_requests.attribution at booking time — never re-read from the cookie. */
+  attribution?: AttributionRecord | null;
 }
 
 /**
@@ -204,6 +209,8 @@ export interface BookingOrderRow {
   cancellationPolicyTextSnapshot: string | null;
   referralCodeId?: string | null;
   referralId?: string | null;
+  /** First-touch marketing attribution copied from the quote at insert. Null for historical / untracked rows. */
+  attribution?: AttributionRecord | null;
 }
 
 export interface NewBookingOrderRow {
@@ -242,6 +249,8 @@ export interface NewBookingOrderRow {
   cancellationPolicyTextSnapshot?: string | null;
   referralCodeId?: string | null;
   referralId?: string | null;
+  /** Copied from the source quote at insert — never overwritten afterward. */
+  attribution?: AttributionRecord | null;
 }
 
 export interface PaymentAttemptRow {

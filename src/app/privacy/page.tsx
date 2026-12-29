@@ -12,7 +12,7 @@ export default function PrivacyPage() {
   return (
     <LegalDocument
       title="Privacy Policy"
-      description="This page explains what we collect, why we collect it, and who helps us handle it. Last updated October 30, 2026."
+      description="This page explains what we collect, why we collect it, and who helps us handle it. Last updated December 29, 2026."
     >
       <LegalSection id="who-we-are" title="Who we are">
         <p>
@@ -40,6 +40,24 @@ export default function PrivacyPage() {
         <p>
           We keep your name, email, and phone so your quotes and cleanings stay together. Your service address is kept with that quote or visit. Our team may add notes about
           follow-up. A request can come through the website, or we may record one that reaches us by phone or text.
+        </p>
+      </LegalSection>
+
+      <LegalSection id="marketing-source" title="Marketing source tracking">
+        <p>
+          To understand which public pages and campaigns bring quote and booking requests, we may store a first-touch marketing source for about 30 days in a first-party cookie on
+          your device. That cookie is set by our website (not by a third-party analytics vendor). It is HttpOnly and, in production, Secure with SameSite=Lax.
+        </p>
+        <p>
+          The cookie may hold campaign tags from the link you used (such as utm_source, utm_medium, utm_campaign, utm_term, and utm_content), a Google Ads click identifier when
+          present, the referring website&apos;s domain only (not the full URL), the first landing path on our site, and the time of that first visit. We classify that information
+          into a marketing channel (for example Google Business Profile, Google Organic, or Direct / Unknown) and keep it with your quote and booking so our team can see which
+          channel led to the request.
+        </p>
+        <p>
+          We do not use this cookie to store your name, phone number, email address, service address, or IP address. We do not load Google Analytics, Google Tag Manager, Meta Pixel,
+          or similar third-party advertising pixels for this purpose. If the cookie is blocked or unavailable, you can still request a quote and book — tracking failure never blocks
+          those steps. Your separate answer to &quot;How did you hear about us?&quot; and any referral code stay separate from this automatic marketing source.
         </p>
       </LegalSection>
 
@@ -105,7 +123,8 @@ export default function PrivacyPage() {
       <LegalSection id="use" title="Why we use it">
         <p>
           We use this information to answer your quote, confirm the scope and rate, schedule and do the cleaning, take payment, send the messages above, keep your service
-          agreement, and run your account. When Google review display is turned on, we would use it to show those reviews.
+          agreement, and run your account. When Google review display is turned on, we would use it to show those reviews. We use first-touch marketing source data only to
+          understand which channels bring paying customers and to improve our marketing — not to sell your information.
         </p>
       </LegalSection>
 
