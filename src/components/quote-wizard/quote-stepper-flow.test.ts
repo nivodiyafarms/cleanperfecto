@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import QuoteProgressStepper, { QUOTE_STEPS } from "./QuoteProgressStepper";
 import ExtrasStep, { extrasStepPrimaryLabel } from "./ExtrasStep";
 import EstimateExtrasSummary from "./EstimateExtrasSummary";
+import EstimateResult from "./EstimateResult";
 import CustomizeSection from "./CustomizeSection";
 import { EMPTY_ADD_ON_SELECTION, type AddOnSelection } from "./map-form-to-raw-input";
 import { DEFAULT_WIZARD_FORM_STATE } from "./wizard-types";
@@ -170,13 +171,97 @@ describe("3-step wizard → Step 4 flow", () => {
         onEditExtras: () => {},
       }),
     );
-    expect(html).toContain("Inside Refrigerator");
-    expect(html).toContain("from $35.00");
-    expect(html).toContain("Sofa Cleaning — 2 seats");
-    expect(html).toContain("from $38.00");
+    expect(html).toContain("Included in your price");
+    expect(html).toContain("Inside Refrigerator (from $35.00)");
+    expect(html).toContain("Sofa Cleaning — 2 seats (from $38.00)");
+    expect(html).toContain("All items listed above are already included in your total.");
     expect(html).toContain("Edit extras");
     expect(html).not.toContain("<details");
     expect(html).not.toContain('type="checkbox"');
+  });
+
+  it("screen-reader text matches customer-visible wording and does not expose admin dollar formats", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateExtrasSummary, {
+        extras: [
+          {
+            kind: "add_on",
+            label: "Oven Interior",
+            quantityLabel: null,
+            amount: 30,
+            startingAt: false,
+            customQuote: false,
+          },
+        ],
+        onEditExtras: () => {},
+      }),
+    );
+    expect(html).toContain("Oven Interior ($30.00)");
+    expect(html).not.toContain("Complete Move-In/Move-Out package");
+    const srOnly = html.match(/<span class="sr-only">([\s\S]*?)<\/span>/)?.[1] ?? "";
+    expect(srOnly).toContain("Included in your price");
+    expect(srOnly).toContain("Oven Interior ($30.00)");
+    expect(srOnly).toContain("All items listed above are already included in your total.");
+    expect(srOnly).not.toMatch(/Oven Interior — \$/);
+  });
+
+  it("manual-review estimate shows the selected Move Complete service level", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateResult, {
+        result: {
+          success: true,
+          quoteId: "quote-manual-1",
+          estimateType: "manual_review",
+          manualReviewRequired: true,
+          reasonCode: "custom_quote_required",
+          customerMessage: "We received your request and will contact you to confirm the details and pricing.",
+          movePackageLevel: "complete",
+        },
+        frequency: "one_time",
+        moveDirection: "move_out",
+        onEditDetails: () => {},
+      }),
+    );
+    expect(html).toContain("Move-Out Cleaning — Complete");
+    expect(html).toContain("Your request is received");
+    expect(html.match(/Complete/g)?.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("manual-review / no displayed total uses Requested add-ons and does not claim extras are included", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateExtrasSummary, {
+        hasDisplayedTotal: false,
+        extras: [
+          {
+            kind: "add_on",
+            label: "Oven Interior",
+            quantityLabel: null,
+            amount: 30,
+            startingAt: false,
+            customQuote: false,
+          },
+          {
+            kind: "add_on",
+            label: "Carpet Shampooing",
+            quantityLabel: null,
+            amount: null,
+            startingAt: false,
+            customQuote: true,
+          },
+        ],
+        onEditExtras: () => {},
+      }),
+    );
+    expect(html).toContain("Requested add-ons");
+    expect(html).not.toContain("Included in your price");
+    expect(html).not.toContain("All items listed above are already included in your total.");
+    expect(html).toContain("Oven Interior ($30.00)");
+    expect(html).toContain("Additional services requiring a separate quote");
+    expect(html).toContain("Carpet Shampooing — custom quote");
+    const srOnly = html.match(/<span class="sr-only">([\s\S]*?)<\/span>/)?.[1] ?? "";
+    expect(srOnly).toContain("Requested add-ons");
+    expect(srOnly).not.toContain("Included in your price");
+    expect(srOnly).not.toContain("already included in your total");
   });
 
   it("Step 4 summary shows a neat note when no extras were selected", () => {

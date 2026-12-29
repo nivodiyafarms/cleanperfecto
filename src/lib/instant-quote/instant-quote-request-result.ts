@@ -63,6 +63,7 @@ export function mapToCustomerSafeResult(
       manualReviewRequired: true,
       reasonCode: "custom_quote_required",
       customerMessage: MANUAL_REVIEW_CUSTOMER_MESSAGE,
+      movePackageLevel: result.movePackageLevel,
     };
   }
 

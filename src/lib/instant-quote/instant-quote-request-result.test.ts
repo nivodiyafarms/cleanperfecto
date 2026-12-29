@@ -176,9 +176,25 @@ describe("mapToCustomerSafeResult", () => {
       manualReviewRequired: true,
       reasonCode: "custom_quote_required",
       customerMessage: "We received your request and will contact you to confirm the details and pricing.",
+      movePackageLevel: null,
     });
     expect(JSON.stringify(safe)).not.toContain("ZIP_TRAVEL_NOT_CONFIGURED");
     expect(JSON.stringify(safe)).not.toContain("CUSTOMER_IDENTITY_CONFLICT");
+  });
+
+  it("preserves the selected Move Complete level on manual-review results for display", () => {
+    const safe = mapToCustomerSafeResult(
+      okResult({
+        estimateType: "manual_review",
+        range: null,
+        manualReviewRequired: true,
+        manualReviewReasons: ["ZIP_TRAVEL_NOT_CONFIGURED"],
+        movePackageLevel: "complete",
+      })
+    );
+    expect(safe.estimateType).toBe("manual_review");
+    if (safe.estimateType !== "manual_review") throw new Error("expected manual_review");
+    expect(safe.movePackageLevel).toBe("complete");
   });
 
   it("maps an identity-conflict result the same safe way as any other manual review, without leaking conflict details", () => {
