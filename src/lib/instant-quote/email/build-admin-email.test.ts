@@ -82,7 +82,7 @@ describe("buildInstantQuoteAdminEmail", () => {
     expect(text).toContain("Square footage: 2000");
     expect(text).toContain("Heavy");
     expect(text).toContain("2026-09-01");
-    expect(text).toContain("google");
+    expect(text).toContain("How they heard about us: Google — search ad");
     expect(text).toContain("search ad");
   });
 

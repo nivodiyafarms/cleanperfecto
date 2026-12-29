@@ -3,7 +3,7 @@ import {
   formatSavedFirstCleaningDiscountLine,
 } from "@/lib/offers/first-cleaning-offer";
 import { SITE_CONTACT } from "@/lib/site-contact";
-import { getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
+import { getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml } from "./html-safety";
 import {
   formatCustomerIncludedLines,
@@ -11,6 +11,7 @@ import {
   partitionCustomerExtraLines,
   type ExtraLine,
 } from "@/lib/quote/extras-lines";
+import { formatCleaningServiceLabel } from "@/lib/quote/move-service-label";
 
 const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
 
@@ -105,7 +106,11 @@ function buildServiceSummaryLines(details: InstantQuoteEmailDetails): string[] {
 
   const lines = [
     `Property: ${getInstantQuotePropertyTypeLabel(details.propertyType)}`,
-    `Cleaning: ${getInstantQuoteCleaningTypeLabel(details.cleaningType)}`,
+    `Cleaning: ${formatCleaningServiceLabel({
+      cleaningType: details.cleaningType,
+      moveDirection: details.moveDirection,
+      movePackageLevel: details.movePackageLevel,
+    })}`,
     `Home details: ${roomDetails.join(", ")}`,
     `Frequency: ${getInstantQuoteFrequencyLabel(details.frequency)}`,
   ];
@@ -157,7 +162,11 @@ function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
   const name = firstName(details.name);
   const summaryLines = [
     `Property: ${getInstantQuotePropertyTypeLabel(details.propertyType)}`,
-    `Cleaning: ${getInstantQuoteCleaningTypeLabel(details.cleaningType)}`,
+    `Cleaning: ${formatCleaningServiceLabel({
+      cleaningType: details.cleaningType,
+      moveDirection: details.moveDirection,
+      movePackageLevel: details.movePackageLevel,
+    })}`,
     `Service address: ${[details.serviceAddress.line1, details.serviceAddress.city, details.serviceAddress.state, details.serviceAddress.zip].filter(Boolean).join(", ")}`,
     ...(details.preferredDate ? [`Preferred date: ${details.preferredDate}`] : []),
   ];

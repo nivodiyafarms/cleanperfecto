@@ -482,9 +482,11 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
 
           </dl>
 
-          {/* Package inclusion note when applicable */}
+          {/* Complete is the move service LEVEL — shown on BookingSummary, not as an add-on */}
           {bookingSummary?.movePackageLevel === "complete" && (
-            <p className="text-xs text-muted">Complete Move-In/Move-Out package included.</p>
+            <p className="text-xs text-muted">
+              Complete move level selected (includes refrigerator, oven, and inside cabinets / kitchen appliances).
+            </p>
           )}
 
           {/* Original approved amount - only show if different from current */}

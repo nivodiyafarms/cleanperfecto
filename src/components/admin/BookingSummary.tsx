@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { BookingSummaryData, BookingTypeKind } from "@/lib/admin/queries/booking-summary";
 import { formatMoney } from "@/lib/admin/format";
+import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
+import { formatAdminCompleteMoveLevelLine } from "@/lib/quote/move-service-label";
 
 interface BookingSummaryProps {
   data: BookingSummaryData;
@@ -37,7 +39,7 @@ function formatBookingType(kind: BookingTypeKind, isRecurring: boolean, visitNum
  * - Shows booking's calculated_total as the authoritative "Booked total"
  * - For prepaid packages, shows per-visit coverage separately
  * - Marks agreed quotes distinctly
- * - Shows Complete Move package exactly once with "Included" badge
+ * - Shows Complete move LEVEL in the service/price breakdown (not under add-ons)
  */
 export function BookingSummary({
   data,
@@ -50,17 +52,21 @@ export function BookingSummary({
   const hasDiscount = data.firstCleaningDiscount !== null && data.firstCleaningDiscount > 0;
   const isMoveComplete = data.movePackageLevel === "complete";
 
-  // Filter out move_package entries from extras to avoid duplication
-  // (we display the Complete package separately with consistent formatting)
-  const filteredBookedExtras = data.bookedExtras.filter((line) => line.kind !== "move_package");
-  const filteredQuoteExtras = data.originalQuotedExtras.filter((line) => line.kind !== "move_package");
-  
+  // Complete / folded-interior lines are service-level, not add-ons
+  const filteredBookedExtras = data.bookedExtras.filter(
+    (line) => line.kind !== "move_package" && line.kind !== "included"
+  );
+  const filteredQuoteExtras = data.originalQuotedExtras.filter(
+    (line) => line.kind !== "move_package" && line.kind !== "included"
+  );
+
   // Use booked extras if available, otherwise fall back to quote extras
   // Never substitute quote extras when booking snapshot explicitly contains no extras
   const hasBookingSnapshot = data.bookedExtras.length > 0 || data.bookedTotal !== null;
   const filteredExtras = hasBookingSnapshot ? filteredBookedExtras : filteredQuoteExtras;
   const isQuoteExtrasFallback = !hasBookingSnapshot && filteredQuoteExtras.length > 0;
   const hasExtras = filteredExtras.length > 0;
+  const leadSourceDisplay = formatLeadSourceDisplay(data.leadSource, data.leadSourceDetail);
 
   // Build package/booking type label
   const bookingTypeLabel = formatBookingType(data.bookingTypeKind, data.isRecurring, data.visitNumber);
@@ -109,6 +115,18 @@ export function BookingSummary({
           </div>
         )}
 
+        {isMoveComplete && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+            <span className="text-muted">
+              {formatAdminCompleteMoveLevelLine({
+                moveDirection: data.moveDirection,
+                upgradeAmount: data.moveCompleteUpgrade,
+              })}
+            </span>
+            <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Service level</span>
+          </div>
+        )}
+
         {/* Booked total - only shown for verified one-time and agreed-quote bookings
             PR #36 scope: prepaid/recurring financial displays deferred to separate PR */}
         {hasBookedTotal && !data.isPrepaidPackage && !data.isRecurring && (
@@ -123,24 +141,13 @@ export function BookingSummary({
         )}
       </div>
 
-      {/* Package & Add-ons section */}
-      {(isMoveComplete || hasExtras) && expanded && (
+      {/* Add-ons only — Complete move level is shown above as the service level */}
+      {hasExtras && expanded && (
         <div className="mt-4 space-y-2">
           <p className="text-xs font-medium text-muted">
-            {isQuoteExtrasFallback ? "Originally quoted extras" : "Package & Add-ons"}
+            {isQuoteExtrasFallback ? "Originally quoted extras" : "Add-ons"}
           </p>
           <ul className="space-y-1 text-sm">
-            {/* Complete Move package - shown exactly once */}
-            {isMoveComplete && (
-              <li className="flex flex-wrap items-center justify-between gap-x-2">
-                <span className="min-w-0 break-words text-foreground">Complete Move-In/Move-Out package</span>
-                <span className="flex-shrink-0 text-foreground">
-                  {data.moveCompleteUpgrade !== null ? formatMoney(data.moveCompleteUpgrade) : "—"}
-                  <span className="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Included</span>
-                </span>
-              </li>
-            )}
-            {/* Other extras (excluding move_package which is shown above) */}
             {filteredExtras.map((line, index) => (
               <li key={`${line.label}-${index}`} className="flex flex-wrap items-center justify-between gap-x-2">
                 <span className="min-w-0 break-words text-foreground">
@@ -154,9 +161,6 @@ export function BookingSummary({
                     <>
                       {line.startingAt && "from "}
                       {formatMoney(line.amount)}
-                      {line.kind === "included" && (
-                        <span className="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Included</span>
-                      )}
                     </>
                   ) : (
                     "—"
@@ -166,9 +170,7 @@ export function BookingSummary({
             ))}
           </ul>
           {!isQuoteExtrasFallback && (
-            <p className="text-xs text-muted">
-              Package and selected extras are already included in the booked total.
-            </p>
+            <p className="text-xs text-muted">Selected extras are already included in the booked total.</p>
           )}
         </div>
       )}
@@ -272,6 +274,10 @@ export function BookingSummary({
                 <dd className="text-muted">{data.serviceAddress}</dd>
               </div>
             )}
+            <div>
+              <dt className="text-xs text-muted">How they heard about us</dt>
+              <dd className="text-foreground">{leadSourceDisplay}</dd>
+            </div>
             {data.customerMessage && (
               <div className="mt-2 rounded-lg bg-background-alt p-2">
                 <dt className="text-xs text-muted">Customer message</dt>

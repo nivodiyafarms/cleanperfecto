@@ -56,16 +56,9 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
   const lines: ExtraLine[] = [];
   const isPackage = result.discountProgram === "prepaid_package";
 
-  if (input.cleaningType === "move" && (input.movePackageLevel ?? result.movePackageLevel) === "complete") {
-    lines.push({
-      kind: "move_package",
-      label: "Complete Move-In/Move-Out package",
-      quantityLabel: null,
-      amount: typeof result.moveCompleteUpgrade === "number" ? result.moveCompleteUpgrade : null,
-      startingAt: false,
-      customQuote: result.moveCompleteUpgradeConfigured === false,
-    });
-  }
+  // Complete move package level is a SERVICE LEVEL, not an add-on — see
+  // formatCleaningServiceLabel / formatAdminCompleteMoveLevelLine. Do not emit
+  // move_package or includedByCompletePackage lines here.
 
   const priced = isPackage ? result.packagePricedAddOns ?? [] : result.pricedAddOns ?? [];
   const pricedIds = new Set<string>();
@@ -93,14 +86,14 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
     });
   }
   // Fallback for very old snapshots that stored the ids on the input but no
-  // priced breakdown on the result.
+  // priced breakdown on the result. Skip Complete-folded interior add-ons —
+  // those belong to the Complete service level, not the extras list.
+  const foldedByComplete = new Set((result.includedByCompletePackage ?? []).map((entry) => entry.id));
   if (!isPackage && priced.length === 0 && manual.length === 0) {
     for (const id of input.addOnIds ?? []) {
+      if (foldedByComplete.has(id)) continue;
       lines.push({ kind: "add_on", label: addOnLabel(id), quantityLabel: null, amount: null, startingAt: false, customQuote: false });
     }
-  }
-  for (const entry of result.includedByCompletePackage ?? []) {
-    lines.push({ kind: "included", label: `${entry.label} (included in Complete package)`, quantityLabel: null, amount: 0, startingAt: false, customQuote: false });
   }
 
   const specialRooms = result.specialRoomCharges ?? [];

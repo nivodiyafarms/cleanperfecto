@@ -339,6 +339,7 @@ export default function QuoteWizard({
         <EstimateResult
           result={shownResult}
           frequency="one_time"
+          moveDirection={formState.cleaningType === "move" ? formState.moveDirection : null}
           onEditDetails={handleEditDetails}
           bookingHref={bookingHref}
           layoutNote={{

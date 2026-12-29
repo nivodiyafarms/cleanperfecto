@@ -198,6 +198,7 @@ export interface AdminQuoteDetail {
   address: string;
   message: string | null;
   leadSource: string | null;
+  leadSourceDetail: string | null;
   referralCode: string | null;
   amount: number | null;
   pricingSnapshot: PricingSnapshotRow | null;
@@ -214,7 +215,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
   const { data, error } = await supabase
     .from("quote_requests")
     .select(
-      `${QUOTE_LIST_SELECT},frequency,bedrooms,full_bathrooms,half_bathrooms,square_feet,condition,service_address_line1,service_address_line2,service_city,service_state,message,lead_source,referral_code,pricing_snapshot`
+      `${QUOTE_LIST_SELECT},frequency,bedrooms,full_bathrooms,half_bathrooms,square_feet,condition,service_address_line1,service_address_line2,service_city,service_state,message,lead_source,lead_source_detail,referral_code,pricing_snapshot`
     )
     .eq("id", quoteId)
     .maybeSingle();
@@ -233,6 +234,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     service_state: string | null;
     message: string | null;
     lead_source: string | null;
+    lead_source_detail: string | null;
     referral_code: string | null;
     pricing_snapshot: PricingSnapshotRow | null;
   };
@@ -289,6 +291,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     address,
     message: row.message,
     leadSource: row.lead_source,
+    leadSourceDetail: row.lead_source_detail,
     referralCode: row.referral_code,
     amount: quoteDisplayAmount(row),
     pricingSnapshot: row.pricing_snapshot,

@@ -4,10 +4,7 @@ import type { CalculationInput } from "@/lib/pricing/types";
 import {
   extrasLinesFromSnapshot,
   formatCustomerIncludedLine,
-  formatCustomerIncludedLines,
-  formatExtraLine,
   formatExtraLines,
-  hidesCustomerAmount,
   isCustomerIncludedInPriceExtra,
   partitionCustomerExtraLines,
 } from "./extras-lines";
@@ -98,32 +95,22 @@ describe("extrasLinesFromSnapshot", () => {
     expect(lines.join("\n")).toMatch(/custom quote/);
   });
 
-  it("admin formatExtraLine keeps Complete package dollar amount; customer hides it", () => {
+  it("Complete move level is not emitted as an extras line", () => {
     const moveExtras = extrasLinesFromSnapshot(
-      snap(base({ cleaningType: "move", squareFeet: 1800, movePackageLevel: "complete" }))
+      snap(base({ cleaningType: "move", squareFeet: 1800, movePackageLevel: "complete", addOnIds: ["inside_oven"] }))
     );
-    const moveLine = moveExtras.find((line) => line.kind === "move_package")!;
-
-    // Admin / internal: Complete package still shows $65 (or whatever the upgrade is)
-    expect(formatExtraLine(moveLine)).toMatch(/Complete Move/);
-    expect(formatExtraLine(moveLine)).toMatch(/\$\d+\.\d\d/);
-    expect(formatExtraLines([moveLine])[0]).toMatch(/\$\d+\.\d\d/);
-
-    // Customer: Complete package label only
-    expect(hidesCustomerAmount(moveLine)).toBe(true);
-    expect(formatCustomerIncludedLine(moveLine)).toBe("Complete Move-In/Move-Out package");
-    expect(formatCustomerIncludedLine(moveLine)).not.toMatch(/\$/);
+    expect(moveExtras.some((line) => line.kind === "move_package")).toBe(false);
+    expect(moveExtras.some((line) => line.kind === "included")).toBe(false);
+    expect(moveExtras.some((line) => /Complete/i.test(line.label))).toBe(false);
+    // Oven was folded into Complete — not listed as a separate extra
+    expect(moveExtras).toHaveLength(0);
+    expect(formatExtraLines(moveExtras)).toEqual(["None"]);
 
     const ovenExtras = extrasLinesFromSnapshot(snap(base({ addOnIds: ["inside_oven"] })));
     const ovenLine = ovenExtras.find((line) => line.kind === "add_on" && /Oven/i.test(line.label))!;
     expect(isCustomerIncludedInPriceExtra(ovenLine)).toBe(true);
     expect(formatCustomerIncludedLine(ovenLine)).toMatch(/Oven/);
     expect(formatCustomerIncludedLine(ovenLine)).toMatch(/\$\d+\.\d\d/);
-
-    const { includedInPrice, separateQuote } = partitionCustomerExtraLines(moveExtras);
-    expect(includedInPrice.some((line) => line.kind === "move_package")).toBe(true);
-    expect(separateQuote).toHaveLength(0);
-    expect(formatCustomerIncludedLines(includedInPrice).join("\n")).toContain("Complete Move-In/Move-Out package");
   });
 
   it("customer partition keeps custom-quote items separate from included-in-price extras", () => {

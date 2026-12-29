@@ -11,6 +11,7 @@ import {
   formatCustomerSeparateQuoteLines,
   partitionCustomerExtraLines,
 } from "@/lib/quote/extras-lines";
+import { formatCleaningServiceLabel, moveLevelFromSnapshot } from "@/lib/quote/move-service-label";
 
 const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
 
@@ -62,9 +63,15 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
 
   const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
+  const moveLevel = moveLevelFromSnapshot(bookingOrder.pricingSnapshot);
+  const cleaningLabel = `${getFrequencyLabel(bookingOrder.frequency)} ${formatCleaningServiceLabel({
+    cleaningType: bookingOrder.cleaningType,
+    moveDirection: moveLevel.moveDirection,
+    movePackageLevel: moveLevel.movePackageLevel,
+  })}`;
   // Final booked selection from the booking's saved snapshot.
-  // Priced extras already inside calculatedTotal → "Included in your price"
-  // (Complete Move package: label only; other priced extras keep amount/qty).
+  // Priced extras already inside calculatedTotal → "Included in your price".
+  // Complete move level is on the Cleaning service line — not an extra.
   const { includedInPrice, separateQuote } = partitionCustomerExtraLines(
     extrasLinesFromSnapshot(bookingOrder.pricingSnapshot)
   );
@@ -116,7 +123,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     "",
     "Thanks for booking with CleanPerfecto! Here's what we have on file:",
     "",
-    `Cleaning: ${getFrequencyLabel(bookingOrder.frequency)} ${bookingOrder.cleaningType} cleaning`,
+    `Cleaning: ${cleaningLabel}`,
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: ${formatMoney(bookingOrder.calculatedTotal)}`,
@@ -138,7 +145,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `<p>Hi ${escapeHtml(customerName)},</p>`,
     "<p>Thanks for booking with CleanPerfecto! Here's what we have on file:</p>",
     "<ul>",
-    `<li><strong>Cleaning:</strong> ${escapeHtml(getFrequencyLabel(bookingOrder.frequency))} ${escapeHtml(bookingOrder.cleaningType)} cleaning</li>`,
+    `<li><strong>Cleaning:</strong> ${escapeHtml(cleaningLabel)}</li>`,
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> ${escapeHtml(formatMoney(bookingOrder.calculatedTotal))}</li>`,

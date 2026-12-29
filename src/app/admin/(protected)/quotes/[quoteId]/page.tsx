@@ -4,7 +4,12 @@ import { getAdminQuoteDetail, type AdminQuoteBooking, type PricingSnapshotRow } 
 import { BOOKED_BOOKING_STATUSES, type AdminQuoteStatus } from "@/lib/admin/quotes/quote-status";
 import { formatInstant, formatMoney } from "@/lib/admin/format";
 import { extrasLinesFromSnapshot, formatExtraLine, type ExtraLine } from "@/lib/quote/extras-lines";
-import { getInstantQuoteCleaningTypeLabel } from "@/lib/instant-quote/email/labels";
+import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
+import {
+  formatAdminCompleteMoveLevelLine,
+  formatCleaningServiceLabel,
+  moveLevelFromSnapshot,
+} from "@/lib/quote/move-service-label";
 import { getFrequencyLabel, getConditionLabel, getPropertyTypeLabel } from "@/lib/admin/queries/booking-summary";
 
 export const dynamic = "force-dynamic";
@@ -75,23 +80,26 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
     (extrasSignature(originalExtras) !== extrasSignature(bookedExtras) ||
       (booked.calculatedTotal !== null && quote.amount !== null && Math.abs(booked.calculatedTotal - quote.amount) > 0.004));
 
-  const service =
-    quote.cleaningType === "standard" || quote.cleaningType === "deep" || quote.cleaningType === "move"
-      ? getInstantQuoteCleaningTypeLabel(quote.cleaningType)
-      : quote.serviceId ?? "—";
-
   // Extract pricing details from snapshot
   const quoteResult = quote.pricingSnapshot?.result ?? null;
-  const quoteInput = quote.pricingSnapshot?.input ?? null;
 
   // Check if this is an agreed quote
   const isAgreedQuote = isAgreedQuoteSnapshot(quote.pricingSnapshot);
   const agreedQuoteMeta = getAgreedQuoteMeta(quote.pricingSnapshot);
 
-  // Extract Move-In/Move-Out package details (breakdown removed - unreliable when reconstructing)
-  const isMoveClean = quote.cleaningType === "move";
-  const movePackageLevel = quoteResult?.movePackageLevel ?? quoteInput?.movePackageLevel ?? null;
-  const moveCompleteUpgrade = quoteResult?.moveCompleteUpgrade ?? null;
+  // Move service LEVEL (Basic/Complete) — not an add-on
+  const moveLevel = moveLevelFromSnapshot(quote.pricingSnapshot);
+  const service =
+    quote.cleaningType === "standard" || quote.cleaningType === "deep" || quote.cleaningType === "move"
+      ? formatCleaningServiceLabel({
+          cleaningType: quote.cleaningType,
+          moveDirection: moveLevel.moveDirection,
+          movePackageLevel: moveLevel.movePackageLevel,
+          includeCompleteNote: true,
+        })
+      : quote.serviceId ?? "—";
+  const isMoveComplete = moveLevel.cleaningType === "move" && moveLevel.movePackageLevel === "complete";
+  const moveCompleteUpgrade = moveLevel.moveCompleteUpgrade;
 
   // First-cleaning discount details
   const hasFirstCleaningDiscount = quoteResult?.discountProgram === "first_cleaning";
@@ -117,7 +125,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
     ["Frequency", getFrequencyLabel(quote.frequency)],
     ["Estimate type", quote.estimateType ?? "Legacy quote (no instant estimate)"],
     ["Source", quote.entryChannel ?? "website"],
-    ["Lead source", quote.leadSource ?? "Not provided"],
+    ["How they heard about us", formatLeadSourceDisplay(quote.leadSource, quote.leadSourceDetail)],
     ["Referral code", quote.referralCode ?? "None"],
     ["Message", quote.message ?? "Not provided"],
     ["Quoted", formatInstant(quote.createdAt)],
@@ -167,13 +175,17 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
             </div>
           )}
 
-          {/* Move package details */}
-          {isMoveClean && movePackageLevel === "complete" && moveCompleteUpgrade !== null && (
+          {/* Complete move LEVEL (not an add-on) — admin price breakdown */}
+          {isMoveComplete && (
             <div className="flex flex-wrap items-center justify-between gap-x-2">
-              <dt className="text-muted">Complete Move-In/Move-Out package</dt>
+              <dt className="text-muted">
+                {formatAdminCompleteMoveLevelLine({
+                  moveDirection: moveLevel.moveDirection,
+                  upgradeAmount: moveCompleteUpgrade,
+                })}
+              </dt>
               <dd className="text-foreground">
-                {formatMoney(moveCompleteUpgrade)}
-                <span className="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Included</span>
+                <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Service level</span>
               </dd>
             </div>
           )}

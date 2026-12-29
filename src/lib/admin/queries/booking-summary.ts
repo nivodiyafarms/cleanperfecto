@@ -5,11 +5,14 @@ import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { PricingSnapshotRow } from "./quotes";
 import { extrasLinesFromSnapshot, type ExtraLine } from "@/lib/quote/extras-lines";
+import { formatCleaningServiceLabel } from "@/lib/quote/move-service-label";
 import { SERVICES } from "@/lib/services";
+import type { MoveDirection, MovePackageLevel } from "@/lib/pricing/types";
 
 /**
  * Cleaning-type display label: returns the proper service name from SERVICES
  * (e.g. "Move-In/Move-Out Cleaning") rather than raw enum values ("move").
+ * Prefer formatCleaningServiceLabel when move direction/level are known.
  */
 export function getCleaningTypeLabel(cleaningType: string | null): string {
   if (!cleaningType) return "—";
@@ -115,13 +118,19 @@ export interface BookingSummaryData {
   quoteRequestId: string | null;
   /** Customer message from quote */
   customerMessage: string | null;
+  /** How the customer heard about us (quote lead_source) */
+  leadSource: string | null;
+  /** Optional lead_source_detail */
+  leadSourceDetail: string | null;
 
-  /** Cleaning type label (e.g. "Move-In/Move-Out Cleaning") */
+  /** Cleaning type label (e.g. "Move-Out Cleaning — Complete (…)") */
   cleaningTypeLabel: string;
   /** Frequency label (e.g. "One-time", "Weekly") */
   frequencyLabel: string;
   /** Move package level if applicable */
   movePackageLevel: "basic" | "complete" | null;
+  /** Move direction when cleaning type is move */
+  moveDirection: MoveDirection | null;
 
   /** Property type label */
   propertyTypeLabel: string;
@@ -346,6 +355,8 @@ export async function resolveBookingSummaryForVisit(
   let bookingOrder: BookingOrderRow | null = null;
   let quoteSnapshot: PricingSnapshotRow | null = null;
   let customerMessage: string | null = null;
+  let leadSource: string | null = null;
+  let leadSourceDetail: string | null = null;
   let quoteZip: string | null = null;
 
   // Fetch booking order if available
@@ -353,12 +364,14 @@ export async function resolveBookingSummaryForVisit(
     bookingOrder = await bookingRepo.findBookingOrderById(input.bookingOrderId);
   }
 
-  // Fetch quote request for additional details (message, original quote, ZIP)
+  // Fetch quote request for additional details (message, lead source, original quote, ZIP)
   const quoteId = input.quoteRequestId ?? bookingOrder?.quoteRequestId ?? null;
   if (quoteId != null) {
     const { data: quote, error: quoteError } = await supabase
       .from("quote_requests")
-      .select("id,message,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,zip")
+      .select(
+        "id,message,lead_source,lead_source_detail,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,zip"
+      )
       .eq("id", quoteId)
       .maybeSingle();
 
@@ -368,6 +381,8 @@ export async function resolveBookingSummaryForVisit(
 
     if (quote) {
       customerMessage = quote.message;
+      leadSource = (quote.lead_source as string | null) ?? null;
+      leadSourceDetail = (quote.lead_source_detail as string | null) ?? null;
       quoteSnapshot = quote.pricing_snapshot as PricingSnapshotRow | null;
       quoteZip = quote.zip as string | null;
     }
@@ -425,6 +440,10 @@ export async function resolveBookingSummaryForVisit(
 
   // Cleaning type - use visit data as fallback
   const cleaningType = bookingOrder?.cleaningType ?? input.cleaningType ?? snapshotInput?.cleaningType ?? null;
+  const movePackageLevel: MovePackageLevel | null =
+    cleaningType === "move" ? (snapshotInput?.movePackageLevel ?? snapshotResult?.movePackageLevel ?? "basic") : null;
+  const moveDirection: MoveDirection | null =
+    cleaningType === "move" ? (snapshotInput?.moveDirection ?? snapshotResult?.moveDirection ?? null) : null;
 
   // Half bathrooms - explicitly include 0 as a valid value
   const halfBathrooms = snapshotInput?.rooms?.halfBathrooms ?? null;
@@ -435,11 +454,18 @@ export async function resolveBookingSummaryForVisit(
     customerPhone: customer?.phone ?? null,
     quoteRequestId: quoteId,
     customerMessage,
+    leadSource,
+    leadSourceDetail,
 
-    cleaningTypeLabel: getCleaningTypeLabel(cleaningType),
+    cleaningTypeLabel: formatCleaningServiceLabel({
+      cleaningType,
+      moveDirection,
+      movePackageLevel,
+      includeCompleteNote: true,
+    }),
     frequencyLabel: getFrequencyLabel(frequency),
-    movePackageLevel:
-      cleaningType === "move" ? (snapshotInput?.movePackageLevel ?? snapshotResult?.movePackageLevel ?? "basic") : null,
+    movePackageLevel,
+    moveDirection,
 
     propertyTypeLabel: getPropertyTypeLabel(snapshotInput?.propertyKind),
     bedrooms: snapshotInput?.rooms?.bedrooms ?? null,
@@ -636,15 +662,22 @@ export async function batchResolveBookingSummaryForVisits(
     const fullBathrooms = snapshotInput?.rooms?.fullBathrooms ?? null;
     const squareFeet = snapshotInput?.squareFeet ?? null;
 
-    // Determine move package level
+    // Determine move package level / direction for the service label
     const cleaningType = visit.cleaningType ?? snapshotInput?.cleaningType ?? null;
-    const movePackageLevel: "basic" | "complete" | null =
+    const movePackageLevel: MovePackageLevel | null =
       cleaningType === "move" ? (snapshotInput?.movePackageLevel ?? snapshotResult?.movePackageLevel ?? "basic") : null;
+    const moveDirection: MoveDirection | null =
+      cleaningType === "move" ? (snapshotInput?.moveDirection ?? snapshotResult?.moveDirection ?? null) : null;
 
     result.set(visit.id, {
       visitId: visit.id,
       customerName: customerNameMap.get(visit.customerId) ?? "Unknown customer",
-      cleaningTypeLabel: getCleaningTypeLabel(cleaningType),
+      cleaningTypeLabel: formatCleaningServiceLabel({
+        cleaningType,
+        moveDirection,
+        movePackageLevel,
+        includeCompleteNote: false,
+      }),
       frequencyLabel: getFrequencyLabel(frequency),
       bookedTotal,
       quotedRangeLower: booking?.display_range_lower ?? snapshotResult?.range?.lower ?? null,
