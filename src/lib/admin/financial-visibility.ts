@@ -12,6 +12,117 @@ import { resolveCustomerBookingPrice } from "@/lib/pricing/customer-booking-pric
 import type { CalculationResult, FrequencyId } from "@/lib/pricing/types";
 
 // ---------------------------------------------------------------------------
+// Amount to collect (shared, display-only)
+// ---------------------------------------------------------------------------
+
+/**
+ * What admin should collect right now — distinct from original service price.
+ * Never invents a balance from a refund. Never treats amountDueFromCustomer
+ * alone as proof money is still owed.
+ */
+export type AmountToCollectDisplay =
+  | { kind: "amount"; amount: number; label: string }
+  | { kind: "zero"; amount: 0; label: string }
+  | { kind: "processing"; amount: 0; label: "Payment processing" };
+
+const SETTLED_PAYMENT_STATUSES = new Set([
+  "paid",
+  "partially_refunded",
+  "refunded",
+  "no_payment_due",
+]);
+
+const PROCESSING_PAYMENT_STATUSES = new Set(["processing", "requires_action"]);
+
+export function isSettledPaymentStatus(status: string | null | undefined): boolean {
+  return status != null && SETTLED_PAYMENT_STATUSES.has(status);
+}
+
+export function isProcessingPaymentStatus(status: string | null | undefined): boolean {
+  return status != null && PROCESSING_PAYMENT_STATUSES.has(status);
+}
+
+/**
+ * Shared collectible-amount resolver for prepaid summaries, recurring
+ * summaries, and Payment History. Display-only — does not change payment
+ * collection, refunds, or pricing math.
+ */
+export function resolveAmountToCollect(input: {
+  isPrepaidPackage: boolean;
+  /** True only when package principal was actually paid and not cancelled. */
+  packagePaidVerified?: boolean;
+  /**
+   * Rollup from service_visit_pricing.payment_status and/or the current
+   * service_visit_payments.status — whichever is more specific.
+   */
+  paymentStatus: string | null;
+  paymentAttemptStatus?: string | null;
+  /**
+   * Verified outstanding extras (prepaid) or visit amount due (recurring /
+   * one-time) from service_visit_pricing — never used alone as proof of debt.
+   */
+  amountDueFromCustomer: number | null;
+  /** Referral credit reserved/applied against this visit's payment, if any. */
+  referralCreditAmount?: number | null;
+}): AmountToCollectDisplay {
+  const attempt = input.paymentAttemptStatus ?? null;
+  const rollup = input.paymentStatus;
+
+  if (isSettledPaymentStatus(attempt) || isSettledPaymentStatus(rollup)) {
+    return { kind: "zero", amount: 0, label: "$0.00" };
+  }
+
+  if (isProcessingPaymentStatus(attempt) || isProcessingPaymentStatus(rollup)) {
+    return { kind: "processing", amount: 0, label: "Payment processing" };
+  }
+
+  const dueRaw = typeof input.amountDueFromCustomer === "number" ? input.amountDueFromCustomer : 0;
+  const credit =
+    typeof input.referralCreditAmount === "number" && Number.isFinite(input.referralCreditAmount)
+      ? Math.max(0, input.referralCreditAmount)
+      : 0;
+  const dueAfterCredit = Math.max(0, roundToCents(dueRaw - credit));
+
+  if (input.isPrepaidPackage) {
+    // Cancelled / unverified packages are not "covered" — only a verified
+    // paid package can zero out the base. Unpaid extras remain collectible
+    // when the package itself is verified.
+    if (input.packagePaidVerified) {
+      if (dueAfterCredit <= 0) {
+        return { kind: "zero", amount: 0, label: "$0.00" };
+      }
+      return {
+        kind: "amount",
+        amount: dueAfterCredit,
+        label: `$${formatPlainMoney(dueAfterCredit)}`,
+      };
+    }
+    // Unverified package: do not claim coverage. If extras/due are known, show
+    // them; otherwise zero until pricing/payment facts exist.
+    if (dueAfterCredit > 0) {
+      return {
+        kind: "amount",
+        amount: dueAfterCredit,
+        label: `$${formatPlainMoney(dueAfterCredit)}`,
+      };
+    }
+    return { kind: "zero", amount: 0, label: "$0.00" };
+  }
+
+  // Recurring / one-time: outstanding visit amount after credits, only when
+  // payment has not settled. amountDueFromCustomer alone is insufficient —
+  // settled statuses above already returned $0.
+  if (dueAfterCredit <= 0) {
+    return { kind: "zero", amount: 0, label: "$0.00" };
+  }
+  return {
+    kind: "amount",
+    amount: dueAfterCredit,
+    label: `$${formatPlainMoney(dueAfterCredit)}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // List / Final Scope price wording
 // ---------------------------------------------------------------------------
 
@@ -26,6 +137,8 @@ export type AdminListPriceDisplay =
 export interface ResolveAdminListPriceInput {
   isPrepaidPackage: boolean;
   isRecurring: boolean;
+  /** True only when package principal was actually paid (not cancelled/missing). */
+  packagePaidVerified?: boolean;
   /** booking_orders.calculated_total — already the customer booking price when present. */
   bookedTotal: number | null;
   quotedRangeLower: number | null;
@@ -54,10 +167,7 @@ export function resolveAdminListPriceDisplay(input: ResolveAdminListPriceInput):
   // refunded). Confirmed-but-unpaid pricing on the Requests list is still
   // a booked price — Finalize & Send has not completed collection yet.
   const isSettledPayment =
-    pricing != null &&
-    (pricing.paymentStatus === "paid" ||
-      pricing.paymentStatus === "partially_refunded" ||
-      pricing.paymentStatus === "refunded");
+    pricing != null && isSettledPaymentStatus(pricing.paymentStatus);
 
   if (isSettledPayment && pricing) {
     return {
@@ -75,7 +185,11 @@ export function resolveAdminListPriceDisplay(input: ResolveAdminListPriceInput):
         label: `Booked price: $${formatPlainMoney(pricing.amountDueFromCustomer)}`,
       };
     }
-    return { kind: "covered_by_prepaid", label: "Covered by prepaid package" };
+    // Never label cancelled/unverified packages as covered.
+    if (input.packagePaidVerified) {
+      return { kind: "covered_by_prepaid", label: "Covered by prepaid package" };
+    }
+    return { kind: "price_not_yet_available", label: "Price not yet available" };
   }
 
   if (input.isRecurring) {
@@ -136,12 +250,16 @@ export function resolveFinalScopeEstimateCopy(input: {
   isPrepaidPackage: boolean;
   isRecurring: boolean;
   recurringApprovedBaseAmount?: number | null;
+  packagePaidVerified?: boolean;
 }): FinalScopeEstimateCopy {
   if (input.hasVisitPricing) {
     return { kind: "price_not_yet_available", label: "Price not yet available" };
   }
   if (input.isPrepaidPackage) {
-    return { kind: "prepaid_covered", label: "Covered by prepaid package" };
+    if (input.packagePaidVerified) {
+      return { kind: "prepaid_covered", label: "Covered by prepaid package" };
+    }
+    return { kind: "price_not_yet_available", label: "Price not yet available" };
   }
   if (input.isRecurring) {
     const amount = input.recurringApprovedBaseAmount ?? input.bookedTotal;
@@ -177,9 +295,9 @@ export interface PrepaidPackageSummaryDisplay {
   visitsUsed: number;
   visitsRemaining: number;
   valuePerVisit: number;
-  paymentCoverage: "Prepaid";
+  paymentCoverage: "Prepaid" | "Unverified";
   additionalServices: number;
-  amountToCollect: number;
+  amountToCollect: AmountToCollectDisplay;
 }
 
 /**
@@ -195,6 +313,9 @@ export function resolvePrepaidPackageSummary(input: {
   effectivePricePerVisit: number;
   /** Extra services on THIS visit that are not covered by the package. */
   additionalServicesAmount: number;
+  paymentStatus?: string | null;
+  paymentAttemptStatus?: string | null;
+  referralCreditAmount?: number | null;
 }): PrepaidPackageSummaryDisplay {
   const packagePaid =
     typeof input.packageTotalPaid === "number" && Number.isFinite(input.packageTotalPaid)
@@ -208,8 +329,14 @@ export function resolvePrepaidPackageSummary(input: {
 
   const visitsUsed = Math.max(0, input.purchasedVisitCount - input.remainingVisitCount);
   const additionalServices = Math.max(0, roundToCents(input.additionalServicesAmount));
-  // Fully covered visit → $0; unpaid extras remain collectible.
-  const amountToCollect = additionalServices;
+  const amountToCollect = resolveAmountToCollect({
+    isPrepaidPackage: true,
+    packagePaidVerified,
+    paymentStatus: input.paymentStatus ?? null,
+    paymentAttemptStatus: input.paymentAttemptStatus ?? null,
+    amountDueFromCustomer: additionalServices,
+    referralCreditAmount: input.referralCreditAmount ?? null,
+  });
 
   return {
     packagePaid,
@@ -218,7 +345,7 @@ export function resolvePrepaidPackageSummary(input: {
     visitsUsed,
     visitsRemaining: input.remainingVisitCount,
     valuePerVisit: input.effectivePricePerVisit,
-    paymentCoverage: "Prepaid",
+    paymentCoverage: packagePaidVerified ? "Prepaid" : "Unverified",
     additionalServices,
     amountToCollect,
   };
@@ -235,7 +362,10 @@ export interface RecurringPlanSummaryDisplay {
   firstVisitDiscount: number | null;
   regularVisitPrice: number | null;
   thisVisitExtras: number;
+  /** Original service price for this visit's approved scope (not amount to collect). */
   currentVisitTotal: number | null;
+  /** Actual collectible amount — distinct from currentVisitTotal. */
+  amountToCollect: AmountToCollectDisplay;
   isFirstVisit: boolean;
 }
 
@@ -266,6 +396,23 @@ export function getRecurringFrequencyLabel(frequency: string | null | undefined)
 }
 
 /**
+ * Prefer an explicit visit frequency; when missing (generated recurring
+ * visits often omit it), fall back to recurring_schedules.cadence.
+ */
+export function resolveRecurringFrequencyDisplay(
+  visitFrequency: string | null | undefined,
+  scheduleCadence: string | null | undefined
+): string | null {
+  if (visitFrequency != null && visitFrequency !== "" && visitFrequency !== "one_time") {
+    return visitFrequency;
+  }
+  if (scheduleCadence != null && scheduleCadence !== "") {
+    return scheduleCadence;
+  }
+  return visitFrequency ?? scheduleCadence ?? null;
+}
+
+/**
  * Recurring plan financial summary for the visit's approved scope version.
  * Never substitutes the original promotional first-visit amount for later visits.
  */
@@ -280,15 +427,34 @@ export function resolveRecurringPlanSummary(input: {
   thisVisitExtras: number;
   /** Authoritative total for THIS visit when known (visit pricing or booking). */
   currentVisitTotal: number | null;
+  paymentStatus?: string | null;
+  paymentAttemptStatus?: string | null;
+  amountDueFromCustomer?: number | null;
+  referralCreditAmount?: number | null;
 }): RecurringPlanSummaryDisplay {
   const isFirstVisit = input.visitNumber == null || input.visitNumber <= 1;
   const extras = Math.max(0, roundToCents(input.thisVisitExtras));
 
   let currentVisitTotal = input.currentVisitTotal;
   if (currentVisitTotal == null) {
+    // Subsequent visits must use the approved regular scope price — never
+    // the first-visit promotional booking total.
     const base = isFirstVisit ? input.firstVisitPrice : input.regularVisitPrice;
     currentVisitTotal = base != null ? roundToCents(base + extras) : null;
   }
+
+  const amountDue =
+    input.amountDueFromCustomer != null
+      ? input.amountDueFromCustomer
+      : currentVisitTotal;
+
+  const amountToCollect = resolveAmountToCollect({
+    isPrepaidPackage: false,
+    paymentStatus: input.paymentStatus ?? null,
+    paymentAttemptStatus: input.paymentAttemptStatus ?? null,
+    amountDueFromCustomer: amountDue,
+    referralCreditAmount: input.referralCreditAmount ?? null,
+  });
 
   return {
     frequencyLabel: getRecurringFrequencyLabel(input.frequency),
@@ -298,6 +464,7 @@ export function resolveRecurringPlanSummary(input: {
     regularVisitPrice: input.regularVisitPrice,
     thisVisitExtras: extras,
     currentVisitTotal,
+    amountToCollect,
     isFirstVisit,
   };
 }
@@ -311,17 +478,25 @@ export type AdminPaymentMethodLabel = "Stripe" | "Cash" | "Zelle" | "—";
 export interface AdminPaymentHistoryEntry {
   paymentMethod: AdminPaymentMethodLabel;
   paymentStatus: string;
+  /** ISO timestamp when trustworthy; null → UI shows "Date unavailable". */
   paymentDate: string | null;
   serviceAmount: number;
   taxAmount: number | null;
   tipAmount: number | null;
   amountRefunded: number;
   netReceived: number;
+  /** True for the current attempt only — historical rows never carry visit outstanding. */
+  isCurrentAttempt: boolean;
+}
+
+export interface AdminPaymentHistoryView {
+  entries: AdminPaymentHistoryEntry[];
   /**
-   * Verified outstanding balance still owed by the customer.
-   * A refund NEVER increases this — refunds reduce net received only.
+   * Visit-level outstanding balance, shown exactly once (not repeated on
+   * every historical attempt). A refund never increases this.
    */
-  outstandingBalance: number;
+  visitOutstandingBalance: number;
+  amountToCollect: AmountToCollectDisplay;
 }
 
 export function formatPaymentMethodLabel(
@@ -341,8 +516,8 @@ export function formatPaymentMethodLabel(
 
 /**
  * Maps one service_visit_payments row (or a prior-attempt snapshot) into
- * admin Payment History fields. Refunds reduce net received and never create
- * a new outstanding customer balance.
+ * admin Payment History fields. Does NOT attach visit outstanding — that
+ * is resolved once via buildAdminPaymentHistoryView.
  */
 export function resolvePaymentHistoryEntry(input: {
   paymentMethodType: string | null;
@@ -354,8 +529,7 @@ export function resolvePaymentHistoryEntry(input: {
   tipAmount: number | null;
   totalAmount: number | null;
   refundedAmount: number;
-  /** Visit pricing amount still due when this payment has not settled. */
-  amountDueFromCustomer?: number | null;
+  isCurrentAttempt?: boolean;
 }): AdminPaymentHistoryEntry {
   const serviceAmount = input.approvedAmount;
   const taxAmount = input.taxAmount;
@@ -371,26 +545,8 @@ export function resolvePaymentHistoryEntry(input: {
 
   const netReceived = Math.max(0, roundToCents(grossCollected - amountRefunded));
 
-  const settled =
-    input.status === "paid" ||
-    input.status === "partially_refunded" ||
-    input.status === "refunded" ||
-    input.status === "no_payment_due";
-
-  // Outstanding = what the customer still owes for the service — never
-  // inflated by a refund. After any settlement, outstanding is $0 even if
-  // a partial/full refund was issued (refund ≠ new balance due).
-  const outstandingBalance = settled
-    ? 0
-    : Math.max(0, roundToCents(input.amountDueFromCustomer ?? serviceAmount));
-
-  const paymentDateSource = input.paidAt ?? input.createdAt ?? null;
-  const paymentDate =
-    paymentDateSource == null
-      ? null
-      : paymentDateSource instanceof Date
-        ? paymentDateSource.toISOString()
-        : String(paymentDateSource);
+  // Only use trustworthy timestamps — never Date(0) / epoch fallbacks.
+  const paymentDate = resolveTrustworthyPaymentDate(input.paidAt, input.createdAt ?? null);
 
   return {
     paymentMethod: formatPaymentMethodLabel(input.paymentMethodType),
@@ -401,8 +557,95 @@ export function resolvePaymentHistoryEntry(input: {
     tipAmount,
     amountRefunded,
     netReceived,
-    outstandingBalance,
+    isCurrentAttempt: input.isCurrentAttempt === true,
   };
+}
+
+/**
+ * Builds the full Payment History view: per-attempt rows + one visit-level
+ * outstanding balance + shared amount-to-collect.
+ */
+export function buildAdminPaymentHistoryView(input: {
+  currentPayment: {
+    paymentMethodType: string | null;
+    status: string;
+    paidAt: Date | string | null;
+    createdAt?: Date | string | null;
+    approvedAmount: number;
+    taxAmount: number | null;
+    tipAmount: number | null;
+    totalAmount: number | null;
+    refundedAmount: number;
+    referralCreditAmount?: number | null;
+  } | null;
+  priorAttempts: Array<{
+    paymentMethodType: string | null;
+    status: string;
+    paidAt: Date | string | null;
+    createdAt?: Date | string | null;
+    approvedAmount: number;
+    taxAmount: number | null;
+    tipAmount: number | null;
+    totalAmount: number | null;
+    refundedAmount: number;
+  }>;
+  isPrepaidPackage: boolean;
+  packagePaidVerified?: boolean;
+  visitPaymentStatus: string | null;
+  amountDueFromCustomer: number | null;
+  referralCreditAmount?: number | null;
+}): AdminPaymentHistoryView {
+  const entries: AdminPaymentHistoryEntry[] = [];
+
+  if (input.currentPayment) {
+    entries.push(
+      resolvePaymentHistoryEntry({
+        ...input.currentPayment,
+        isCurrentAttempt: true,
+      })
+    );
+  }
+
+  for (const prior of input.priorAttempts) {
+    entries.push(
+      resolvePaymentHistoryEntry({
+        ...prior,
+        isCurrentAttempt: false,
+      })
+    );
+  }
+
+  const amountToCollect = resolveAmountToCollect({
+    isPrepaidPackage: input.isPrepaidPackage,
+    packagePaidVerified: input.packagePaidVerified,
+    paymentStatus: input.visitPaymentStatus,
+    paymentAttemptStatus: input.currentPayment?.status ?? null,
+    amountDueFromCustomer: input.amountDueFromCustomer,
+    referralCreditAmount:
+      input.referralCreditAmount ?? input.currentPayment?.referralCreditAmount ?? null,
+  });
+
+  return {
+    entries,
+    visitOutstandingBalance: amountToCollect.amount,
+    amountToCollect,
+  };
+}
+
+/** Rejects epoch / Date(0) and other untrustworthy timestamps. */
+export function resolveTrustworthyPaymentDate(
+  paidAt: Date | string | null | undefined,
+  createdAt: Date | string | null | undefined
+): string | null {
+  for (const candidate of [paidAt, createdAt]) {
+    if (candidate == null) continue;
+    const date = candidate instanceof Date ? candidate : new Date(String(candidate));
+    if (Number.isNaN(date.getTime())) continue;
+    // Anything at or before Unix epoch is a sentinel, not a real payment date.
+    if (date.getTime() <= 0) continue;
+    return date.toISOString();
+  }
+  return null;
 }
 
 function formatPaymentStatusLabel(status: string): string {

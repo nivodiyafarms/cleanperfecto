@@ -154,17 +154,27 @@ describe("resolveFinalScopeBaselineDisplay", () => {
     expect(display.kind).toBe("price_not_yet_available");
   });
 
-  it("prepaid visits show Covered by prepaid package instead of No estimate yet", () => {
-    const display = resolveFinalScopeBaselineDisplay({
+  it("prepaid visits show Covered by prepaid only when package payment is verified", () => {
+    const verified = resolveFinalScopeBaselineDisplay({
       bookedTotal: 134,
       hasVisitPricing: false,
       isPrepaidPackage: true,
       isRecurring: false,
+      packagePaidVerified: true,
     });
-    expect(display).toEqual({
+    expect(verified).toEqual({
       kind: "prepaid_covered",
       label: "Covered by prepaid package",
     });
+
+    const unverified = resolveFinalScopeBaselineDisplay({
+      bookedTotal: 134,
+      hasVisitPricing: false,
+      isPrepaidPackage: true,
+      isRecurring: false,
+      packagePaidVerified: false,
+    });
+    expect(unverified.kind).toBe("price_not_yet_available");
   });
 
   it("recurring visits show scheduled visit price instead of No estimate yet", () => {

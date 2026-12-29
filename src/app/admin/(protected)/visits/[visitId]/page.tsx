@@ -168,13 +168,16 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
     isPrepaidPackage: bookingSummary?.isPrepaidPackage ?? false,
     isRecurring: bookingSummary?.isRecurring ?? false,
     recurringApprovedBaseAmount: bookingSummary?.recurringApprovedBaseAmount ?? null,
+    packagePaidVerified: bookingSummary?.prepaidSummary?.packagePaidVerified ?? false,
   });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
-  // Collapsible Payment History (Batch 2) — current attempt + any prior
-  // snapshots from financial_audit_log. Display-only; refunds never create
-  // a new outstanding balance.
-  const paymentHistoryEntries = await loadAdminPaymentHistoryForVisit(visitId);
+  // Collapsible Payment History (Batch 2) — exactly one section below the
+  // financial summary. Outstanding balance is visit-level (never per attempt).
+  const paymentHistory = await loadAdminPaymentHistoryForVisit(visitId, {
+    isPrepaidPackage: bookingSummary?.isPrepaidPackage === true,
+    packagePaidVerified: bookingSummary?.prepaidSummary?.packagePaidVerified === true,
+  });
 
   // Feature 1 — "Record Cash/Zelle Payment Received": eligible whenever
   // pricing is confirmed and there's either no payment row yet at all, or
@@ -268,7 +271,13 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </div>
       )}
 
-      <PaymentHistory entries={paymentHistoryEntries} />
+      {/* Exactly one Payment History — collapsed by default, below financial summary */}
+      <PaymentHistory
+        entries={paymentHistory.entries}
+        visitOutstandingBalance={paymentHistory.visitOutstandingBalance}
+        amountToCollect={paymentHistory.amountToCollect}
+        defaultOpen={false}
+      />
 
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
@@ -335,8 +344,6 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </div>
       )}
 
-      <PaymentHistory entries={paymentHistoryEntries} />
-
       {canManage && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-sm font-semibold text-foreground">Reschedule</h2>
@@ -380,8 +387,6 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           )}
         </div>
       )}
-
-      <PaymentHistory entries={paymentHistoryEntries} />
 
       {canManage && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">

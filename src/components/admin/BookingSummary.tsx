@@ -4,6 +4,12 @@ import { formatMoney } from "@/lib/admin/format";
 import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
 import { formatAdminCompleteMoveLevelLine } from "@/lib/quote/move-service-label";
 import { AdminPricingBreakdownPanel } from "@/components/admin/AdminPricingBreakdown";
+import type { AmountToCollectDisplay } from "@/lib/admin/financial-visibility";
+
+function formatAmountToCollect(display: AmountToCollectDisplay): string {
+  if (display.kind === "processing") return display.label;
+  return formatMoney(display.amount);
+}
 
 interface BookingSummaryProps {
   data: BookingSummaryData;
@@ -142,9 +148,9 @@ export function BookingSummary({
             <span className="font-medium text-foreground">Amount to collect</span>
             <span className="font-semibold text-foreground">
               {data.prepaidSummary
-                ? formatMoney(data.prepaidSummary.amountToCollect)
-                : data.recurringSummary?.currentVisitTotal != null
-                  ? formatMoney(data.recurringSummary.currentVisitTotal)
+                ? formatAmountToCollect(data.prepaidSummary.amountToCollect)
+                : data.recurringSummary
+                  ? formatAmountToCollect(data.recurringSummary.amountToCollect)
                   : data.listPriceDisplay.label}
             </span>
           </div>
@@ -194,7 +200,9 @@ export function BookingSummary({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-2">
               <dt className="font-medium text-foreground">Amount to collect</dt>
-              <dd className="font-semibold text-foreground">{formatMoney(data.prepaidSummary.amountToCollect)}</dd>
+              <dd className="font-semibold text-foreground">
+                {formatAmountToCollect(data.prepaidSummary.amountToCollect)}
+              </dd>
             </div>
           </dl>
         </div>
@@ -237,10 +245,16 @@ export function BookingSummary({
             </div>
             {data.recurringSummary.currentVisitTotal != null && (
               <div className="flex flex-wrap items-center justify-between gap-x-2">
-                <dt className="font-medium text-foreground">Current visit total</dt>
-                <dd className="font-semibold text-foreground">{formatMoney(data.recurringSummary.currentVisitTotal)}</dd>
+                <dt className="text-muted">Current visit total</dt>
+                <dd className="text-foreground">{formatMoney(data.recurringSummary.currentVisitTotal)}</dd>
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="font-medium text-foreground">Amount to collect</dt>
+              <dd className="font-semibold text-foreground">
+                {formatAmountToCollect(data.recurringSummary.amountToCollect)}
+              </dd>
+            </div>
           </dl>
         </div>
       )}

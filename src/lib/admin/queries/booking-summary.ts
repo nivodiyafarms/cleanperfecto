@@ -14,6 +14,7 @@ import {
   resolveAdminPricingBreakdown,
   resolveFinalScopeEstimateCopy,
   resolvePrepaidPackageSummary,
+  resolveRecurringFrequencyDisplay,
   resolveRecurringPlanSummary,
   type AdminListPriceDisplay,
   type AdminPricingBreakdown,
@@ -328,6 +329,7 @@ export function resolveFinalScopeBaselineDisplay(input: {
   isPrepaidPackage: boolean;
   isRecurring: boolean;
   recurringApprovedBaseAmount?: number | null;
+  packagePaidVerified?: boolean;
 }): FinalScopeBaselineDisplay {
   return resolveFinalScopeEstimateCopy(input);
 }
@@ -504,8 +506,12 @@ export async function resolveBookingSummaryForVisit(
   // Half bathrooms - explicitly include 0 as a valid value
   const halfBathrooms = snapshotInput?.rooms?.halfBathrooms ?? null;
 
-  // Visit pricing (extras / amount due) — single lookup, reused by prepaid/recurring summaries.
-  const visitPricingRow = await schedulingRepo.findServiceVisitPricingByVisitId(input.visitId);
+  // Visit pricing + current payment attempt — reused by prepaid/recurring
+  // amount-to-collect (referral credit, attempt status). Single lookups.
+  const [visitPricingRow, visitPaymentRow] = await Promise.all([
+    schedulingRepo.findServiceVisitPricingByVisitId(input.visitId),
+    schedulingRepo.findServiceVisitPaymentByVisitId(input.visitId),
+  ]);
   const visitPricingSummary =
     visitPricingRow != null
       ? {
@@ -517,6 +523,8 @@ export async function resolveBookingSummaryForVisit(
           customChargeAmount: visitPricingRow.customChargeAmount,
         }
       : null;
+  const paymentAttemptStatus = visitPaymentRow?.status ?? null;
+  const referralCreditAmount = visitPaymentRow?.referralCreditAmount ?? null;
 
   let prepaidSummary: PrepaidPackageSummaryDisplay | null = null;
   if (isPrepaidPackage && input.prepaidPackageId) {
@@ -529,30 +537,48 @@ export async function resolveBookingSummaryForVisit(
         remainingVisitCount: pkg.remainingVisitCount,
         effectivePricePerVisit: pkg.effectivePricePerVisit,
         additionalServicesAmount: visitPricingRow?.amountDueFromCustomer ?? 0,
+        paymentStatus: visitPricingRow?.paymentStatus ?? null,
+        paymentAttemptStatus,
+        referralCreditAmount,
       });
     }
   }
 
   let recurringApprovedBaseAmount: number | null = null;
+  let scheduleCadence: string | null = null;
   let recurringSummary: RecurringPlanSummaryDisplay | null = null;
   if (isRecurring) {
     if (input.recurringScheduleId) {
-      const scope = await schedulingRepo.findActiveRecurringScopeVersion(input.recurringScheduleId);
+      const [scope, schedule] = await Promise.all([
+        schedulingRepo.findActiveRecurringScopeVersion(input.recurringScheduleId),
+        schedulingRepo.findRecurringScheduleById(input.recurringScheduleId),
+      ]);
       recurringApprovedBaseAmount = scope?.approvedBaseAmount ?? null;
+      scheduleCadence = schedule?.cadence ?? null;
     }
+    const displayFrequency = resolveRecurringFrequencyDisplay(frequency, scheduleCadence);
     const thisVisitExtras = visitPricingRow
       ? visitPricingRow.addOnAmount + visitPricingRow.customChargeAmount
       : 0;
     recurringSummary = resolveRecurringPlanSummary({
-      frequency,
+      frequency: displayFrequency,
       visitNumber: input.visitNumber,
       firstVisitPrice: bookingOrder?.calculatedTotal ?? null,
       firstVisitDiscount: firstCleaningDiscount,
       regularVisitPrice: recurringApprovedBaseAmount,
       thisVisitExtras,
       currentVisitTotal: visitPricingRow?.totalAmount ?? null,
+      paymentStatus: visitPricingRow?.paymentStatus ?? null,
+      paymentAttemptStatus,
+      amountDueFromCustomer: visitPricingRow?.amountDueFromCustomer ?? null,
+      referralCreditAmount,
     });
   }
+
+  // Prefer schedule cadence when the visit/booking omitted frequency
+  // (generated recurring visits often leave frequency null/one_time).
+  const displayFrequency =
+    isRecurring ? resolveRecurringFrequencyDisplay(frequency, scheduleCadence) : frequency;
 
   const quotedRangeLower = bookingOrder?.displayRangeLower ?? snapshotResult?.range?.lower ?? null;
   const quotedRangeUpper = bookingOrder?.displayRangeUpper ?? snapshotResult?.range?.upper ?? null;
@@ -560,6 +586,7 @@ export async function resolveBookingSummaryForVisit(
   const listPriceDisplay = resolveAdminListPriceDisplay({
     isPrepaidPackage,
     isRecurring,
+    packagePaidVerified: prepaidSummary?.packagePaidVerified ?? false,
     bookedTotal,
     quotedRangeLower,
     quotedRangeUpper,
@@ -594,7 +621,7 @@ export async function resolveBookingSummaryForVisit(
       movePackageLevel,
       includeCompleteNote: true,
     }),
-    frequencyLabel: getFrequencyLabel(frequency),
+    frequencyLabel: getFrequencyLabel(displayFrequency),
     movePackageLevel,
     moveDirection,
 
@@ -767,24 +794,67 @@ export async function batchResolveBookingSummaryForVisits(
     }
   }
 
-  // Batch-fetch active recurring scope approved bases (one query).
+  // Batch-fetch active recurring scope approved bases + schedule cadences
+  // (one query each — no N+1). Cadence fills in when visit frequency is missing.
   const recurringScheduleIds = [
     ...new Set(visits.map((v) => v.recurringScheduleId).filter((id): id is string => id != null && id !== "")),
   ];
   const recurringBaseBySchedule = new Map<string, number>();
+  const cadenceBySchedule = new Map<string, string>();
   if (recurringScheduleIds.length > 0) {
-    const { data: scopeRows, error: scopeError } = await supabase
-      .from("recurring_scope_versions")
-      .select("recurring_schedule_id,approved_base_amount")
-      .in("recurring_schedule_id", recurringScheduleIds)
-      .eq("status", "active");
-    if (scopeError) {
-      throw new Error(`[booking-summary] batch recurring_scope_versions lookup failed: ${scopeError.message}`);
+    const [scopeResult, cadenceResult] = await Promise.all([
+      supabase
+        .from("recurring_scope_versions")
+        .select("recurring_schedule_id,approved_base_amount")
+        .in("recurring_schedule_id", recurringScheduleIds)
+        .eq("status", "active"),
+      supabase.from("recurring_schedules").select("id,cadence").in("id", recurringScheduleIds),
+    ]);
+    if (scopeResult.error) {
+      throw new Error(
+        `[booking-summary] batch recurring_scope_versions lookup failed: ${scopeResult.error.message}`
+      );
     }
-    for (const row of scopeRows ?? []) {
+    if (cadenceResult.error) {
+      throw new Error(
+        `[booking-summary] batch recurring_schedules lookup failed: ${cadenceResult.error.message}`
+      );
+    }
+    for (const row of scopeResult.data ?? []) {
       if (row.approved_base_amount != null) {
         recurringBaseBySchedule.set(row.recurring_schedule_id as string, Number(row.approved_base_amount));
       }
+    }
+    for (const row of cadenceResult.data ?? []) {
+      if (row.cadence != null) {
+        cadenceBySchedule.set(row.id as string, row.cadence as string);
+      }
+    }
+  }
+
+  // Batch-fetch prepaid package payment verification (never label cancelled /
+  // unpaid packages as covered without evidence).
+  const prepaidPackageIds = [
+    ...new Set(visits.map((v) => v.prepaidPackageId).filter((id): id is string => id != null && id !== "")),
+  ];
+  const packagePaidVerifiedById = new Map<string, boolean>();
+  if (prepaidPackageIds.length > 0) {
+    const { data: packageRows, error: packageError } = await supabase
+      .from("prepaid_packages")
+      .select("id,status,package_total_paid")
+      .in("id", prepaidPackageIds);
+    if (packageError) {
+      throw new Error(`[booking-summary] batch prepaid_packages lookup failed: ${packageError.message}`);
+    }
+    for (const row of packageRows ?? []) {
+      const paid =
+        row.package_total_paid != null && Number.isFinite(Number(row.package_total_paid))
+          ? Number(row.package_total_paid)
+          : null;
+      packagePaidVerifiedById.set(
+        row.id as string,
+        paid != null && paid > 0 && row.status !== "cancelled"
+      );
     }
   }
 
@@ -815,11 +885,11 @@ export async function batchResolveBookingSummaryForVisits(
 
     // Classify the booking type
     const isAgreedQuote = isAgreedQuoteSnapshot(snapshot);
-    const frequency = booking?.frequency ?? visit.frequency ?? snapshotInput?.frequency ?? null;
+    const rawFrequency = booking?.frequency ?? visit.frequency ?? snapshotInput?.frequency ?? null;
 
     const bookingTypeKind = classifyBookingType({
       bookingType: booking?.booking_type ?? null,
-      frequency,
+      frequency: rawFrequency,
       prepaidPackageId: visit.prepaidPackageId ?? null,
       recurringScheduleId: visit.recurringScheduleId ?? null,
       isAgreedQuote,
@@ -827,6 +897,12 @@ export async function batchResolveBookingSummaryForVisits(
 
     const isPrepaidPackage = bookingTypeKind === "prepaid_package";
     const isRecurring = bookingTypeKind === "recurring";
+
+    const scheduleCadence =
+      visit.recurringScheduleId != null ? (cadenceBySchedule.get(visit.recurringScheduleId) ?? null) : null;
+    const frequency = isRecurring
+      ? resolveRecurringFrequencyDisplay(rawFrequency, scheduleCadence)
+      : rawFrequency;
 
     let bookedTotal: number | null = null;
     if (booking != null && !isPrepaidPackage && !isRecurring) {
@@ -848,10 +924,15 @@ export async function batchResolveBookingSummaryForVisits(
     const visitPricing = visitPricingMap.get(visit.id) ?? null;
     const recurringApprovedBaseAmount =
       visit.recurringScheduleId != null ? (recurringBaseBySchedule.get(visit.recurringScheduleId) ?? null) : null;
+    const packagePaidVerified =
+      visit.prepaidPackageId != null
+        ? (packagePaidVerifiedById.get(visit.prepaidPackageId) ?? false)
+        : false;
 
     const listPriceDisplay = resolveAdminListPriceDisplay({
       isPrepaidPackage,
       isRecurring,
+      packagePaidVerified,
       bookedTotal,
       quotedRangeLower,
       quotedRangeUpper,
