@@ -95,7 +95,6 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
       </div>
       <p className="mt-1 text-sm text-muted">
         {cleaningTypeLabel}
-        {bookingSummary?.movePackageLevel === "complete" && " · Complete"}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
       </p>
 

@@ -182,6 +182,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
                 {formatAdminCompleteMoveLevelLine({
                   moveDirection: moveLevel.moveDirection,
                   upgradeAmount: moveCompleteUpgrade,
+                  includedInAgreedPrice: isAgreedQuote,
                 })}
               </dt>
               <dd className="text-foreground">

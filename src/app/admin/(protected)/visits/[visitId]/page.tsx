@@ -246,7 +246,6 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           : formatInstant(visit.requestedStartAt)}
         {" · "}
         {bookingSummary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType)}
-        {bookingSummary?.movePackageLevel === "complete" && " · Complete"}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
       </p>
       {(visit.serviceAddressLine1 || visit.serviceCity) && (

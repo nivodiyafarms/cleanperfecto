@@ -121,6 +121,7 @@ export function BookingSummary({
               {formatAdminCompleteMoveLevelLine({
                 moveDirection: data.moveDirection,
                 upgradeAmount: data.moveCompleteUpgrade,
+                includedInAgreedPrice: data.isAgreedQuote,
               })}
             </span>
             <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800">Service level</span>
@@ -175,11 +176,11 @@ export function BookingSummary({
         </div>
       )}
 
-      {/* Extras changed indicator */}
+      {/* Selection changed indicator (extras and/or Move Basic↔Complete level) */}
       {data.extrasChanged && expanded && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2">
           <p className="text-xs font-medium text-amber-800">
-            Extras changed from original quote
+            Selections changed from original quote
           </p>
           <p className="mt-1 text-xs text-amber-700">
             The customer modified their selections before booking.

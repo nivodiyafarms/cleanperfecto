@@ -52,20 +52,39 @@ export function formatCleaningServiceLabel(input: {
 }
 
 /**
+ * True when the Complete upgrade dollar amount is configured and positive.
+ * Zero / null / NaN means the price is not configured for display.
+ */
+export function isConfiguredCompleteUpgradeAmount(upgradeAmount: number | null | undefined): boolean {
+  return typeof upgradeAmount === "number" && Number.isFinite(upgradeAmount) && upgradeAmount > 0;
+}
+
+/**
  * Admin price-breakdown line for the Complete move level upgrade.
- * Example: "Complete move-out level: +$65.00 (included)"
+ *
+ * - Configured positive amount: "Complete move-out level: +$65.00 (included)"
+ * - Not configured + agreed/confirmed: "Complete move-out level: Included in agreed price"
+ * - Not configured otherwise: "Complete move-out level: Requires review"
+ *
+ * Never emits "+$—" or "+$0.00 (included)".
  */
 export function formatAdminCompleteMoveLevelLine(input: {
   moveDirection?: MoveDirection | null;
   upgradeAmount: number | null;
+  /** True when Complete is confirmed as part of an agreed price (no separate $ to show). */
+  includedInAgreedPrice?: boolean;
 }): string {
   const noun = directionNoun(input.moveDirection);
   const levelWord = noun ? `${noun.toLowerCase()} level` : "move-in/move-out level";
-  const amount =
-    typeof input.upgradeAmount === "number" && Number.isFinite(input.upgradeAmount)
-      ? `+$${input.upgradeAmount.toFixed(2)}`
-      : "+$—";
-  return `Complete ${levelWord}: ${amount} (included)`;
+  const prefix = `Complete ${levelWord}`;
+
+  if (isConfiguredCompleteUpgradeAmount(input.upgradeAmount)) {
+    return `${prefix}: +$${input.upgradeAmount!.toFixed(2)} (included)`;
+  }
+  if (input.includedInAgreedPrice) {
+    return `${prefix}: Included in agreed price`;
+  }
+  return `${prefix}: Requires review`;
 }
 
 /** Resolve move direction / level from a pricing snapshot-like object. */
@@ -86,9 +105,11 @@ export function moveLevelFromSnapshot(snapshot: {
   }
   const moveDirection = input?.moveDirection ?? result?.moveDirection ?? null;
   const movePackageLevel = input?.movePackageLevel ?? result?.movePackageLevel ?? "basic";
-  const moveCompleteUpgrade =
+  const rawUpgrade =
     movePackageLevel === "complete" && typeof result?.moveCompleteUpgrade === "number"
       ? result.moveCompleteUpgrade
       : null;
+  // Treat 0 / non-positive as unconfigured for display callers.
+  const moveCompleteUpgrade = isConfiguredCompleteUpgradeAmount(rawUpgrade) ? rawUpgrade : null;
   return { cleaningType, moveDirection, movePackageLevel, moveCompleteUpgrade };
 }

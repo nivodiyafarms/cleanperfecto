@@ -63,7 +63,6 @@ export default async function AdminRequestsPage() {
                     </div>
                     <p className="text-muted">
                       {cleaningTypeLabel}
-                      {summary?.movePackageLevel === "complete" && " · Complete"}
                       {visit.visitNumber ? ` · Visit #${visit.visitNumber}` : ""}
                       {summary?.isAgreedQuote && " · Agreed Quote"}
                     </p>

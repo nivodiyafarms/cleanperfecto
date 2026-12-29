@@ -9,7 +9,10 @@ import {
   getSizeTierLabel,
   classifyBookingType,
   resolveFinalScopeBaselineDisplay,
+  selectionChangedFromSnapshots,
 } from "./booking-summary";
+import type { PricingSnapshotLike } from "@/lib/quote/extras-lines";
+import type { AddOnId } from "@/lib/pricing/types";
 
 describe("getCleaningTypeLabel", () => {
   it("returns 'Move-In/Move-Out Cleaning' for 'move'", () => {
@@ -230,5 +233,57 @@ describe("quote detail page booked-total row gating", () => {
     expect(source).toContain("booked.savedBookingTotal");
     expect(source).toContain('booked.bookingType !== "prepaid_package"');
     expect(source).toContain('booked.frequency === "one_time"');
+  });
+});
+
+describe("selectionChangedFromSnapshots (Move level + extras)", () => {
+  function moveSnap(level: "basic" | "complete", addOnIds: AddOnId[] = []): PricingSnapshotLike {
+    return {
+      input: {
+        cleaningType: "move",
+        moveDirection: "move_out",
+        movePackageLevel: level,
+        addOnIds,
+        quantifiedAddOns: [],
+      },
+      result: {
+        movePackageLevel: level,
+        moveCompleteUpgrade: level === "complete" ? 65 : 0,
+        pricedAddOns: [],
+        quantifiedAddOns: [],
+        includedByCompletePackage: [],
+      },
+    };
+  }
+
+  it("detects Basic → Complete even when extras and totals are unchanged", () => {
+    expect(selectionChangedFromSnapshots(moveSnap("basic"), moveSnap("complete"))).toBe(true);
+    expect(selectionChangedFromSnapshots(moveSnap("complete"), moveSnap("basic"))).toBe(true);
+  });
+
+  it("is false when Move level and extras match", () => {
+    expect(selectionChangedFromSnapshots(moveSnap("complete"), moveSnap("complete"))).toBe(false);
+    expect(selectionChangedFromSnapshots(moveSnap("basic"), moveSnap("basic"))).toBe(false);
+  });
+
+  it("still detects extras-only changes at the same Move level", () => {
+    expect(
+      selectionChangedFromSnapshots(
+        moveSnap("complete"),
+        moveSnap("complete", ["inside_oven"])
+      )
+    ).toBe(true);
+  });
+
+  it("admin list/header pages do not append a second · Complete", () => {
+    for (const rel of [
+      "src/app/admin/(protected)/requests/page.tsx",
+      "src/app/admin/(protected)/requests/[visitId]/page.tsx",
+      "src/app/admin/(protected)/visits/[visitId]/page.tsx",
+    ]) {
+      const source = readFileSync(join(process.cwd(), rel), "utf8");
+      expect(source).not.toContain('&& " · Complete"');
+      expect(source).not.toContain("&& ' · Complete'");
+    }
   });
 });

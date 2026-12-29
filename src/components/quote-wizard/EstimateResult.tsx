@@ -132,14 +132,26 @@ function AutomaticEstimatePanel({
 
 function ManualReviewPanel({
   result,
+  moveDirection,
   layoutNote,
 }: {
   result: InstantQuoteRequestManualReview;
+  moveDirection?: MoveDirection | null;
   layoutNote?: LayoutNoteContext;
 }) {
+  const moveServiceLabel =
+    result.movePackageLevel != null
+      ? formatCleaningServiceLabel({
+          cleaningType: "move",
+          moveDirection: moveDirection ?? null,
+          movePackageLevel: result.movePackageLevel,
+        })
+      : null;
+
   return (
     <GlassPanel className="p-6 text-center sm:p-8">
       <h2 className="text-xl font-semibold text-foreground">Your request is received</h2>
+      {moveServiceLabel && <p className="mt-2 text-sm font-medium text-foreground">{moveServiceLabel}</p>}
       <p className="mt-2 text-muted">{result.customerMessage}</p>
       {layoutNote?.needed && (
         <ManualReviewLayoutNote quoteId={result.quoteId} savedNote={layoutNote.savedNote} onSaved={layoutNote.onSaved} prompt={layoutNote.prompt} />
@@ -177,7 +189,7 @@ export default function EstimateResult({
       {result.estimateType === "instant_range" ? (
         <AutomaticEstimatePanel result={result} frequency={frequency} moveDirection={moveDirection} />
       ) : (
-        <ManualReviewPanel result={result} layoutNote={layoutNote} />
+        <ManualReviewPanel result={result} moveDirection={moveDirection} layoutNote={layoutNote} />
       )}
 
       <button

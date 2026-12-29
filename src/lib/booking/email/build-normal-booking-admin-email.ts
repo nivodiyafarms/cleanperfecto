@@ -32,6 +32,9 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
   // Final booked selection, itemized from the booking's own saved snapshot.
   // Complete move level is a service level — not listed under extras.
   const moveLevel = moveLevelFromSnapshot(bookingOrder.pricingSnapshot);
+  const isAgreedQuote =
+    bookingOrder.pricingSnapshot != null &&
+    (bookingOrder.pricingSnapshot as Record<string, unknown>).agreedQuote != null;
   const cleaningLabel = formatCleaningServiceLabel({
     cleaningType: bookingOrder.cleaningType,
     moveDirection: moveLevel.moveDirection,
@@ -62,6 +65,7 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
           formatAdminCompleteMoveLevelLine({
             moveDirection: moveLevel.moveDirection,
             upgradeAmount: moveLevel.moveCompleteUpgrade,
+            includedInAgreedPrice: isAgreedQuote,
           }),
         ]
       : []),
@@ -101,6 +105,7 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
             formatAdminCompleteMoveLevelLine({
               moveDirection: moveLevel.moveDirection,
               upgradeAmount: moveLevel.moveCompleteUpgrade,
+              includedInAgreedPrice: isAgreedQuote,
             })
           )}</strong></li>`,
         ]

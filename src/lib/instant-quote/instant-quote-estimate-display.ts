@@ -82,6 +82,12 @@ export interface InstantQuoteManualReviewDisplay {
    */
   reasonCode: "custom_quote_required";
   customerMessage: string;
+  /**
+   * Selected Move Basic/Complete level when cleaningType is move — display
+   * only so the manual-review estimate can show the service level chosen.
+   * Null for non-move requests.
+   */
+  movePackageLevel: MovePackageLevel | null;
 }
 
 export const MANUAL_REVIEW_CUSTOMER_MESSAGE =

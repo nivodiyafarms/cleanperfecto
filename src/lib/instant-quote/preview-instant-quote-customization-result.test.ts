@@ -88,6 +88,7 @@ describe("mapToCustomizationPreviewResult", () => {
       manualReviewRequired: true,
       reasonCode: "custom_quote_required",
       customerMessage: "We received your request and will contact you to confirm the details and pricing.",
+      movePackageLevel: null,
     });
   });
 

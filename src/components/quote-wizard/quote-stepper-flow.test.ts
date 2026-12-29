@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import QuoteProgressStepper, { QUOTE_STEPS } from "./QuoteProgressStepper";
 import ExtrasStep, { extrasStepPrimaryLabel } from "./ExtrasStep";
 import EstimateExtrasSummary from "./EstimateExtrasSummary";
+import EstimateResult from "./EstimateResult";
 import CustomizeSection from "./CustomizeSection";
 import { EMPTY_ADD_ON_SELECTION, type AddOnSelection } from "./map-form-to-raw-input";
 import { DEFAULT_WIZARD_FORM_STATE } from "./wizard-types";
@@ -202,6 +203,28 @@ describe("3-step wizard → Step 4 flow", () => {
     expect(srOnly).toContain("Oven Interior ($30.00)");
     expect(srOnly).toContain("All items listed above are already included in your total.");
     expect(srOnly).not.toMatch(/Oven Interior — \$/);
+  });
+
+  it("manual-review estimate shows the selected Move Complete service level", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateResult, {
+        result: {
+          success: true,
+          quoteId: "quote-manual-1",
+          estimateType: "manual_review",
+          manualReviewRequired: true,
+          reasonCode: "custom_quote_required",
+          customerMessage: "We received your request and will contact you to confirm the details and pricing.",
+          movePackageLevel: "complete",
+        },
+        frequency: "one_time",
+        moveDirection: "move_out",
+        onEditDetails: () => {},
+      }),
+    );
+    expect(html).toContain("Move-Out Cleaning — Complete");
+    expect(html).toContain("Your request is received");
+    expect(html.match(/Complete/g)?.length).toBeGreaterThanOrEqual(1);
   });
 
   it("manual-review / no displayed total uses Requested add-ons and does not claim extras are included", () => {

@@ -4,7 +4,7 @@ import type { BookingOrderRow } from "@/lib/booking/types";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { PricingSnapshotRow } from "./quotes";
-import { extrasLinesFromSnapshot, type ExtraLine } from "@/lib/quote/extras-lines";
+import { extrasLinesFromSnapshot, movePackageLevelOf, type ExtraLine, type PricingSnapshotLike } from "@/lib/quote/extras-lines";
 import { formatCleaningServiceLabel } from "@/lib/quote/move-service-label";
 import { SERVICES } from "@/lib/services";
 import type { MoveDirection, MovePackageLevel } from "@/lib/pricing/types";
@@ -177,7 +177,10 @@ export interface BookingSummaryData {
   bookedExtras: ExtraLine[];
   /** Add-ons/extras from original quote snapshot (for comparison when different) */
   originalQuotedExtras: ExtraLine[];
-  /** Whether booked extras differ from originally quoted extras */
+  /**
+   * Whether booked selections differ from the original quote — extras and/or
+   * Move Basic↔Complete level (Complete is a service level, not an extras line).
+   */
   extrasChanged: boolean;
 
   /** Is this a prepaid package visit? */
@@ -224,6 +227,23 @@ function extrasSignature(lines: ExtraLine[]): string {
       quantityLabel: line.quantityLabel,
     })).sort((a, b) => a.label.localeCompare(b.label))
   );
+}
+
+/**
+ * True when booked selections differ from the original quote:
+ * extras lines and/or Move package level (basic vs complete).
+ * Display-only change detection — no pricing math.
+ */
+export function selectionChangedFromSnapshots(
+  quoteSnapshot: PricingSnapshotLike | null | undefined,
+  bookingSnapshot: PricingSnapshotLike | null | undefined
+): boolean {
+  if (quoteSnapshot == null || bookingSnapshot == null) return false;
+  const extrasDiffer =
+    extrasSignature(extrasLinesFromSnapshot(bookingSnapshot)) !==
+    extrasSignature(extrasLinesFromSnapshot(quoteSnapshot));
+  if (extrasDiffer) return true;
+  return movePackageLevelOf(quoteSnapshot) !== movePackageLevelOf(bookingSnapshot);
 }
 
 /**
@@ -397,8 +417,8 @@ export async function resolveBookingSummaryForVisit(
   // Extract extras from booking snapshot (what was booked) and original quote (for comparison)
   const bookedExtras = extrasLinesFromSnapshot(bookingSnapshot);
   const originalQuotedExtras = quoteSnapshot != null ? extrasLinesFromSnapshot(quoteSnapshot) : [];
-  const extrasChanged = quoteSnapshot != null && bookingSnapshot != null &&
-    extrasSignature(bookedExtras) !== extrasSignature(originalQuotedExtras);
+  // Includes Move Basic↔Complete level changes even when totals/extras match
+  const extrasChanged = selectionChangedFromSnapshots(quoteSnapshot, bookingSnapshot);
 
   // Classify the booking type
   const isAgreedQuote = isAgreedQuoteSnapshot(bookingSnapshot) || isAgreedQuoteSnapshot(quoteSnapshot);
