@@ -132,18 +132,13 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   const activeConsentVersion = await consentRepo.findActiveVersion();
   const consentRecord = activeConsentVersion ? await consentRepo.findByCustomerAndVersion(visit.customerId, activeConsentVersion.id) : null;
 
-  // Booking Authorization — a SEPARATE evidence group from the
-  // customer-level Service Consent above. Reads booking_orders' own
-  // immutable, booking-level snapshot columns (never the live
-  // CANCELLATION_POLICY_TIERS/SAVED_PAYMENT_AUTHORIZATION_COPY constants),
-  // so a historical booking keeps showing exactly what it accepted at
-  // booking time. See buildBookingAuthorizationEvidence's own doc comment.
+  // Single booking_orders fetch — reused by BookingSummary (via
+  // preloadedBookingOrder) and authorization / quantified-add-on defaults.
+  // Do not call findBookingOrderById a second time on this page.
   const bookingRepo = createSupabaseBookingRepository();
   const bookingOrder = visit.bookingOrderId ? await bookingRepo.findBookingOrderById(visit.bookingOrderId) : null;
   const bookingAuthorization = buildBookingAuthorizationEvidence(bookingOrder);
 
-  // Resolve booking summary data for the BookingSummary component
-  // Uses single named input object for clarity
   const bookingSummary = await resolveBookingSummaryForVisit({
     visitId,
     customerId: visit.customerId,
@@ -159,17 +154,18 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
     serviceCity: visit.serviceCity,
     serviceState: visit.serviceState,
     serviceZip: visit.serviceZip,
+    preloadedBookingOrder: bookingOrder,
   });
 
-  // The baseline total for one-time/agreed-quote visits when no service_visit_pricing exists yet.
-  // PR #36 scope: ONLY use bookingSummary.bookedTotal (already null for prepaid/recurring).
-  // Do NOT fall back to bookingOrder.calculatedTotal — that would bypass the prepaid/recurring exclusion.
+  // Final Scope baseline when no service_visit_pricing exists yet.
+  // Batch 2: context-specific wording instead of opaque "No estimate yet".
   const bookingBaselineTotal = bookingSummary?.bookedTotal ?? null;
   const finalScopeBaseline = resolveFinalScopeBaselineDisplay({
     bookedTotal: bookingBaselineTotal,
     hasVisitPricing: visitPricing != null,
     isPrepaidPackage: bookingSummary?.isPrepaidPackage ?? false,
     isRecurring: bookingSummary?.isRecurring ?? false,
+    recurringApprovedBaseAmount: bookingSummary?.recurringApprovedBaseAmount ?? null,
   });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
@@ -474,9 +470,15 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               </>
             )}
 
-            {/* Fallback when no pricing and no verified one-time booked total (preserves production "No estimate yet") */}
-            {!visitPricing && finalScopeBaseline.kind === "no_estimate" && (
-              <div>Final (current estimate): No estimate yet</div>
+            {/* Fallback when no pricing row — Batch 2 context-specific wording */}
+            {!visitPricing && finalScopeBaseline.kind === "prepaid_covered" && (
+              <div>Final (current estimate): {finalScopeBaseline.label}</div>
+            )}
+            {!visitPricing && finalScopeBaseline.kind === "recurring_scheduled" && (
+              <div>Final (current estimate): {finalScopeBaseline.label}</div>
+            )}
+            {!visitPricing && finalScopeBaseline.kind === "price_not_yet_available" && (
+              <div>Final (current estimate): {finalScopeBaseline.label}</div>
             )}
 
           </dl>

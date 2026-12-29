@@ -128,8 +128,7 @@ export function BookingSummary({
           </div>
         )}
 
-        {/* Booked total - only shown for verified one-time and agreed-quote bookings
-            PR #36 scope: prepaid/recurring financial displays deferred to separate PR */}
+        {/* Booked total — one-time / agreed only; prepaid/recurring use sections below */}
         {hasBookedTotal && !data.isPrepaidPackage && !data.isRecurring && (
           <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
             <span className="font-medium text-foreground">Booked total</span>
@@ -137,10 +136,113 @@ export function BookingSummary({
           </div>
         )}
 
-        {!hasBookedTotal && !hasQuotedRange && (
-          <p className="text-sm text-muted">Price unavailable</p>
+        {(data.isPrepaidPackage || data.isRecurring) && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+            <span className="font-medium text-foreground">Amount to collect</span>
+            <span className="font-semibold text-foreground">
+              {data.prepaidSummary
+                ? formatMoney(data.prepaidSummary.amountToCollect)
+                : data.recurringSummary?.currentVisitTotal != null
+                  ? formatMoney(data.recurringSummary.currentVisitTotal)
+                  : data.listPriceDisplay.label}
+            </span>
+          </div>
+        )}
+
+        {!hasBookedTotal && !hasQuotedRange && !data.isPrepaidPackage && !data.isRecurring && (
+          <p className="text-sm text-muted">{data.listPriceDisplay.label}</p>
         )}
       </div>
+
+      {/* Prepaid package summary — Batch 2 */}
+      {data.prepaidSummary && expanded && (
+        <div className="mt-4 space-y-2 rounded-xl bg-background-alt p-3">
+          <p className="text-xs font-medium text-muted">Package summary</p>
+          <dl className="space-y-1 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Package paid</dt>
+              <dd className="text-foreground">
+                {data.prepaidSummary.packagePaidVerified && data.prepaidSummary.packagePaid != null
+                  ? formatMoney(data.prepaidSummary.packagePaid)
+                  : "Not verified"}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Total visits</dt>
+              <dd className="text-foreground">{data.prepaidSummary.totalVisits}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Visits used</dt>
+              <dd className="text-foreground">{data.prepaidSummary.visitsUsed}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Visits remaining</dt>
+              <dd className="text-foreground">{data.prepaidSummary.visitsRemaining}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Value per visit</dt>
+              <dd className="text-foreground">{formatMoney(data.prepaidSummary.valuePerVisit)}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Payment coverage</dt>
+              <dd className="text-foreground">{data.prepaidSummary.paymentCoverage}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Additional services</dt>
+              <dd className="text-foreground">{formatMoney(data.prepaidSummary.additionalServices)}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="font-medium text-foreground">Amount to collect</dt>
+              <dd className="font-semibold text-foreground">{formatMoney(data.prepaidSummary.amountToCollect)}</dd>
+            </div>
+          </dl>
+        </div>
+      )}
+
+      {/* Recurring plan summary — Batch 2 */}
+      {data.recurringSummary && expanded && (
+        <div className="mt-4 space-y-2 rounded-xl bg-background-alt p-3">
+          <p className="text-xs font-medium text-muted">Recurring cleaning</p>
+          <dl className="space-y-1 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Frequency</dt>
+              <dd className="text-foreground">{data.recurringSummary.frequencyLabel}</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">Schedule</dt>
+              <dd className="text-foreground">{data.recurringSummary.scheduleLabel}</dd>
+            </div>
+            {data.recurringSummary.firstVisitPrice != null && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <dt className="text-muted">First visit</dt>
+                <dd className="text-foreground">{formatMoney(data.recurringSummary.firstVisitPrice)}</dd>
+              </div>
+            )}
+            {data.recurringSummary.firstVisitDiscount != null && data.recurringSummary.firstVisitDiscount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <dt className="text-muted">First-visit discount</dt>
+                <dd className="text-emerald-700">−{formatMoney(data.recurringSummary.firstVisitDiscount)}</dd>
+              </div>
+            )}
+            {data.recurringSummary.regularVisitPrice != null && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <dt className="text-muted">Regular visit price</dt>
+                <dd className="text-foreground">{formatMoney(data.recurringSummary.regularVisitPrice)}</dd>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <dt className="text-muted">This-visit extras</dt>
+              <dd className="text-foreground">{formatMoney(data.recurringSummary.thisVisitExtras)}</dd>
+            </div>
+            {data.recurringSummary.currentVisitTotal != null && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <dt className="font-medium text-foreground">Current visit total</dt>
+                <dd className="font-semibold text-foreground">{formatMoney(data.recurringSummary.currentVisitTotal)}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
 
       {/* Add-ons only — Complete move level is shown above as the service level */}
       {hasExtras && expanded && (
