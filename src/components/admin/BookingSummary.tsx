@@ -3,6 +3,7 @@ import type { BookingSummaryData, BookingTypeKind } from "@/lib/admin/queries/bo
 import { formatMoney } from "@/lib/admin/format";
 import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
 import { formatAdminCompleteMoveLevelLine } from "@/lib/quote/move-service-label";
+import { AdminPricingBreakdownPanel } from "@/components/admin/AdminPricingBreakdown";
 
 interface BookingSummaryProps {
   data: BookingSummaryData;
@@ -390,6 +391,9 @@ export function BookingSummary({
           </dl>
         </div>
       )}
+
+      {/* Admin-only saved pricing_snapshot breakdown — Batch 2 */}
+      {expanded && <AdminPricingBreakdownPanel breakdown={data.pricingBreakdown} />}
 
       {/* View full quote link */}
       {showQuoteLink && data.quoteRequestId && (
