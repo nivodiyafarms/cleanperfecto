@@ -166,6 +166,47 @@ describe("quote emails itemize every selected extra", () => {
     // Admin email still shows Complete package with a dollar amount.
     expect(admin.text).toMatch(/Complete Move[\s\S]*\$\d+\.\d\d/);
   });
+
+  it("manual-review (no total) labels extras as Requested add-ons and does not claim they are included", () => {
+    const moveInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      addOnIds: ["inside_oven", "carpet_shampooing"],
+      specialRooms: undefined,
+      quantifiedAddOns: undefined,
+      outdoorSelection: undefined,
+      zip: "99999", // forces manual review / no automatic total
+    };
+    const result = calculateEstimate(moveInput);
+    expect(result.estimateType).toBe("manual-review");
+    expect(result.range).toBeNull();
+
+    const details = buildInstantQuoteEmailDetails(
+      { ...rawInput, cleaningType: "move", serviceAddress: { ...rawInput.serviceAddress, zip: "99999" } },
+      {
+        ...okResult(moveInput),
+        estimateType: "manual_review",
+        range: null,
+        calculatedTotal: result.calculatedTotal,
+        manualReviewRequired: true,
+        manualReviewReasons: result.manualReviewReasons as OkResult["manualReviewReasons"],
+      },
+      { input: moveInput, result }
+    );
+    const customer = buildInstantQuoteCustomerEmail(details);
+
+    expect(customer.text).toContain("Requested add-ons:");
+    expect(customer.text).not.toContain("Included in your price:");
+    expect(customer.text).not.toContain("All items listed above are already included in your total.");
+    expect(customer.text).toContain("Complete Move-In/Move-Out package");
+    expect(customer.text).not.toMatch(/Complete Move-In\/Move-Out package — \$/);
+    expect(customer.text).toContain("Additional services requiring a separate quote:");
+    expect(customer.html).toContain("Requested add-ons");
+    expect(customer.html).not.toContain("Included in your price");
+    expect(customer.html).not.toContain("already included in your total");
+  });
 });
 
 function bookingDetails(snapshotInput: CalculationInput): BookingEmailDetails {

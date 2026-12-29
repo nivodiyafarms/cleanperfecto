@@ -14,25 +14,32 @@ import {
 
 const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
 
+type CustomerExtrasOptions = {
+  /**
+   * When false (manual-review / no displayed total), use "Requested add-ons"
+   * and never claim items are included in a price.
+   */
+  hasDisplayedTotal: boolean;
+};
+
 /**
  * Customer-facing extras:
- * - Everything already inside the displayed total → "Included in your price"
+ * - With a displayed total: priced extras → "Included in your price"
  *   (Complete Move package: label only; other priced extras keep amount/qty)
+ * - Without a displayed total: same items → "Requested add-ons" (no included claim)
  * - Custom-quote / unpriced items → "Additional services requiring a separate quote"
  */
-function extrasText(extras: ExtraLine[] | undefined): string[] {
+function extrasText(extras: ExtraLine[] | undefined, options: CustomerExtrasOptions): string[] {
   // undefined = section omitted (legacy/manual paths). [] = explicitly none.
   if (!extras) return [];
   const { includedInPrice, separateQuote } = partitionCustomerExtraLines(extras);
+  const pricedHeading = options.hasDisplayedTotal ? "Included in your price:" : "Requested add-ons:";
   const lines: string[] = [];
   if (includedInPrice.length > 0) {
-    lines.push(
-      "Included in your price:",
-      ...formatCustomerIncludedLines(includedInPrice).map((line) => `- ${line}`),
-      "",
-      INCLUDED_IN_TOTAL_NOTE,
-      ""
-    );
+    lines.push(pricedHeading, ...formatCustomerIncludedLines(includedInPrice).map((line) => `- ${line}`), "");
+    if (options.hasDisplayedTotal) {
+      lines.push(INCLUDED_IN_TOTAL_NOTE, "");
+    }
   }
   if (separateQuote.length > 0) {
     lines.push(
@@ -46,18 +53,21 @@ function extrasText(extras: ExtraLine[] | undefined): string[] {
   return lines;
 }
 
-function extrasHtml(extras: ExtraLine[] | undefined): string[] {
+function extrasHtml(extras: ExtraLine[] | undefined, options: CustomerExtrasOptions): string[] {
   if (!extras) return [];
   const { includedInPrice, separateQuote } = partitionCustomerExtraLines(extras);
+  const pricedHeading = options.hasDisplayedTotal ? "Included in your price:" : "Requested add-ons:";
   const blocks: string[] = [];
   if (includedInPrice.length > 0) {
     blocks.push(
-      "<p><strong>Included in your price:</strong></p>",
+      `<p><strong>${escapeHtml(pricedHeading.replace(/:$/, ""))}:</strong></p>`,
       "<ul>",
       ...formatCustomerIncludedLines(includedInPrice).map((line) => `<li>${escapeHtml(line)}</li>`),
-      "</ul>",
-      `<p>${escapeHtml(INCLUDED_IN_TOTAL_NOTE)}</p>`
+      "</ul>"
     );
+    if (options.hasDisplayedTotal) {
+      blocks.push(`<p>${escapeHtml(INCLUDED_IN_TOTAL_NOTE)}</p>`);
+    }
   }
   if (separateQuote.length > 0) {
     blocks.push(
@@ -165,7 +175,7 @@ function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
     "",
     ...summaryLines,
     "",
-    ...extrasText(details.extras),
+    ...extrasText(details.extras, { hasDisplayedTotal: false }),
     `Request reference: ${details.quoteId}`,
     "",
     "CleanPerfecto",
@@ -183,7 +193,7 @@ function buildManualReviewEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...summaryLines.map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
-    ...extrasHtml(details.extras),
+    ...extrasHtml(details.extras, { hasDisplayedTotal: false }),
     `<p><strong>Request reference:</strong> ${escapeHtml(details.quoteId)}</p>`,
     "<p>CleanPerfecto<br/>Where Clean Meets Perfection</p>",
     `<p>Questions? Call or text ${escapeHtml(SITE_CONTACT.phoneDisplay)}.</p>`,
@@ -210,7 +220,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
-    ...extrasText(details.extras),
+    ...extrasText(details.extras, { hasDisplayedTotal: true }),
     ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
@@ -233,7 +243,7 @@ function buildPackageEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
-    ...extrasHtml(details.extras),
+    ...extrasHtml(details.extras, { hasDisplayedTotal: true }),
     ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,
@@ -271,7 +281,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "",
     ...buildServiceSummaryLines(details),
     "",
-    ...extrasText(details.extras),
+    ...extrasText(details.extras, { hasDisplayedTotal: true }),
     ...firstCleaningOfferLines(details),
     ...(details.hasStartingAtPricing ? [STARTING_AT_LINE, ""] : []),
     NO_PAYMENT_YET_LINE,
@@ -294,7 +304,7 @@ function buildAutomaticEstimateEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     ...buildServiceSummaryLines(details).map((line) => `<li>${escapeHtml(line)}</li>`),
     "</ul>",
-    ...extrasHtml(details.extras),
+    ...extrasHtml(details.extras, { hasDisplayedTotal: true }),
     ...firstCleaningOfferHtml(details),
     ...(details.hasStartingAtPricing ? [`<p>${escapeHtml(STARTING_AT_LINE)}</p>`] : []),
     `<p>${escapeHtml(NO_PAYMENT_YET_LINE)}</p>`,

@@ -179,6 +179,82 @@ describe("3-step wizard → Step 4 flow", () => {
     expect(html).not.toContain('type="checkbox"');
   });
 
+  it("screen-reader text matches customer-visible wording and does not expose admin Complete package $", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateExtrasSummary, {
+        extras: [
+          {
+            kind: "move_package",
+            label: "Complete Move-In/Move-Out package",
+            quantityLabel: null,
+            amount: 65,
+            startingAt: false,
+            customQuote: false,
+          },
+          {
+            kind: "add_on",
+            label: "Oven Interior",
+            quantityLabel: null,
+            amount: 30,
+            startingAt: false,
+            customQuote: false,
+          },
+        ],
+        onEditExtras: () => {},
+      }),
+    );
+    expect(html).toContain("Complete Move-In/Move-Out package");
+    expect(html).toContain("Oven Interior ($30.00)");
+    // sr-only must not repeat admin-format lines that expose the $65 package amount
+    expect(html).not.toMatch(/Complete Move-In\/Move-Out package — \$65/);
+    expect(html).not.toMatch(/Complete Move-In\/Move-Out package — \$/);
+    const srOnly = html.match(/<span class="sr-only">([\s\S]*?)<\/span>/)?.[1] ?? "";
+    expect(srOnly).toContain("Included in your price");
+    expect(srOnly).toContain("Complete Move-In/Move-Out package");
+    expect(srOnly).toContain("Oven Interior ($30.00)");
+    expect(srOnly).toContain("All items listed above are already included in your total.");
+    expect(srOnly).not.toMatch(/\$65/);
+  });
+
+  it("manual-review / no displayed total uses Requested add-ons and does not claim extras are included", () => {
+    const html = renderToStaticMarkup(
+      createElement(EstimateExtrasSummary, {
+        hasDisplayedTotal: false,
+        extras: [
+          {
+            kind: "move_package",
+            label: "Complete Move-In/Move-Out package",
+            quantityLabel: null,
+            amount: 65,
+            startingAt: false,
+            customQuote: false,
+          },
+          {
+            kind: "add_on",
+            label: "Carpet Shampooing",
+            quantityLabel: null,
+            amount: null,
+            startingAt: false,
+            customQuote: true,
+          },
+        ],
+        onEditExtras: () => {},
+      }),
+    );
+    expect(html).toContain("Requested add-ons");
+    expect(html).not.toContain("Included in your price");
+    expect(html).not.toContain("All items listed above are already included in your total.");
+    expect(html).toContain("Complete Move-In/Move-Out package");
+    expect(html).not.toMatch(/Complete Move-In\/Move-Out package — \$/);
+    expect(html).toContain("Additional services requiring a separate quote");
+    expect(html).toContain("Carpet Shampooing — custom quote");
+    const srOnly = html.match(/<span class="sr-only">([\s\S]*?)<\/span>/)?.[1] ?? "";
+    expect(srOnly).toContain("Requested add-ons");
+    expect(srOnly).not.toContain("Included in your price");
+    expect(srOnly).not.toContain("already included in your total");
+    expect(srOnly).not.toMatch(/\$65/);
+  });
+
   it("Step 4 summary shows a neat note when no extras were selected", () => {
     const html = renderToStaticMarkup(createElement(EstimateExtrasSummary, { extras: [], onEditExtras: () => {} }));
     expect(html).toContain("No optional extras selected.");
