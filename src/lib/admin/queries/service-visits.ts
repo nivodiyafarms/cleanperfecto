@@ -28,6 +28,7 @@ export interface AdminScheduleVisit {
   estimatedServiceMinutes: number | null;
   prepaidPackageId: string | null;
   bookingOrderId: string | null;
+  recurringScheduleId: string | null;
   customerId: string;
   customerName: string;
   serviceCity: string | null;
@@ -37,7 +38,7 @@ export interface AdminScheduleVisit {
 }
 
 const VISIT_SELECT =
-  "id,status,cleaning_type,frequency,visit_number,requested_start_at,confirmed_start_at,confirmed_end_at,estimated_service_minutes,prepaid_package_id,booking_order_id,customer_id,service_city,service_state,service_zip,service_visit_assignments(cleaner_id,unassigned_at,cleaners(name))";
+  "id,status,cleaning_type,frequency,visit_number,requested_start_at,confirmed_start_at,confirmed_end_at,estimated_service_minutes,prepaid_package_id,booking_order_id,recurring_schedule_id,customer_id,service_city,service_state,service_zip,service_visit_assignments(cleaner_id,unassigned_at,cleaners(name))";
 
 interface RawVisitRow {
   id: string;
@@ -51,6 +52,7 @@ interface RawVisitRow {
   estimated_service_minutes: number | null;
   prepaid_package_id: string | null;
   booking_order_id: string | null;
+  recurring_schedule_id: string | null;
   customer_id: string;
   service_city: string | null;
   service_state: string | null;
@@ -85,6 +87,7 @@ async function attachCustomerNames(rows: RawVisitRow[]): Promise<AdminScheduleVi
     estimatedServiceMinutes: row.estimated_service_minutes,
     prepaidPackageId: row.prepaid_package_id,
     bookingOrderId: row.booking_order_id,
+    recurringScheduleId: row.recurring_schedule_id,
     customerId: row.customer_id,
     customerName: customerNameById.get(row.customer_id) ?? "Unknown customer",
     serviceCity: row.service_city,

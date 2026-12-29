@@ -68,8 +68,12 @@ describe("normal booking emails", () => {
       } as never,
     };
     const customer = buildNormalBookingCustomerEmail(details);
-    expect(customer.text).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
-    expect(customer.html).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
+    // Customer format: amount/qty under "Included in your price" (parentheses style)
+    expect(customer.text).toContain("Included in your price:");
+    expect(customer.text).toContain("Sofa / Couch Cleaning — 3 seats ($57.00)");
+    expect(customer.text).toContain("All items listed above are already included in your total.");
+    expect(customer.html).toContain("Sofa / Couch Cleaning — 3 seats ($57.00)");
+    // Admin format unchanged: em-dash amount style
     const admin = buildNormalBookingAdminEmail(details);
     expect(admin.text).toContain("Sofa / Couch Cleaning — 3 seats — $57.00");
   });

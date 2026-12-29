@@ -69,6 +69,22 @@ export function quoteDisplayAmount(row: {
   return num(row.prepaid_package_total) ?? num(row.display_range_upper) ?? num(row.calculated_total);
 }
 
+/**
+ * Maps a booking_orders row into the two admin quote-page amounts:
+ * - calculatedTotal: existing production display (Linked bookings / comparisons)
+ * - savedBookingTotal: raw calculated_total for the one-time "Booked total" row
+ */
+export function mapAdminQuoteBookingTotals(row: {
+  prepaid_package_total: number | string | null;
+  display_range_upper: number | string | null;
+  calculated_total: number | string | null;
+}): { calculatedTotal: number | null; savedBookingTotal: number | null } {
+  return {
+    calculatedTotal: quoteDisplayAmount(row),
+    savedBookingTotal: num(row.calculated_total),
+  };
+}
+
 async function bookingStatusesByQuote(quoteIds: string[]): Promise<Map<string, string[]>> {
   const map = new Map<string, string[]>();
   if (quoteIds.length === 0) return map;
@@ -146,7 +162,16 @@ export interface AdminQuoteBooking {
   bookingType: string;
   frequency: string;
   createdAt: string;
+  /**
+   * Existing production display amount for Linked bookings / original-vs-booked
+   * comparisons: prepaid package total, else display range upper, else calculated_total.
+   */
   calculatedTotal: number | null;
+  /**
+   * Authoritative saved booking_orders.calculated_total — used only for the
+   * one-time / agreed one-time "Booked total" row (never for prepaid display).
+   */
+  savedBookingTotal: number | null;
   pricingSnapshot: PricingSnapshotRow | null;
   selectedAddOnIds: string[];
 }
@@ -173,6 +198,7 @@ export interface AdminQuoteDetail {
   address: string;
   message: string | null;
   leadSource: string | null;
+  leadSourceDetail: string | null;
   referralCode: string | null;
   amount: number | null;
   pricingSnapshot: PricingSnapshotRow | null;
@@ -189,7 +215,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
   const { data, error } = await supabase
     .from("quote_requests")
     .select(
-      `${QUOTE_LIST_SELECT},frequency,bedrooms,full_bathrooms,half_bathrooms,square_feet,condition,service_address_line1,service_address_line2,service_city,service_state,message,lead_source,referral_code,pricing_snapshot`
+      `${QUOTE_LIST_SELECT},frequency,bedrooms,full_bathrooms,half_bathrooms,square_feet,condition,service_address_line1,service_address_line2,service_city,service_state,message,lead_source,lead_source_detail,referral_code,pricing_snapshot`
     )
     .eq("id", quoteId)
     .maybeSingle();
@@ -208,6 +234,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     service_state: string | null;
     message: string | null;
     lead_source: string | null;
+    lead_source_detail: string | null;
     referral_code: string | null;
     pricing_snapshot: PricingSnapshotRow | null;
   };
@@ -219,20 +246,24 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     .order("created_at", { ascending: true });
   if (bookingError) throw new Error(`booking_orders lookup failed: ${bookingError.message}`);
 
-  const bookings: AdminQuoteBooking[] = ((bookingData ?? []) as Record<string, unknown>[]).map((b) => ({
-    id: String(b.id),
-    status: String(b.status),
-    bookingType: String(b.booking_type),
-    frequency: String(b.frequency),
-    createdAt: String(b.created_at),
-    calculatedTotal: quoteDisplayAmount({
-      prepaid_package_total: b.prepaid_package_total as number | null,
-      display_range_upper: b.display_range_upper as number | null,
-      calculated_total: b.calculated_total as number | null,
-    }),
-    pricingSnapshot: (b.pricing_snapshot as PricingSnapshotRow | null) ?? null,
-    selectedAddOnIds: Array.isArray(b.selected_add_on_ids) ? (b.selected_add_on_ids as string[]) : [],
-  }));
+  const bookings: AdminQuoteBooking[] = ((bookingData ?? []) as Record<string, unknown>[]).map((b) => {
+    const totals = mapAdminQuoteBookingTotals({
+      prepaid_package_total: b.prepaid_package_total as number | string | null,
+      display_range_upper: b.display_range_upper as number | string | null,
+      calculated_total: b.calculated_total as number | string | null,
+    });
+    return {
+      id: String(b.id),
+      status: String(b.status),
+      bookingType: String(b.booking_type),
+      frequency: String(b.frequency),
+      createdAt: String(b.created_at),
+      calculatedTotal: totals.calculatedTotal,
+      savedBookingTotal: totals.savedBookingTotal,
+      pricingSnapshot: (b.pricing_snapshot as PricingSnapshotRow | null) ?? null,
+      selectedAddOnIds: Array.isArray(b.selected_add_on_ids) ? (b.selected_add_on_ids as string[]) : [],
+    };
+  });
 
   const address = [row.service_address_line1, row.service_address_line2, row.service_city, row.service_state, row.zip]
     .filter((part) => Boolean(part && String(part).trim()))
@@ -260,6 +291,7 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     address,
     message: row.message,
     leadSource: row.lead_source,
+    leadSourceDetail: row.lead_source_detail,
     referralCode: row.referral_code,
     amount: quoteDisplayAmount(row),
     pricingSnapshot: row.pricing_snapshot,

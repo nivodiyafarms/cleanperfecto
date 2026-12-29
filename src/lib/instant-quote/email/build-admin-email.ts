@@ -1,6 +1,11 @@
-import { getAddOnLabel, getConditionLabel, getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
+import { getAddOnLabel, getConditionLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml, sanitizeForEmailHeader } from "./html-safety";
 import { formatExtraLines } from "@/lib/quote/extras-lines";
+import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
+import {
+  formatAdminCompleteMoveLevelLine,
+  formatCleaningServiceLabel,
+} from "@/lib/quote/move-service-label";
 import type { InstantQuoteEmailDetails } from "./build-email-details";
 
 function formatMoney(amount: number): string {
@@ -81,7 +86,11 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     "--- Service ---",
     `Service address: ${addressLines.length > 0 ? addressLines.join(", ") : "Not provided"}`,
     `Property type: ${getInstantQuotePropertyTypeLabel(details.propertyType)}`,
-    `Cleaning type: ${getInstantQuoteCleaningTypeLabel(details.cleaningType)}`,
+    `Cleaning type: ${formatCleaningServiceLabel({
+      cleaningType: details.cleaningType,
+      moveDirection: details.moveDirection,
+      movePackageLevel: details.movePackageLevel,
+    })}`,
     `Bedrooms: ${details.rooms.bedrooms}`,
     `Full bathrooms: ${details.rooms.fullBathrooms}`,
     `Half bathrooms: ${details.rooms.halfBathrooms}`,
@@ -90,13 +99,21 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     `Frequency: ${getInstantQuoteFrequencyLabel(details.frequency)}`,
     `Package status: ${packageStatus}`,
     `Preferred date: ${details.preferredDate ?? "Not provided"}`,
-    `Lead source: ${details.leadSource ?? "Not provided"}${details.leadSourceDetail ? ` (${details.leadSourceDetail})` : ""}`,
+    `How they heard about us: ${formatLeadSourceDisplay(details.leadSource, details.leadSourceDetail)}`,
     `Message: ${details.message ?? "Not provided"}`,
     "",
     "--- Pricing (internal) ---",
     `Estimate type: ${details.estimateType}`,
     `Customer-facing range: ${details.range ? `$${details.range.lower} - $${details.range.upper}` : "N/A (manual review)"}`,
     `Authoritative calculated total: ${formatMoney(details.calculatedTotal)}`,
+    ...(details.movePackageLevel === "complete"
+      ? [
+          formatAdminCompleteMoveLevelLine({
+            moveDirection: details.moveDirection,
+            upgradeAmount: details.moveCompleteUpgrade,
+          }),
+        ]
+      : []),
     `First-cleaning offer applied: ${details.firstCleaningOfferApplied ? "Yes" : "No"}`,
     ...(details.firstCleaningOfferApplied && details.firstCleaningOfferPercent != null
       ? [
@@ -140,7 +157,13 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     "<ul>",
     `<li><strong>Service address:</strong> ${escapeHtml(addressLines.length > 0 ? addressLines.join(", ") : "Not provided")}</li>`,
     `<li><strong>Property type:</strong> ${escapeHtml(getInstantQuotePropertyTypeLabel(details.propertyType))}</li>`,
-    `<li><strong>Cleaning type:</strong> ${escapeHtml(getInstantQuoteCleaningTypeLabel(details.cleaningType))}</li>`,
+    `<li><strong>Cleaning type:</strong> ${escapeHtml(
+      formatCleaningServiceLabel({
+        cleaningType: details.cleaningType,
+        moveDirection: details.moveDirection,
+        movePackageLevel: details.movePackageLevel,
+      })
+    )}</li>`,
     `<li><strong>Bedrooms:</strong> ${details.rooms.bedrooms}</li>`,
     `<li><strong>Full bathrooms:</strong> ${details.rooms.fullBathrooms}</li>`,
     `<li><strong>Half bathrooms:</strong> ${details.rooms.halfBathrooms}</li>`,
@@ -149,7 +172,9 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     `<li><strong>Frequency:</strong> ${escapeHtml(getInstantQuoteFrequencyLabel(details.frequency))}</li>`,
     `<li><strong>Package status:</strong> ${escapeHtml(packageStatus)}</li>`,
     `<li><strong>Preferred date:</strong> ${escapeHtml(details.preferredDate ?? "Not provided")}</li>`,
-    `<li><strong>Lead source:</strong> ${escapeHtml(details.leadSource ?? "Not provided")}${details.leadSourceDetail ? ` (${escapeHtml(details.leadSourceDetail)})` : ""}</li>`,
+    `<li><strong>How they heard about us:</strong> ${escapeHtml(
+      formatLeadSourceDisplay(details.leadSource, details.leadSourceDetail)
+    )}</li>`,
     `<li><strong>Message:</strong> ${escapeHtml(details.message ?? "Not provided")}</li>`,
     "</ul>",
     "<h3>Pricing (internal)</h3>",
@@ -157,6 +182,16 @@ export function buildInstantQuoteAdminEmail(details: InstantQuoteEmailDetails) {
     `<li><strong>Estimate type:</strong> ${escapeHtml(details.estimateType)}</li>`,
     `<li><strong>Customer-facing range:</strong> ${details.range ? `$${details.range.lower} - $${details.range.upper}` : "N/A (manual review)"}</li>`,
     `<li><strong>Authoritative calculated total:</strong> ${formatMoney(details.calculatedTotal)}</li>`,
+    ...(details.movePackageLevel === "complete"
+      ? [
+          `<li><strong>${escapeHtml(
+            formatAdminCompleteMoveLevelLine({
+              moveDirection: details.moveDirection,
+              upgradeAmount: details.moveCompleteUpgrade,
+            })
+          )}</strong></li>`,
+        ]
+      : []),
     `<li><strong>First-cleaning offer applied:</strong> ${details.firstCleaningOfferApplied ? "Yes" : "No"}</li>`,
     ...(details.firstCleaningOfferApplied && details.firstCleaningOfferPercent != null
       ? [

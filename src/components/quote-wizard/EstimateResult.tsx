@@ -5,11 +5,12 @@ import {
   DECEMBER_BOOKING_DEADLINE_COPY,
   formatSavedFirstCleaningDiscountLine,
 } from "@/lib/offers/first-cleaning-offer";
-import type { FrequencyId } from "@/lib/pricing/types";
+import type { FrequencyId, MoveDirection } from "@/lib/pricing/types";
 import type {
   InstantQuoteRequestAutomaticEstimate,
   InstantQuoteRequestManualReview,
 } from "@/lib/instant-quote/instant-quote-request-result";
+import { formatCleaningServiceLabel } from "@/lib/quote/move-service-label";
 import type { ReactNode } from "react";
 import ManualReviewLayoutNote from "./ManualReviewLayoutNote";
 
@@ -48,18 +49,29 @@ function frequencyEstimateLabel(frequency: FrequencyId): string {
 function AutomaticEstimatePanel({
   result,
   frequency,
+  moveDirection,
 }: {
   result: InstantQuoteRequestAutomaticEstimate;
   frequency: FrequencyId;
+  moveDirection?: MoveDirection | null;
 }) {
   const showComparison =
     result.firstCleaningOfferApplied &&
     result.regularDisplayRangeLower !== null &&
     result.regularDisplayRangeUpper !== null;
+  const moveServiceLabel =
+    result.movePackageLevel != null
+      ? formatCleaningServiceLabel({
+          cleaningType: "move",
+          moveDirection: moveDirection ?? null,
+          movePackageLevel: result.movePackageLevel,
+        })
+      : null;
 
   return (
     <GlassPanel className="p-6 sm:p-8">
       <p className="text-sm font-medium text-muted">{frequencyEstimateLabel(frequency)}</p>
+      {moveServiceLabel && <p className="mt-1 text-sm text-foreground">{moveServiceLabel}</p>}
 
       {showComparison ? (
         <div className="mt-1">
@@ -120,14 +132,26 @@ function AutomaticEstimatePanel({
 
 function ManualReviewPanel({
   result,
+  moveDirection,
   layoutNote,
 }: {
   result: InstantQuoteRequestManualReview;
+  moveDirection?: MoveDirection | null;
   layoutNote?: LayoutNoteContext;
 }) {
+  const moveServiceLabel =
+    result.movePackageLevel != null
+      ? formatCleaningServiceLabel({
+          cleaningType: "move",
+          moveDirection: moveDirection ?? null,
+          movePackageLevel: result.movePackageLevel,
+        })
+      : null;
+
   return (
     <GlassPanel className="p-6 text-center sm:p-8">
       <h2 className="text-xl font-semibold text-foreground">Your request is received</h2>
+      {moveServiceLabel && <p className="mt-2 text-sm font-medium text-foreground">{moveServiceLabel}</p>}
       <p className="mt-2 text-muted">{result.customerMessage}</p>
       {layoutNote?.needed && (
         <ManualReviewLayoutNote quoteId={result.quoteId} savedNote={layoutNote.savedNote} onSaved={layoutNote.onSaved} prompt={layoutNote.prompt} />
@@ -140,6 +164,8 @@ interface EstimateResultProps {
   result: InstantQuoteRequestAutomaticEstimate | InstantQuoteRequestManualReview;
   /** The frequency the customer selected in Step 1 — drives the estimate heading, e.g. "Your Weekly Cleaning Estimate". */
   frequency: FrequencyId;
+  /** Move-In vs Move-Out when the estimate is a move clean (service LEVEL display). */
+  moveDirection?: MoveDirection | null;
   onEditDetails: () => void;
   /** Link to /quote/[quoteId]/booking (with the currently selected add-ons carried along) — only rendered for an automatic estimate, never for manual review (no bookable instant range exists yet). */
   bookingHref?: string;
@@ -149,13 +175,21 @@ interface EstimateResultProps {
   layoutNote?: LayoutNoteContext;
 }
 
-export default function EstimateResult({ result, frequency, onEditDetails, bookingHref, children, layoutNote }: EstimateResultProps) {
+export default function EstimateResult({
+  result,
+  frequency,
+  moveDirection,
+  onEditDetails,
+  bookingHref,
+  children,
+  layoutNote,
+}: EstimateResultProps) {
   return (
     <div className="mx-auto max-w-2xl">
       {result.estimateType === "instant_range" ? (
-        <AutomaticEstimatePanel result={result} frequency={frequency} />
+        <AutomaticEstimatePanel result={result} frequency={frequency} moveDirection={moveDirection} />
       ) : (
-        <ManualReviewPanel result={result} layoutNote={layoutNote} />
+        <ManualReviewPanel result={result} moveDirection={moveDirection} layoutNote={layoutNote} />
       )}
 
       <button

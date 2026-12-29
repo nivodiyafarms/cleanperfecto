@@ -89,7 +89,8 @@ describe("quote emails itemize every selected extra", () => {
       expect(customer.text).toMatch(pattern);
       expect(customer.html).toMatch(pattern);
     }
-    expect(customer.text).toContain("Optional extras:");
+    expect(customer.text).toContain("Included in your price:");
+    expect(customer.text).toContain("All items listed above are already included in your total.");
   });
 
   it("shows None only when no extras were chosen", () => {
@@ -97,6 +98,127 @@ describe("quote emails itemize every selected extra", () => {
     const details = buildInstantQuoteEmailDetails(rawInput, okResult(none), { input: none, result: calculateEstimate(none) });
     expect(buildInstantQuoteAdminEmail(details).text).toMatch(/--- Add-ons ---\nNone/);
     expect(buildInstantQuoteCustomerEmail(details).text).toMatch(/Optional extras:\n- None/);
+  });
+
+  it("Complete move level is on the Cleaning service line, not under extras; customer has no $65", () => {
+    const moveInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      moveDirection: "move_out",
+      addOnIds: [],
+      specialRooms: undefined,
+      quantifiedAddOns: undefined,
+      outdoorSelection: undefined,
+    };
+    const result = calculateEstimate(moveInput);
+    expect(result.movePackageLevel).toBe("complete");
+    expect(typeof result.moveCompleteUpgrade).toBe("number");
+    expect(result.range).not.toBeNull();
+
+    const moveRaw = { ...rawInput, cleaningType: "move" as const, moveDirection: "move_out" as const };
+    const details = buildInstantQuoteEmailDetails(moveRaw, okResult(moveInput), {
+      input: moveInput,
+      result,
+    });
+    const customer = buildInstantQuoteCustomerEmail(details);
+    const admin = buildInstantQuoteAdminEmail(details);
+
+    // Main customer price is still the range upper bound.
+    expect(customer.text).toContain(`$${result.range!.upper}`);
+    expect(customer.text).toContain("Cleaning: Move-Out Cleaning — Complete");
+    expect(customer.text).toMatch(/includes refrigerator, oven/);
+    expect(customer.text).not.toContain("Included in your price:");
+    expect(customer.text).not.toContain("Complete Move-In/Move-Out package");
+    expect(customer.text).not.toMatch(/\$65/);
+    expect(customer.text).toMatch(/Optional extras:\n- None/);
+
+    // Admin: Complete as service level with +$xx (included), not under Add-ons
+    expect(admin.text).toContain("Cleaning type: Move-Out Cleaning — Complete");
+    expect(admin.text).toMatch(/Complete move-out level: \+\$\d+\.\d\d \(included\)/);
+    expect(admin.text).not.toMatch(/--- Add-ons ---\nComplete Move/);
+    expect(admin.text).toMatch(/--- Add-ons ---\nNone/);
+  });
+
+  it("priced add-ons stay under Included in your price; Complete stays on the service line", () => {
+    const mixedInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      moveDirection: "move_out",
+      addOnIds: ["inside_oven", "carpet_shampooing"],
+      specialRooms: undefined,
+      quantifiedAddOns: [{ id: "sofa_cleaning", quantity: 3 }],
+      outdoorSelection: undefined,
+    };
+    const result = calculateEstimate(mixedInput);
+    const details = buildInstantQuoteEmailDetails(
+      { ...rawInput, cleaningType: "move", moveDirection: "move_out" },
+      okResult(mixedInput),
+      { input: mixedInput, result }
+    );
+    const customer = buildInstantQuoteCustomerEmail(details);
+    const admin = buildInstantQuoteAdminEmail(details);
+
+    expect(customer.text).toContain("Cleaning: Move-Out Cleaning — Complete");
+    expect(customer.text).not.toContain("Complete Move-In/Move-Out package");
+    expect(customer.text).toContain("Included in your price:");
+    expect(customer.text).toMatch(/3 seats[\s\S]*\$\d+\.\d\d/);
+    // Oven is folded into Complete — not a separate customer extra
+    expect(customer.text).not.toMatch(/Oven[\s\S]*\$\d+\.\d\d/);
+    expect(customer.text).toContain("Additional services requiring a separate quote:");
+    expect(customer.text).toMatch(/Carpet|custom quote/i);
+
+    expect(admin.text).toMatch(/Complete move-out level: \+\$\d+\.\d\d \(included\)/);
+    expect(admin.text).not.toMatch(/--- Add-ons ---\n[^\n]*Complete Move/);
+  });
+
+  it("manual-review (no total) keeps Complete on the service line and does not claim extras are included", () => {
+    const moveInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      moveDirection: "move_out",
+      addOnIds: ["inside_oven", "carpet_shampooing"],
+      specialRooms: undefined,
+      quantifiedAddOns: undefined,
+      outdoorSelection: undefined,
+      zip: "99999", // forces manual review / no automatic total
+    };
+    const result = calculateEstimate(moveInput);
+    expect(result.estimateType).toBe("manual-review");
+    expect(result.range).toBeNull();
+
+    const details = buildInstantQuoteEmailDetails(
+      {
+        ...rawInput,
+        cleaningType: "move",
+        moveDirection: "move_out",
+        serviceAddress: { ...rawInput.serviceAddress, zip: "99999" },
+      },
+      {
+        ...okResult(moveInput),
+        estimateType: "manual_review",
+        range: null,
+        calculatedTotal: result.calculatedTotal,
+        manualReviewRequired: true,
+        manualReviewReasons: result.manualReviewReasons as OkResult["manualReviewReasons"],
+      },
+      { input: moveInput, result }
+    );
+    const customer = buildInstantQuoteCustomerEmail(details);
+
+    expect(customer.text).toContain("Cleaning: Move-Out Cleaning — Complete");
+    expect(customer.text).not.toContain("Complete Move-In/Move-Out package");
+    expect(customer.text).not.toContain("Included in your price:");
+    expect(customer.text).not.toContain("All items listed above are already included in your total.");
+    // Remaining custom-quote items only (oven folded into Complete)
+    expect(customer.text).toContain("Additional services requiring a separate quote:");
+    expect(customer.html).not.toContain("Included in your price");
+    expect(customer.html).not.toContain("already included in your total");
   });
 });
 
@@ -150,11 +272,42 @@ describe("booking emails reflect the final booked selection", () => {
       expect(customer.text).toMatch(pattern);
       expect(customer.html).toMatch(pattern);
     }
+    expect(customer.text).toContain("Included in your price:");
+    expect(customer.text).toContain("All items listed above are already included in your total.");
   });
 
   it("shows None when the booking has no extras", () => {
     const none = { ...input, addOnIds: [], specialRooms: undefined, quantifiedAddOns: undefined, outdoorSelection: undefined };
     expect(buildNormalBookingCustomerEmail(bookingDetails(none)).text).toMatch(/Optional extras:\n- None/);
     expect(buildNormalBookingAdminEmail(bookingDetails(none)).text).toMatch(/Optional extras \(as booked\) ---\nNone/);
+  });
+
+  it("customer booking email puts Complete on the Cleaning line; admin shows +$ level", () => {
+    const moveInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      moveDirection: "move_out",
+      addOnIds: ["inside_oven"],
+      specialRooms: undefined,
+      quantifiedAddOns: undefined,
+      outdoorSelection: undefined,
+    };
+    const details = bookingDetails({ ...moveInput, cleaningType: "move" });
+    details.bookingOrder.cleaningType = "move";
+    const customer = buildNormalBookingCustomerEmail(details);
+    const admin = buildNormalBookingAdminEmail(details);
+
+    expect(customer.text).toContain("Cleaning:");
+    expect(customer.text).toContain("Move-Out Cleaning — Complete");
+    expect(customer.text).not.toContain("Complete Move-In/Move-Out package");
+    expect(customer.text).not.toMatch(/\$65/);
+    // Oven folded into Complete — no extras section content beyond None
+    expect(customer.text).toMatch(/Optional extras:\n- None/);
+
+    expect(admin.text).toContain("Cleaning type: Move-Out Cleaning — Complete");
+    expect(admin.text).toMatch(/Complete move-out level: \+\$\d+\.\d\d \(included\)/);
+    expect(admin.text).toMatch(/Optional extras \(as booked\) ---\nNone/);
   });
 });

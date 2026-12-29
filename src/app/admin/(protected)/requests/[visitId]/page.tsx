@@ -4,14 +4,16 @@ import ActionForm from "@/components/admin/ActionForm";
 import { listCleaners } from "@/lib/admin/queries/cleaners";
 import { findServiceVisitDetail } from "@/lib/admin/queries/service-visits";
 import { resolveDurationInputForVisit } from "@/lib/admin/queries/visit-scope";
+import { resolveBookingSummaryForVisit, getCleaningTypeLabel } from "@/lib/admin/queries/booking-summary";
 import { confirmVisitAction } from "@/lib/admin/actions/schedule-actions";
-import { formatCadenceLabel, formatInstant, formatTimeOfDay, localDateOf, localTimeOf } from "@/lib/admin/format";
+import { formatInstant, formatTimeOfDay, localDateOf, localTimeOf } from "@/lib/admin/format";
 import { estimateDuration } from "@/lib/scheduling/duration-engine";
 import { findAvailableCleaners } from "@/lib/scheduling/find-available-cleaners";
 import { findAvailableStartTimes } from "@/lib/scheduling/find-available-start-times";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
 import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
 import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
+import { BookingSummary } from "@/components/admin/BookingSummary";
 
 interface RequestDetailPageProps {
   params: Promise<{ visitId: string }>;
@@ -27,6 +29,24 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
 
   const durationInput = await resolveDurationInputForVisit(visit);
   const duration = durationInput ? estimateDuration(durationInput) : null;
+
+  // Resolve booking summary data using single named input object
+  const bookingSummary = await resolveBookingSummaryForVisit({
+    visitId,
+    customerId: visit.customerId,
+    bookingOrderId: visit.bookingOrderId,
+    quoteRequestId: visit.quoteRequestId,
+    visitNumber: visit.visitNumber,
+    prepaidPackageId: visit.prepaidPackageId,
+    recurringScheduleId: visit.recurringScheduleId,
+    cleaningType: visit.cleaningType,
+    frequency: visit.frequency,
+    serviceAddressLine1: visit.serviceAddressLine1,
+    serviceAddressLine2: visit.serviceAddressLine2,
+    serviceCity: visit.serviceCity,
+    serviceState: visit.serviceState,
+    serviceZip: visit.serviceZip,
+  });
 
   // Once a request has been confirmed (by this action or otherwise), it's
   // no longer schedulable from this page — the scheduling form's own
@@ -64,6 +84,9 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
         })
       : null;
 
+  // Resolve cleaning type label for display
+  const cleaningTypeLabel = bookingSummary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType);
+
   return (
     <div className="max-w-3xl">
       <div className="flex flex-wrap items-center gap-3">
@@ -71,7 +94,7 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
         <CardOnFileBadge cardOnFile={await customerHasCardOnFile(visit.customerId)} />
       </div>
       <p className="mt-1 text-sm text-muted">
-        {formatCadenceLabel(visit.cleaningType)}
+        {cleaningTypeLabel}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
       </p>
 
@@ -86,6 +109,13 @@ export default async function AdminRequestDetailPage({ params, searchParams }: R
             .filter(Boolean)
             .join(", ")}
         </p>
+      )}
+
+      {/* Booking Summary */}
+      {bookingSummary && (
+        <div className="mt-6">
+          <BookingSummary data={bookingSummary} showQuoteLink={true} showContact={true} />
+        </div>
       )}
 
       <div className="mt-6 rounded-2xl border border-border bg-surface p-5">

@@ -3,6 +3,11 @@ import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import type { BookingEmailDetails } from "./booking-email-details";
 import { extrasLinesFromSnapshot, formatExtraLines } from "@/lib/quote/extras-lines";
+import {
+  formatAdminCompleteMoveLevelLine,
+  formatCleaningServiceLabel,
+  moveLevelFromSnapshot,
+} from "@/lib/quote/move-service-label";
 
 /** Legacy fallback for booking_orders rows created before the specific start-time picker (requestedTimeWindow) — see format-start-time.ts. */
 const TIME_WINDOW_LABELS: Record<string, string> = { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
@@ -24,8 +29,17 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     formatRequestedStartTime(bookingOrder.requestedStartTime) ??
     (bookingOrder.requestedTimeWindow ? TIME_WINDOW_LABELS[bookingOrder.requestedTimeWindow] : "Not provided");
 
-  // Final booked selection, itemized from the booking's own saved snapshot:
-  // classic add-ons, Game/Media Room, sofa/windows, outdoor extras.
+  // Final booked selection, itemized from the booking's own saved snapshot.
+  // Complete move level is a service level — not listed under extras.
+  const moveLevel = moveLevelFromSnapshot(bookingOrder.pricingSnapshot);
+  const isAgreedQuote =
+    bookingOrder.pricingSnapshot != null &&
+    (bookingOrder.pricingSnapshot as Record<string, unknown>).agreedQuote != null;
+  const cleaningLabel = formatCleaningServiceLabel({
+    cleaningType: bookingOrder.cleaningType,
+    moveDirection: moveLevel.moveDirection,
+    movePackageLevel: moveLevel.movePackageLevel,
+  });
   const extrasLines = formatExtraLines(extrasLinesFromSnapshot(bookingOrder.pricingSnapshot));
 
   const textLines = [
@@ -40,12 +54,21 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     `Email: ${customerEmail ?? "Not provided"}`,
     "",
     "--- Booking ---",
-    `Cleaning type: ${bookingOrder.cleaningType}`,
+    `Cleaning type: ${cleaningLabel}`,
     `Frequency: ${getFrequencyLabel(bookingOrder.frequency)}`,
     `Service address: ${addressLine}`,
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: $${bookingOrder.calculatedTotal.toFixed(2)}`,
+    ...(moveLevel.movePackageLevel === "complete"
+      ? [
+          formatAdminCompleteMoveLevelLine({
+            moveDirection: moveLevel.moveDirection,
+            upgradeAmount: moveLevel.moveCompleteUpgrade,
+            includedInAgreedPrice: isAgreedQuote,
+          }),
+        ]
+      : []),
     "",
     "--- Optional extras (as booked) ---",
     ...extrasLines,
@@ -70,12 +93,23 @@ export function buildNormalBookingAdminEmail(details: BookingEmailDetails) {
     "</ul>",
     "<h3>Booking</h3>",
     "<ul>",
-    `<li><strong>Cleaning type:</strong> ${escapeHtml(bookingOrder.cleaningType)}</li>`,
+    `<li><strong>Cleaning type:</strong> ${escapeHtml(cleaningLabel)}</li>`,
     `<li><strong>Frequency:</strong> ${escapeHtml(getFrequencyLabel(bookingOrder.frequency))}</li>`,
     `<li><strong>Service address:</strong> ${escapeHtml(addressLine)}</li>`,
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> $${bookingOrder.calculatedTotal.toFixed(2)}</li>`,
+    ...(moveLevel.movePackageLevel === "complete"
+      ? [
+          `<li><strong>${escapeHtml(
+            formatAdminCompleteMoveLevelLine({
+              moveDirection: moveLevel.moveDirection,
+              upgradeAmount: moveLevel.moveCompleteUpgrade,
+              includedInAgreedPrice: isAgreedQuote,
+            })
+          )}</strong></li>`,
+        ]
+      : []),
     "</ul>",
     "<h3>Optional extras (as booked)</h3>",
     `<ul>${extrasLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,

@@ -5,7 +5,15 @@ import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import { isPayAfterServiceBooking } from "../cancellation-policy";
 import type { BookingEmailDetails } from "./booking-email-details";
-import { extrasLinesFromSnapshot, formatExtraLines } from "@/lib/quote/extras-lines";
+import {
+  extrasLinesFromSnapshot,
+  formatCustomerIncludedLines,
+  formatCustomerSeparateQuoteLines,
+  partitionCustomerExtraLines,
+} from "@/lib/quote/extras-lines";
+import { formatCleaningServiceLabel, moveLevelFromSnapshot } from "@/lib/quote/move-service-label";
+
+const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
 
 function formatMoney(amount: number): string {
   return `$${amount.toFixed(2)}`;
@@ -55,22 +63,72 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
 
   const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
-  // Final booked selection, itemized from the booking's own saved snapshot.
-  const extrasLines = formatExtraLines(extrasLinesFromSnapshot(bookingOrder.pricingSnapshot));
+  const moveLevel = moveLevelFromSnapshot(bookingOrder.pricingSnapshot);
+  const cleaningLabel = `${getFrequencyLabel(bookingOrder.frequency)} ${formatCleaningServiceLabel({
+    cleaningType: bookingOrder.cleaningType,
+    moveDirection: moveLevel.moveDirection,
+    movePackageLevel: moveLevel.movePackageLevel,
+  })}`;
+  // Final booked selection from the booking's saved snapshot.
+  // Priced extras already inside calculatedTotal → "Included in your price".
+  // Complete move level is on the Cleaning service line — not an extra.
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(
+    extrasLinesFromSnapshot(bookingOrder.pricingSnapshot)
+  );
+  const includedLines = formatCustomerIncludedLines(includedInPrice);
+  const separateLines = formatCustomerSeparateQuoteLines(separateQuote);
+
+  const extrasTextBlocks: string[] = [];
+  if (includedLines.length > 0) {
+    extrasTextBlocks.push(
+      "Included in your price:",
+      ...includedLines.map((line) => `- ${line}`),
+      "",
+      INCLUDED_IN_TOTAL_NOTE,
+      ""
+    );
+  }
+  if (separateLines.length > 0) {
+    extrasTextBlocks.push(
+      "Additional services requiring a separate quote:",
+      ...separateLines.map((line) => `- ${line}`),
+      ""
+    );
+  } else if (includedLines.length === 0) {
+    extrasTextBlocks.push("Optional extras:", "- None", "");
+  }
+
+  const extrasHtmlBlocks: string[] = [];
+  if (includedLines.length > 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Included in your price:</strong></p>",
+      `<ul>${includedLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+      `<p>${escapeHtml(INCLUDED_IN_TOTAL_NOTE)}</p>`
+    );
+  }
+  if (separateLines.length > 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Additional services requiring a separate quote:</strong></p>",
+      `<ul>${separateLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+    );
+  } else if (includedLines.length === 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Optional extras:</strong></p>",
+      "<ul><li>None</li></ul>"
+    );
+  }
 
   const textLines = [
     `Hi ${customerName},`,
     "",
     "Thanks for booking with CleanPerfecto! Here's what we have on file:",
     "",
-    `Cleaning: ${getFrequencyLabel(bookingOrder.frequency)} ${bookingOrder.cleaningType} cleaning`,
+    `Cleaning: ${cleaningLabel}`,
     `Requested date: ${bookingOrder.requestedDate ?? "Not provided"}`,
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: ${formatMoney(bookingOrder.calculatedTotal)}`,
     "",
-    "Optional extras:",
-    ...extrasLines.map((line) => `- ${line}`),
-    "",
+    ...extrasTextBlocks,
     ...offer.text,
     ...(payAfterService
       ? [
@@ -87,13 +145,12 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `<p>Hi ${escapeHtml(customerName)},</p>`,
     "<p>Thanks for booking with CleanPerfecto! Here's what we have on file:</p>",
     "<ul>",
-    `<li><strong>Cleaning:</strong> ${escapeHtml(getFrequencyLabel(bookingOrder.frequency))} ${escapeHtml(bookingOrder.cleaningType)} cleaning</li>`,
+    `<li><strong>Cleaning:</strong> ${escapeHtml(cleaningLabel)}</li>`,
     `<li><strong>Requested date:</strong> ${escapeHtml(bookingOrder.requestedDate ?? "Not provided")}</li>`,
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> ${escapeHtml(formatMoney(bookingOrder.calculatedTotal))}</li>`,
     "</ul>",
-    "<p><strong>Optional extras:</strong></p>",
-    `<ul>${extrasLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+    ...extrasHtmlBlocks,
     ...offer.html,
     ...(payAfterService
       ? [

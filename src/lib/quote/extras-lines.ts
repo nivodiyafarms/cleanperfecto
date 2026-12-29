@@ -56,16 +56,9 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
   const lines: ExtraLine[] = [];
   const isPackage = result.discountProgram === "prepaid_package";
 
-  if (input.cleaningType === "move" && (input.movePackageLevel ?? result.movePackageLevel) === "complete") {
-    lines.push({
-      kind: "move_package",
-      label: "Complete Move-In/Move-Out package",
-      quantityLabel: null,
-      amount: typeof result.moveCompleteUpgrade === "number" ? result.moveCompleteUpgrade : null,
-      startingAt: false,
-      customQuote: result.moveCompleteUpgradeConfigured === false,
-    });
-  }
+  // Complete move package level is a SERVICE LEVEL, not an add-on — see
+  // formatCleaningServiceLabel / formatAdminCompleteMoveLevelLine. Do not emit
+  // move_package or includedByCompletePackage lines here.
 
   const priced = isPackage ? result.packagePricedAddOns ?? [] : result.pricedAddOns ?? [];
   const pricedIds = new Set<string>();
@@ -93,14 +86,14 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
     });
   }
   // Fallback for very old snapshots that stored the ids on the input but no
-  // priced breakdown on the result.
+  // priced breakdown on the result. Skip Complete-folded interior add-ons —
+  // those belong to the Complete service level, not the extras list.
+  const foldedByComplete = new Set((result.includedByCompletePackage ?? []).map((entry) => entry.id));
   if (!isPackage && priced.length === 0 && manual.length === 0) {
     for (const id of input.addOnIds ?? []) {
+      if (foldedByComplete.has(id)) continue;
       lines.push({ kind: "add_on", label: addOnLabel(id), quantityLabel: null, amount: null, startingAt: false, customQuote: false });
     }
-  }
-  for (const entry of result.includedByCompletePackage ?? []) {
-    lines.push({ kind: "included", label: `${entry.label} (included in Complete package)`, quantityLabel: null, amount: 0, startingAt: false, customQuote: false });
   }
 
   const specialRooms = result.specialRoomCharges ?? [];
@@ -135,7 +128,11 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
   return lines;
 }
 
-/** "Inside Oven — $30.00", "Sofa Cleaning — 3 seats — $57.00", "Large Patio — custom quote". */
+/**
+ * Admin / internal formatting — always shows amounts including the Complete
+ * Move package upgrade ($65). Used by admin quote pages, admin emails, and
+ * extras-signature comparisons.
+ */
 export function formatExtraLine(line: ExtraLine): string {
   const parts = [line.label];
   if (line.quantityLabel) parts.push(line.quantityLabel);
@@ -146,6 +143,90 @@ export function formatExtraLine(line: ExtraLine): string {
 
 export function formatExtraLines(lines: ExtraLine[]): string[] {
   return lines.length > 0 ? lines.map(formatExtraLine) : ["None"];
+}
+
+/**
+ * Customer-facing: extras whose price is already inside the displayed total
+ * (calculatedTotal / range.upper). Custom-quote / manual items are not.
+ */
+export function isCustomerIncludedInPriceExtra(line: ExtraLine): boolean {
+  return !line.customQuote;
+}
+
+/** Complete Move package upgrade amount stays hidden from customers. */
+export function hidesCustomerAmount(line: ExtraLine): boolean {
+  return line.kind === "move_package" || line.kind === "included";
+}
+
+/** Split customer extras into included-in-price vs separate custom-quote items. */
+export function partitionCustomerExtraLines(lines: ExtraLine[]): {
+  includedInPrice: ExtraLine[];
+  separateQuote: ExtraLine[];
+} {
+  const includedInPrice: ExtraLine[] = [];
+  const separateQuote: ExtraLine[] = [];
+  for (const line of lines) {
+    if (isCustomerIncludedInPriceExtra(line)) includedInPrice.push(line);
+    else separateQuote.push(line);
+  }
+  return { includedInPrice, separateQuote };
+}
+
+/**
+ * Customer-facing included line:
+ * - Complete Move package / folded-in items: label only (no $)
+ * - Priced add-ons: "Sofa Cleaning — 3 seats ($57.00)" / "Inside Oven ($30.00)"
+ */
+export function formatCustomerIncludedLine(line: ExtraLine): string {
+  if (hidesCustomerAmount(line)) return line.label;
+  const parts = [line.label];
+  if (line.quantityLabel) parts.push(line.quantityLabel);
+  let text = parts.join(" — ");
+  if (line.amount !== null) {
+    const amountText = `${line.startingAt ? "from " : ""}${money(line.amount)}`;
+    text = `${text} (${amountText})`;
+  }
+  return text;
+}
+
+export function formatCustomerIncludedLines(lines: ExtraLine[]): string[] {
+  return lines.map(formatCustomerIncludedLine);
+}
+
+/** Customer-facing custom-quote / unpriced line (no invented amount). */
+export function formatCustomerSeparateQuoteLine(line: ExtraLine): string {
+  const parts = [line.label];
+  if (line.quantityLabel) parts.push(line.quantityLabel);
+  parts.push("custom quote");
+  return parts.join(" — ");
+}
+
+export function formatCustomerSeparateQuoteLines(lines: ExtraLine[]): string[] {
+  return lines.map(formatCustomerSeparateQuoteLine);
+}
+
+/** @deprecated Use partitionCustomerExtraLines — kept for call-site migration. */
+export function partitionExtraLines(lines: ExtraLine[]): {
+  includedInPrice: ExtraLine[];
+  optional: ExtraLine[];
+} {
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(lines);
+  return { includedInPrice, optional: separateQuote };
+}
+
+/** @deprecated Use formatCustomerIncludedLine */
+export function formatIncludedInPriceLine(line: ExtraLine): string {
+  return formatCustomerIncludedLine(line);
+}
+
+/** @deprecated Use formatCustomerIncludedLines */
+export function formatIncludedInPriceLines(lines: ExtraLine[]): string[] {
+  return formatCustomerIncludedLines(lines);
+}
+
+/** @deprecated Use isCustomerIncludedInPriceExtra / hidesCustomerAmount */
+export function isIncludedInPriceExtra(line: ExtraLine): boolean {
+  return line.kind === "included" || (line.kind === "move_package" && !line.customQuote);
 }
 
 export function movePackageLevelOf(snapshot: PricingSnapshotLike | null | undefined): MovePackageLevel | null {

@@ -72,6 +72,7 @@ describe("layout-note prompt UI", () => {
       manualReviewRequired: true as const,
       reasonCode: "custom_quote_required" as const,
       customerMessage: "We'll follow up with a custom quote.",
+      movePackageLevel: null,
     };
     const ask = renderToStaticMarkup(
       createElement(EstimateResult, {
@@ -152,6 +153,7 @@ describe("trigger-specific layout-note prompts", () => {
       manualReviewRequired: true as const,
       reasonCode: "custom_quote_required" as const,
       customerMessage: "We'll follow up with a custom quote.",
+      movePackageLevel: null,
     };
     const html = renderToStaticMarkup(
       createElement(EstimateResult, {

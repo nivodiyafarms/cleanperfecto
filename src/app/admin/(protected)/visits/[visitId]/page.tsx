@@ -6,6 +6,11 @@ import { CANCELLATION_POLICY_TIERS } from "@/lib/booking/cancellation-policy";
 import { listCleaners } from "@/lib/admin/queries/cleaners";
 import { findServiceVisitDetail, listServiceFeeAssessments, listServiceVisitEvents } from "@/lib/admin/queries/service-visits";
 import { resolveDurationInputForVisit } from "@/lib/admin/queries/visit-scope";
+import {
+  resolveBookingSummaryForVisit,
+  resolveFinalScopeBaselineDisplay,
+  getCleaningTypeLabel,
+} from "@/lib/admin/queries/booking-summary";
 import { cancelVisitAction, completeVisitAction, markWorkFinishedAction, reassignCleanersAction, rescheduleVisitAction, waiveFeeAction } from "@/lib/admin/actions/schedule-actions";
 import { confirmVisitPricingAction, editRecurringCadenceAction, editRecurringVisitDateAction } from "@/lib/admin/actions/recurring-actions";
 import {
@@ -22,7 +27,7 @@ import { retryNotificationAction } from "@/lib/admin/actions/notification-action
 import { resendConsentRequestAction, retrySignedConsentDocumentAction, setReviewRequestSuppressedAction } from "@/lib/admin/actions/consent-actions";
 import { collectServiceFeeAction, recordExternalPaymentAction, refundPaymentAction, retryTaxReversalAction, retryTaxSyncAction } from "@/lib/admin/actions/payment-actions";
 import { buildBookingAuthorizationEvidence } from "@/lib/admin/booking-authorization-evidence";
-import { formatCadenceLabel, formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admin/format";
+import { formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admin/format";
 import { hasCapability } from "@/lib/admin/rbac/capabilities";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { computeVisitProgressStatus, formatVisitProgressStatusLabel } from "@/lib/admin/visit-progress-status";
@@ -41,6 +46,7 @@ import { resolveDisplayedQuantifiedQuantity } from "@/lib/scheduling/visit-quant
 import { createSupabaseConsentRepository } from "@/lib/consent/consent-repository";
 import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
 import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
+import { BookingSummary } from "@/components/admin/BookingSummary";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
 const QUANTIFIED_ADD_ONS = Object.values(QUANTIFIED_ADD_ON_CATALOG);
@@ -132,8 +138,39 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   // CANCELLATION_POLICY_TIERS/SAVED_PAYMENT_AUTHORIZATION_COPY constants),
   // so a historical booking keeps showing exactly what it accepted at
   // booking time. See buildBookingAuthorizationEvidence's own doc comment.
-  const bookingOrder = visit.bookingOrderId ? await createSupabaseBookingRepository().findBookingOrderById(visit.bookingOrderId) : null;
+  const bookingRepo = createSupabaseBookingRepository();
+  const bookingOrder = visit.bookingOrderId ? await bookingRepo.findBookingOrderById(visit.bookingOrderId) : null;
   const bookingAuthorization = buildBookingAuthorizationEvidence(bookingOrder);
+
+  // Resolve booking summary data for the BookingSummary component
+  // Uses single named input object for clarity
+  const bookingSummary = await resolveBookingSummaryForVisit({
+    visitId,
+    customerId: visit.customerId,
+    bookingOrderId: visit.bookingOrderId,
+    quoteRequestId: visit.quoteRequestId,
+    visitNumber: visit.visitNumber,
+    prepaidPackageId: visit.prepaidPackageId,
+    recurringScheduleId: visit.recurringScheduleId,
+    cleaningType: visit.cleaningType,
+    frequency: visit.frequency,
+    serviceAddressLine1: visit.serviceAddressLine1,
+    serviceAddressLine2: visit.serviceAddressLine2,
+    serviceCity: visit.serviceCity,
+    serviceState: visit.serviceState,
+    serviceZip: visit.serviceZip,
+  });
+
+  // The baseline total for one-time/agreed-quote visits when no service_visit_pricing exists yet.
+  // PR #36 scope: ONLY use bookingSummary.bookedTotal (already null for prepaid/recurring).
+  // Do NOT fall back to bookingOrder.calculatedTotal — that would bypass the prepaid/recurring exclusion.
+  const bookingBaselineTotal = bookingSummary?.bookedTotal ?? null;
+  const finalScopeBaseline = resolveFinalScopeBaselineDisplay({
+    bookedTotal: bookingBaselineTotal,
+    hasVisitPricing: visitPricing != null,
+    isPrepaidPackage: bookingSummary?.isPrepaidPackage ?? false,
+    isRecurring: bookingSummary?.isRecurring ?? false,
+  });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
 
@@ -208,7 +245,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           ? `${formatInstant(visit.confirmedStartAt)} – ${localTimeOf(visit.confirmedEndAt)}`
           : formatInstant(visit.requestedStartAt)}
         {" · "}
-        {formatCadenceLabel(visit.cleaningType)}
+        {bookingSummary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType)}
         {visit.visitNumber ? ` · Package visit ${visit.visitNumber}` : ""}
       </p>
       {(visit.serviceAddressLine1 || visit.serviceCity) && (
@@ -221,6 +258,14 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       {visit.assignedCleaners.length > 0 && (
         <p className="text-sm text-muted">Assigned: {visit.assignedCleaners.map((c) => c.cleanerName).join(", ")}</p>
       )}
+
+      {/* Booking Summary - shows full quote/booking details */}
+      {bookingSummary && (
+        <div className="mt-6">
+          <BookingSummary data={bookingSummary} showQuoteLink={true} showContact={true} />
+        </div>
+      )}
+
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-surface p-5">
@@ -407,11 +452,53 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5 space-y-4">
           <h2 className="text-sm font-semibold text-foreground">Final Scope &amp; Finalize &amp; Send</h2>
 
+          {/* Final Scope pricing - preserves production behavior */}
           <dl className="space-y-1 text-sm text-foreground">
-            <div>Originally approved: {visitPricing?.previouslyApprovedAmount !== null && visitPricing?.previouslyApprovedAmount !== undefined ? formatMoney(visitPricing.previouslyApprovedAmount) : "Not yet approved"}</div>
-            {visitPricing && visitPricing.customChargeAmount > 0 && <div className="text-muted">Custom charges: +{formatMoney(visitPricing.customChargeAmount)}</div>}
-            {visitPricing && visitPricing.customDiscountAmount > 0 && <div className="text-muted">Custom discount/credit: -{formatMoney(visitPricing.customDiscountAmount)}</div>}
-            <div>Final (current estimate): {visitPricing ? formatMoney(visitPricing.totalAmount) : "No estimate yet"}</div>
+            {/* For one-time/agreed-quote visits with no pricing row yet, show the booked baseline */}
+            {finalScopeBaseline.kind === "one_time_baseline" && (
+              <>
+                <div>Booked total: {formatMoney(finalScopeBaseline.bookedTotal)}</div>
+                <div className="text-muted">Additional charges: {formatMoney(finalScopeBaseline.additionalCharges)}</div>
+                <div className="text-muted">Adjustments: {formatMoney(finalScopeBaseline.adjustments)}</div>
+                <div className="font-medium">Total to send: {formatMoney(finalScopeBaseline.totalToSend)}</div>
+              </>
+            )}
+
+            {/* Production behavior: show visit pricing when available */}
+            {visitPricing && (
+              <>
+                <div>Originally approved: {visitPricing.previouslyApprovedAmount != null ? formatMoney(visitPricing.previouslyApprovedAmount) : "Not yet approved"}</div>
+                {visitPricing.customChargeAmount > 0 && <div className="text-muted">Custom charges: +{formatMoney(visitPricing.customChargeAmount)}</div>}
+                {visitPricing.customDiscountAmount > 0 && <div className="text-muted">Custom discount/credit: -{formatMoney(visitPricing.customDiscountAmount)}</div>}
+                <div>Final (current estimate): {formatMoney(visitPricing.totalAmount)}</div>
+              </>
+            )}
+
+            {/* Fallback when no pricing and no verified one-time booked total (preserves production "No estimate yet") */}
+            {!visitPricing && finalScopeBaseline.kind === "no_estimate" && (
+              <div>Final (current estimate): No estimate yet</div>
+            )}
+
+          </dl>
+
+          {/* Complete is the move service LEVEL — shown on BookingSummary, not as an add-on */}
+          {bookingSummary?.movePackageLevel === "complete" && (
+            <p className="text-xs text-muted">
+              Complete move level selected (includes refrigerator, oven, and inside cabinets / kitchen appliances).
+            </p>
+          )}
+
+          {/* Original approved amount - only show if different from current */}
+          {visitPricing?.previouslyApprovedAmount !== null &&
+            visitPricing?.previouslyApprovedAmount !== undefined &&
+            visitPricing.previouslyApprovedAmount !== visitPricing.totalAmount && (
+            <p className="text-xs text-muted">
+              Previously approved: {formatMoney(visitPricing.previouslyApprovedAmount)}
+            </p>
+          )}
+
+          {/* Customer approval and Final Total status - appears exactly once */}
+          <div className="flex items-center gap-4 text-sm">
             <div>
               Customer approval required:{" "}
               <span className={visitPricing?.requiresCustomerApproval ? "font-semibold text-amber-700" : "font-semibold text-emerald-700"}>
@@ -419,7 +506,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               </span>
             </div>
             <div className="text-xs text-muted">Final Total sent: {finalTotalAlreadySent ? "Yes" : "Not yet"}</div>
-          </dl>
+          </div>
 
           {isRevisionInProgress && (
             <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">

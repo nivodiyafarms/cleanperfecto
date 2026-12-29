@@ -1,5 +1,12 @@
-import type { CalculationInput, CalculationResult, QuantifiedAddOnResult } from "@/lib/pricing/types";
+import type {
+  CalculationInput,
+  CalculationResult,
+  MoveDirection,
+  MovePackageLevel,
+  QuantifiedAddOnResult,
+} from "@/lib/pricing/types";
 import { extrasLinesFromSnapshot, type ExtraLine } from "@/lib/quote/extras-lines";
+import { moveLevelFromSnapshot } from "@/lib/quote/move-service-label";
 import type { SubmitInstantQuoteResult } from "../submit-instant-quote";
 import type { InstantQuoteManualReviewReasonCode, InstantQuoteRawInput } from "../types";
 
@@ -39,6 +46,10 @@ export interface InstantQuoteEmailDetails {
   quantifiedAddOns: QuantifiedAddOnResult[];
   /** Every selected optional extra, itemized from the saved pricing snapshot (server-priced). */
   extras?: ExtraLine[];
+  /** Move service level (Basic/Complete) — not an add-on. */
+  movePackageLevel: MovePackageLevel | null;
+  moveDirection: MoveDirection | null;
+  moveCompleteUpgrade: number | null;
 
   preferredDate: string | null;
   message: string | null;
@@ -70,6 +81,7 @@ export function buildInstantQuoteEmailDetails(
   result: Extract<SubmitInstantQuoteResult, { ok: true }>,
   snapshot?: InstantQuoteEmailSnapshot | null
 ): InstantQuoteEmailDetails {
+  const moveLevel = moveLevelFromSnapshot(snapshot ?? result.pricingSnapshot ?? null);
   return {
     quoteId: result.quoteId,
 
@@ -94,6 +106,9 @@ export function buildInstantQuoteEmailDetails(
     extras: snapshot
       ? extrasLinesFromSnapshot(snapshot)
       : undefined,
+    movePackageLevel: moveLevel.movePackageLevel ?? result.movePackageLevel,
+    moveDirection: moveLevel.moveDirection ?? rawInput.moveDirection ?? null,
+    moveCompleteUpgrade: moveLevel.moveCompleteUpgrade,
 
     preferredDate: rawInput.preferredDate?.trim() || null,
     message: rawInput.message?.trim() || null,
