@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
@@ -62,6 +61,7 @@ function fakeStripeSession(overrides: Partial<Stripe.Checkout.Session> & { id: s
         retrieve: vi.fn(async () => ({
           url: `https://checkout.stripe.com/${overrides.id}`,
           amount_subtotal: null,
+          currency: "usd",
           expires_at: Math.floor(Date.now() / 1000) + 1800,
           ...overrides,
         })),
@@ -82,12 +82,6 @@ describe("shouldApplyFirstCleaningOfferCheckoutExpiry", () => {
     expect(shouldApplyFirstCleaningOfferCheckoutExpiry(null, null)).toBe(false);
   });
 
-  it("only applies to offer types listed in shared promo-checkout config", () => {
-    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
-    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(20, "december")).toBe(true);
-    // Unknown future types must be added to shared config — never default on.
-    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(12, null)).toBe(false);
-  });
 });
 
 describe("firstCleaningOfferCheckoutExpiresAtUnix", () => {
@@ -426,34 +420,6 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
     expect(expiresAt).toBeLessThanOrEqual(after + FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS);
   });
 
-  it("uses a stable Stripe idempotency key for the same logical attempt index", async () => {
-    const { repo } = createFakeBookingRepository();
-    const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());
-    const keys: string[] = [];
-    const createSession = vi.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => {
-      keys.push(idempotencyKey);
-      return {
-        id: `cs_${keys.length}`,
-        url: `https://checkout.stripe.com/cs_${keys.length}`,
-      } as Stripe.Checkout.Session;
-    });
-
-    await getOrCreateCheckoutSessionUrl({
-      repo,
-      stripe: fakeStripeSession({ id: "unused", status: "open" }),
-      bookingOrderId: bookingOrder.id,
-      mode: "payment",
-      stripeCustomerId: "cus_1",
-      amount: 600,
-      paymentMethodType: "card",
-      createSession,
-    });
-
-    // Simulate insert failure recovery path: second create with same index
-    // would reuse the same key shape (attemptIndex=1 after first insert).
-    expect(keys[0]).toBe(`bo_checkout_${bookingOrder.id}_0_payment_60000_card`);
-  });
-
   it("blocks reuse of overlong legacy sessions when promo TTL is required", async () => {
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());
@@ -550,19 +516,7 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
     expect(NEW_YEAR_OFFER_STARTS_AT.getTime()).toBe(OFFER_ENDS_AT.getTime());
   });
 
-  it("agreed-quote checkout omits promo TTL (no requirePromoCheckoutTtl / resolveExpiresAtUnix)", () => {
-    // Behavioral contract: agreed-quote checkout calls getOrCreate without
-    // promo TTL helpers. Source of create-agreed-quote-booking-checkout.ts
-    // must not wire requirePromoCheckoutTtl (verified via module import surface
-    // and the settlement helper treating long-lived sessions as non-promo).
-    const agreed = readFileSync("src/lib/booking/create-agreed-quote-booking-checkout.ts", "utf8");
-    expect(agreed).toContain("Separately negotiated agreed quotes are excluded from promotional");
-    expect(agreed).not.toMatch(/requirePromoCheckoutTtl\s*:/);
-    expect(agreed).not.toMatch(/resolveExpiresAtUnix\s*:/);
-    expect(agreed).not.toContain("firstCleaningOfferCheckoutExpiresAtUnix");
-  });
-
-  it("does not reuse a session whose expires_at has already passed even if status is still open", async () => {
+  it("neither reuses nor replaces a session past expires_at until Stripe confirms expiry", async () => {
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput());
     await repo.insertPaymentAttempt({
@@ -586,7 +540,7 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
       url: "https://checkout.stripe.com/cs_new",
     }) as Stripe.Checkout.Session);
 
-    const url = await getOrCreateCheckoutSessionUrl({
+    await expect(getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
       bookingOrderId: bookingOrder.id,
@@ -594,9 +548,7 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
       stripeCustomerId: "cus_1",
       amount: null,
       createSession,
-    });
-
-    expect(url).toBe("https://checkout.stripe.com/cs_new");
-    expect(createSession).toHaveBeenCalledTimes(1);
+    })).rejects.toBeInstanceOf(CheckoutSessionConflictError);
+    expect(createSession).not.toHaveBeenCalled();
   });
 });

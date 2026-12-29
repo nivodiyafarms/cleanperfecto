@@ -50,7 +50,7 @@ function checkoutSessionEvent(
   type: "checkout.session.completed",
   session: Partial<Stripe.Checkout.Session> & { id: string }
 ): Stripe.Event {
-  return { id: `evt_${session.id}`, type, data: { object: session as Stripe.Checkout.Session } } as unknown as Stripe.Event;
+  return { id: `evt_${session.id}`, type, data: { object: { customer: "cus_1", ...session } as Stripe.Checkout.Session } } as unknown as Stripe.Event;
 }
 
 function fakeInvitationRepo(invitationId: string, bookingOrderId: string, options: { failOnce?: boolean } = {}) {

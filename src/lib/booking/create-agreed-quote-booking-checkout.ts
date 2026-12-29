@@ -15,6 +15,7 @@ import { CANCELLATION_POLICY_VERSION, PAY_AFTER_SERVICE_AUTHORIZATION_COPY, PREP
 import { fulfillNormalBooking } from "./fulfill-normal-booking";
 import { createSupabaseConsentRepository as createConsentRepoForFulfillment } from "@/lib/consent/consent-repository";
 import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
+import { CheckoutAlreadySettlingError, CheckoutSessionConflictError } from "./resolve-quote-offer-as-of";
 import { checkFirstCleaningEligibility } from "@/lib/instant-quote/first-cleaning-eligibility";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
 import { getQuoteForBooking } from "./get-quote-for-booking";
@@ -275,8 +276,7 @@ export async function createAgreedQuoteBookingCheckout(
       const chargedSubtotal = achIncentive ? achIncentive.achSubtotal : cardSubtotal;
       const productName = `${PREPAID_FREQUENCY_LABELS[calculationInput.frequency as PrepaidFrequency]} 6-Cleaning Prepaid Package`;
 
-      // Separately negotiated agreed quotes are excluded from promotional
-      // Checkout expiry — no requirePromoCheckoutTtl / resolveExpiresAtUnix.
+      // Negotiated agreed quotes are excluded from promotional expiry.
       sessionUrl = await getOrCreateCheckoutSessionUrl({
         repo: bookingRepo,
         stripe,
@@ -287,28 +287,10 @@ export async function createAgreedQuoteBookingCheckout(
         paymentMethodType: input.paymentMethod,
         packageSubtotalBeforeAchIncentive: achIncentive ? cardSubtotal : null,
         achSavingsAmount: achIncentive ? achIncentive.achSavingsAmount : null,
-        createSession: ({ idempotencyKey, expiresAtUnix }) =>
+        createSession: ({ idempotencyKey }) =>
           isAch
-            ? createPrepaidAchCheckoutSession(stripe, {
-                stripeCustomerId,
-                bookingOrderId: bookingOrder.id,
-                packageSubtotal: chargedSubtotal,
-                productName,
-                successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-                cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`,
-                idempotencyKey,
-                expiresAtUnix,
-              })
-            : createPrepaidCardCheckoutSession(stripe, {
-                stripeCustomerId,
-                bookingOrderId: bookingOrder.id,
-                packageSubtotal: chargedSubtotal,
-                productName,
-                successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-                cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`,
-                idempotencyKey,
-                expiresAtUnix,
-              }),
+            ? createPrepaidAchCheckoutSession(stripe, { stripeCustomerId, bookingOrderId: bookingOrder.id, packageSubtotal: chargedSubtotal, productName, successUrl: `${siteUrl}/booking/${bookingOrder.id}`, cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`, idempotencyKey })
+            : createPrepaidCardCheckoutSession(stripe, { stripeCustomerId, bookingOrderId: bookingOrder.id, packageSubtotal: chargedSubtotal, productName, successUrl: `${siteUrl}/booking/${bookingOrder.id}`, cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`, idempotencyKey }),
       });
 
       await bookingRepo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
@@ -320,21 +302,17 @@ export async function createAgreedQuoteBookingCheckout(
         mode: "setup",
         stripeCustomerId,
         amount: null,
-        createSession: ({ idempotencyKey, expiresAtUnix }) =>
-          createSetupCheckoutSession(stripe, {
-            stripeCustomerId,
-            bookingOrderId: bookingOrder.id,
-            successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-            cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`,
-            idempotencyKey,
-            expiresAtUnix,
-          }),
+        createSession: ({ idempotencyKey }) =>
+          createSetupCheckoutSession(stripe, { stripeCustomerId, bookingOrderId: bookingOrder.id, successUrl: `${siteUrl}/booking/${bookingOrder.id}`, cancelUrl: `${siteUrl}/my/agreed-quote/${input.invitationId}`, idempotencyKey }),
       });
 
       await bookingRepo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
     }
     }
   } catch (error) {
+    if (error instanceof CheckoutSessionConflictError || error instanceof CheckoutAlreadySettlingError) {
+      return { ok: false, stage: "failed", message: error.message };
+    }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };
     }

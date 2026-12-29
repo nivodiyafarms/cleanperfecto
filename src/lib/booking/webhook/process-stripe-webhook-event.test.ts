@@ -13,6 +13,8 @@ import type { NewBookingOrderRow } from "../types";
 import type { NewServiceVisitRow } from "@/lib/scheduling/domain-types";
 import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 
+const sessionsByIntent = new Map<string, Partial<Stripe.Checkout.Session>>();
+
 function fakeStripe(
   overrides: Partial<{
     setupIntentStatus: string;
@@ -32,7 +34,15 @@ function fakeStripe(
       })),
     },
     paymentIntents: {
-      retrieve: vi.fn(async () => ({ status: overrides.paymentIntentStatus ?? "succeeded" })),
+      retrieve: vi.fn(async (id: string) => {
+        const session = sessionsByIntent.get(id);
+        return {
+          status: overrides.paymentIntentStatus ?? "succeeded",
+          amount_received: session?.amount_total,
+          currency: session?.currency,
+          customer: session?.customer,
+        };
+      }),
     },
     paymentMethods: {
       retrieve: vi.fn(async () => ({
@@ -145,6 +155,9 @@ function checkoutSessionEvent(
   session: Partial<Stripe.Checkout.Session> & { id: string }
 ): Stripe.Event {
   const created = session.created ?? Math.floor(Date.now() / 1000) - 60;
+  if (typeof session.payment_intent === "string") {
+    sessionsByIntent.set(session.payment_intent, { currency: "usd", customer: "cus_1", amount_total: 60000, ...session });
+  }
   return {
     id: `evt_${session.id}`,
     type,
@@ -307,7 +320,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
     expect(pkg.totalAmountPaid).toBe(600);
   });
 
-  it("still activates with tax fields left null when the session carries no total_details/amount_total at all (legacy-shaped event)", async () => {
+  it("activates with tax left null when the session carries no total_details but its total matches", async () => {
     const { repo, state } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput("prepaid_package"));
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
@@ -321,9 +334,6 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
         mode: "payment",
         payment_status: "paid",
         payment_intent: "pi_tax_3",
-        // Explicitly omit amount_total / total_details (override helper defaults)
-        // while keeping amount_subtotal for fail-closed amount validation.
-        amount_total: null as unknown as number,
         total_details: null as unknown as Stripe.Checkout.Session.TotalDetails,
         metadata: { booking_order_id: bookingOrder.id },
       })
@@ -332,7 +342,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
     const pkg = state.prepaidPackagesByBookingOrderId.get(bookingOrder.id)!;
     expect(pkg.packageTotalPaid).toBe(600); // the one value never allowed to go missing
     expect(pkg.taxAmount).toBeNull();
-    expect(pkg.totalAmountPaid).toBeNull();
+    expect(pkg.totalAmountPaid).toBe(600);
     expect(pkg.stripeTaxTransactionId).toBeNull();
   });
 
@@ -667,6 +677,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     // December 20% locked snapshot — session was opened before the cutoff.
     const bookingOrder = await repo.insertBookingOrder({
       ...minimalBookingOrderInput("prepaid_package"),
+      prepaidPackageTotal: 606.06,
       pricingSnapshot: {
         input: {
           propertyKind: "home",
@@ -680,6 +691,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
           visitCount: 6,
           addOnIds: [],
           firstCleaningEligible: true,
+          lockedFirstCleaningOfferPercent: 20,
           asOf: new Date("2026-12-31T23:50:00-06:00"),
         } as never,
         result: {
@@ -729,6 +741,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
       pricingSnapshot: {
         input: {
           asOf: new Date("2027-01-15T12:00:00-06:00"),
+          lockedFirstCleaningOfferPercent: 15,
         } as never,
         result: {
           activeFirstCleaningOfferPercent: 15,
@@ -802,7 +815,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
     expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment");
     const attempt = await repo.findPaymentAttemptBySessionId("cs_amt_mismatch");
-    expect(attempt?.status).toBe("failed");
+    expect(attempt?.status).toBe("processing");
     expect(attempt?.stripePaymentIntentId).toBe("pi_amt_mismatch");
     expect(errorSpy.mock.calls.some((call) => String(call[0]).includes("authorized amount mismatch"))).toBe(true);
     errorSpy.mockRestore();
@@ -839,7 +852,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     );
 
     expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
-    expect((await repo.findPaymentAttemptBySessionId("cs_missing_amt"))?.status).toBe("failed");
+    expect((await repo.findPaymentAttemptBySessionId("cs_missing_amt"))?.status).toBe("processing");
     errorSpy.mockRestore();
   });
 
@@ -884,7 +897,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     const bookingOrder = await repo.insertBookingOrder({
       ...minimalBookingOrderInput("prepaid_package"),
       pricingSnapshot: {
-        input: { asOf: new Date("2026-12-31T23:50:00-06:00") } as never,
+        input: { asOf: new Date("2026-12-31T23:50:00-06:00"), lockedFirstCleaningOfferPercent: 20 } as never,
         result: {
           activeFirstCleaningOfferPercent: 20,
           discountProgram: "prepaid_package",
@@ -925,7 +938,7 @@ describe("processStripeWebhookEvent — first-cleaning offer checkout protection
     expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
     expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment");
     const attempt = await repo.findPaymentAttemptBySessionId("cs_oob");
-    expect(attempt?.status).toBe("failed");
+    expect(attempt?.status).toBe("processing");
     expect(attempt?.stripePaymentIntentId).toBe("pi_oob");
     errorSpy.mockRestore();
   });
@@ -938,7 +951,7 @@ describe("processStripeWebhookEvent — out-of-window setup completion", () => {
     const bookingOrder = await repo.insertBookingOrder({
       ...minimalBookingOrderInput("normal"),
       pricingSnapshot: {
-        input: { asOf: new Date("2026-12-31T23:50:00-06:00") } as never,
+        input: { asOf: new Date("2026-12-31T23:50:00-06:00"), lockedFirstCleaningOfferPercent: 20 } as never,
         result: {
           activeFirstCleaningOfferPercent: 20,
           calculatedAt: "2026-12-31T23:50:00.000-06:00",
@@ -972,7 +985,7 @@ describe("processStripeWebhookEvent — out-of-window setup completion", () => {
     );
 
     expect((await repo.findBookingOrderById(bookingOrder.id))?.status).toBe("awaiting_payment_method");
-    expect((await repo.findPaymentAttemptBySessionId("cs_setup_oob"))?.status).toBe("failed");
+    expect((await repo.findPaymentAttemptBySessionId("cs_setup_oob"))?.status).toBe("processing");
     expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
     errorSpy.mockRestore();
   });

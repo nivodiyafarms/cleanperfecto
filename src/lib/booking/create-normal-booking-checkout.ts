@@ -24,7 +24,7 @@ import {
   CheckoutExpiredRefreshError,
   CheckoutSessionConflictError,
   firstCleaningOfferCheckoutExpiresAtUnix,
-  resolveQuoteOfferAsOf,
+  checkoutOfferRefusalMessage,
   shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
@@ -302,8 +302,8 @@ export async function createNormalBookingCheckout(
       requirePromoCheckoutTtl,
       // Expires_at is computed inside getOrCreate immediately before Stripe
       // create (after eligibility recheck) — never from the earlier bookedAt.
-      resolveExpiresAtUnix: () =>
-        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(new Date()) : null,
+      resolveExpiresAtUnix: (now) =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(now) : null,
       createSession: ({ idempotencyKey, expiresAtUnix }) =>
         createSetupCheckoutSession(stripe, {
           stripeCustomerId,
@@ -315,14 +315,14 @@ export async function createNormalBookingCheckout(
         }),
       // Rechecked immediately before NEW session create; reuse of a still-
       // open pre-cutoff session is allowed until its original expires_at.
-      assertStillBookable: () => {
-        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+      assertStillBookable: (now) => {
+        const refusal = checkoutOfferRefusalMessage(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
           quoteCreatedAt: quote.createdAt,
-          bookingNow: new Date(),
+          bookingNow: now,
         });
-        if (!again.ok) {
-          throw new OfferRefreshRequiredError(again.message);
+        if (refusal) {
+          throw new OfferRefreshRequiredError(refusal);
         }
       },
     });

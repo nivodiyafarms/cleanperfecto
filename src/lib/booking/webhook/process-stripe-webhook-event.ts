@@ -12,8 +12,8 @@ import {
   validatePrepaidCheckoutSettlement,
   validateSetupCheckoutSettlement,
 } from "../checkout-settlement-validation";
-import { parseTrustedOfferInstant, resolveLockedOfferPercent } from "../resolve-quote-offer-as-of";
-import type { PrepaidFrequency } from "../types";
+import { resolveAuthorizedCheckoutOffer } from "../resolve-quote-offer-as-of";
+import type { PaymentAttemptRow, PaymentAttemptStatusPatch, PrepaidFrequency } from "../types";
 import { reconcileVisitPayment, reconcileVisitPaymentRefund } from "@/lib/payments/reconcile-visit-payment";
 import type { VisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { issueDocumentsForPackagePurchase } from "@/lib/invoicing/issue-documents-for-package-purchase";
@@ -30,6 +30,27 @@ function bookingOrderIdFromSession(session: Stripe.Checkout.Session): string | n
 function intentIdOf(value: string | { id: string } | null): string | null {
   if (!value) return null;
   return typeof value === "string" ? value : value.id;
+}
+
+/**
+ * Holds a mismatched settlement without fulfilling or refunding it. The
+ * attempt stays 'processing' with its intent id, so no second checkout can
+ * be opened and an agreed-quote invitation cannot be cancelled. The full
+ * Stripe payload remains in stripe_webhook_events. An already-completed
+ * attempt is never downgraded by a later redelivery.
+ */
+async function holdMismatchedSettlement(
+  repo: BookingRepository,
+  attempt: PaymentAttemptRow,
+  bookingOrderId: string,
+  reason: string,
+  evidence: Omit<PaymentAttemptStatusPatch, "status">
+): Promise<void> {
+  console.error(
+    `[booking] ${attempt.mode} settlement validation FAILED for booking_order ${bookingOrderId} (session ${attempt.stripeCheckoutSessionId}): ${reason} — held for review, not fulfilled`
+  );
+  if (attempt.status === "completed") return;
+  await repo.updatePaymentAttemptBySessionId(attempt.stripeCheckoutSessionId, { status: "processing", ...evidence });
 }
 
 /**
@@ -144,42 +165,19 @@ async function handleSetupSessionCompleted(
     );
   }
 
-  const snapshotInput = bookingOrder.pricingSnapshot?.input;
-  const snapshotResult = bookingOrder.pricingSnapshot?.result;
-  const trustedAsOf =
-    parseTrustedOfferInstant(snapshotInput?.asOf as unknown) ??
-    parseTrustedOfferInstant(snapshotResult?.calculatedAt) ??
-    new Date(session.created * 1000);
-  const locked = resolveLockedOfferPercent(trustedAsOf, snapshotResult);
-
+  const offer = resolveAuthorizedCheckoutOffer(bookingOrder.pricingSnapshot?.input);
   const validation = validateSetupCheckoutSettlement({
     bookingOrderId,
-    session: {
-      id: session.id,
-      metadata: session.metadata,
-      customer: session.customer as string | { id: string } | null,
-      created: session.created,
-      expires_at: session.expires_at ?? null,
-    },
-    paymentAttempt: {
-      bookingOrderId: paymentAttempt.bookingOrderId,
-      stripeCheckoutSessionId: paymentAttempt.stripeCheckoutSessionId,
-      stripeCustomerId: paymentAttempt.stripeCustomerId,
-    },
+    session,
+    paymentAttempt,
     setupIntentStatus: setupIntent.status,
-    lockedOfferPercent: locked.percent,
-    offerType: locked.offerType,
+    setupIntentCustomer: setupIntent.customer,
+    lockedOfferPercent: offer?.percent ?? null,
+    offerType: offer?.offerType ?? null,
   });
 
   if (!validation.ok) {
-    // Permanent identity/promo failures: preserve SetupIntent evidence, do
-    // not fulfill, do not throw (avoid infinite Stripe retries). Transient
-    // "not succeeded yet" is handled above with an early return.
-    console.error(
-      `[booking] setup settlement validation failed for booking_order ${bookingOrderId}: ${validation.reason} — not fulfilling; payment_attempt kept with setup_intent evidence`
-    );
-    await repo.updatePaymentAttemptBySessionId(session.id, {
-      status: "failed",
+    await holdMismatchedSettlement(repo, paymentAttempt, bookingOrderId, validation.reason, {
       stripeSetupIntentId: setupIntentId,
     });
     return;
@@ -228,8 +226,9 @@ async function finalizeVerifiedPayment(
 ): Promise<void> {
   const paymentIntentId = intentIdOf(session.payment_intent);
   let paymentMethod: Stripe.PaymentMethod | null = null;
+  let paymentIntent: Stripe.PaymentIntent | null = null;
   if (paymentIntentId) {
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["payment_method"] });
+    paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["payment_method"] });
     if (paymentIntent.status !== "succeeded") {
       return;
     }
@@ -246,67 +245,45 @@ async function finalizeVerifiedPayment(
     );
   }
 
+  const evidence = paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {};
   if (
     bookingOrder.bookingType !== "prepaid_package" ||
     bookingOrder.prepaidPackageTotal === null ||
     bookingOrder.effectivePricePerVisit === null ||
     !PREPAID_FREQUENCIES.has(bookingOrder.frequency as PrepaidFrequency)
   ) {
+    await holdMismatchedSettlement(repo, paymentAttempt, bookingOrderId, "booking order is not a valid prepaid package", evidence);
     return;
   }
 
-  const snapshotInput = bookingOrder.pricingSnapshot?.input;
-  const snapshotResult = bookingOrder.pricingSnapshot?.result;
-  const trustedAsOf =
-    parseTrustedOfferInstant(snapshotInput?.asOf as unknown) ??
-    parseTrustedOfferInstant(snapshotResult?.calculatedAt) ??
-    new Date(session.created * 1000);
-  const locked = resolveLockedOfferPercent(trustedAsOf, snapshotResult);
-
-  // Fail-closed: amount/currency/identity/promo-window validation. Promo
-  // window uses session.created (never webhook arrival), so delayed ACH is
-  // honored when the session was opened inside the authorized window.
-  // A $500 charge against a $600 authorization must NEVER activate a $600
-  // package. We do not auto-refund or discard payment evidence.
+  // A $500 charge against a $600 authorization must never activate a $600
+  // package. The offer window is checked against session.created.
+  const offer = resolveAuthorizedCheckoutOffer(bookingOrder.pricingSnapshot?.input);
   const validation = validatePrepaidCheckoutSettlement({
     bookingOrderId,
+    packageTotal: bookingOrder.prepaidPackageTotal,
     session: {
       id: session.id,
       metadata: session.metadata,
-      customer: session.customer as string | { id: string } | null,
+      customer: session.customer,
       currency: session.currency,
       amount_subtotal: session.amount_subtotal ?? null,
       amount_total: session.amount_total ?? null,
       total_details: session.total_details ?? null,
       created: session.created,
-      expires_at: session.expires_at ?? null,
-      payment_status: session.payment_status,
     },
-    paymentAttempt: {
-      bookingOrderId: paymentAttempt.bookingOrderId,
-      stripeCheckoutSessionId: paymentAttempt.stripeCheckoutSessionId,
-      stripeCustomerId: paymentAttempt.stripeCustomerId,
-      amount: paymentAttempt.amount,
-      currency: paymentAttempt.currency,
+    paymentAttempt,
+    paymentIntent: paymentIntent && {
+      amountReceived: paymentIntent.amount_received,
+      currency: paymentIntent.currency,
+      customer: paymentIntent.customer,
     },
-    lockedOfferPercent: locked.percent,
-    offerType: locked.offerType,
+    lockedOfferPercent: offer?.percent ?? null,
+    offerType: offer?.offerType ?? null,
   });
 
   if (!validation.ok) {
-    // Preserve PaymentIntent evidence on the attempt; leave booking in
-    // awaiting_payment. Mark attempt failed so ops can see it via existing
-    // payment_attempts + stripe_webhook_events ledgers. Do NOT activate.
-    // Permanent mismatches return without throwing so Stripe does not retry
-    // forever; there is no dedicated admin mismatch-review queue yet
-    // (reported separately — would need a migration/new workflow).
-    console.error(
-      `[booking] prepaid settlement validation FAILED for booking_order ${bookingOrderId}: ${validation.reason} — NOT activating package; payment evidence preserved on payment_attempt`
-    );
-    await repo.updatePaymentAttemptBySessionId(session.id, {
-      status: "failed",
-      ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
-    });
+    await holdMismatchedSettlement(repo, paymentAttempt, bookingOrderId, validation.reason, evidence);
     return;
   }
 
@@ -400,6 +377,9 @@ async function handlePaymentSessionCompleted(
   if (session.payment_status !== "paid") {
     // Delayed/async payment method still settling — do not activate yet.
     // checkout.session.async_payment_succeeded / _failed resolves this.
+    // Stripe may deliver this after the resolving event; never regress it.
+    const attempt = await repo.findPaymentAttemptBySessionId(session.id);
+    if (attempt && attempt.status !== "created") return;
     await repo.updatePaymentAttemptBySessionId(session.id, { status: "processing" });
     return;
   }

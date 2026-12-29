@@ -1,270 +1,190 @@
 import type { FirstCleaningOfferType } from "@/lib/offers/first-cleaning-offer";
-import { roundToCents } from "@/lib/pricing/money";
-import {
-  FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS,
-  sessionMatchesAuthorizedAmount,
-  shouldApplyFirstCleaningOfferCheckoutExpiry,
-  wasCheckoutSessionCreatedInsideOfferWindow,
-} from "./resolve-quote-offer-as-of";
+import { wasCheckoutSessionCreatedInsideOfferWindow } from "./resolve-quote-offer-as-of";
+import { toStripeCents } from "./stripe/money";
 
-/**
- * Promo-gated website checkouts set expires_at ≈ create + 31m. Separately
- * negotiated agreed quotes and non-promo paths keep Stripe's longer default
- * lifetime and must not be rejected by promotional-window checks.
- */
-export function sessionLooksLikePromoTimedCheckout(session: {
+export type SettlementValidationResult = { ok: true } | { ok: false; reason: string; permanent: boolean };
+
+type StripeRef = string | { id: string } | null | undefined;
+
+interface SessionIdentity {
+  id: string;
+  metadata: { booking_order_id?: string | null } | null;
+  customer: StripeRef;
   created: number;
-  expires_at?: number | null;
-}): boolean {
-  if (typeof session.expires_at !== "number") return false;
-  return session.expires_at - session.created <= FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS + 120;
 }
 
-export type SettlementValidationResult =
-  | { ok: true }
-  | { ok: false; reason: string; permanent: boolean };
-
-export interface PrepaidSettlementValidationInput {
+interface AttemptIdentity {
   bookingOrderId: string;
-  session: {
-    id: string;
-    metadata: { booking_order_id?: string | null } | null;
-    customer: string | { id: string } | null;
-    currency: string | null;
-    amount_subtotal: number | null;
-    amount_total: number | null;
-    total_details: { amount_tax?: number | null } | null;
-    created: number;
-    expires_at?: number | null;
-    payment_status: string | null;
-  };
-  paymentAttempt: {
-    bookingOrderId: string;
-    stripeCheckoutSessionId: string;
-    stripeCustomerId: string | null;
-    amount: number | null;
-    currency: string;
-  };
+  mode: string;
+  stripeCheckoutSessionId: string;
+  stripeCustomerId: string | null;
+}
+
+interface AuthorizedOffer {
   lockedOfferPercent: number | null;
   offerType: FirstCleaningOfferType | null;
   newYearEndsAt?: Date | null;
 }
 
-function customerIdOf(value: string | { id: string } | null): string | null {
+export interface PrepaidSettlementValidationInput extends AuthorizedOffer {
+  bookingOrderId: string;
+  /** Frozen pre-tax package total on the booking order. */
+  packageTotal: number;
+  session: SessionIdentity & {
+    currency: string | null | undefined;
+    amount_subtotal: number | null;
+    amount_total: number | null;
+    total_details: { amount_tax?: number | null; amount_discount?: number | null; amount_shipping?: number | null } | null;
+  };
+  paymentAttempt: AttemptIdentity & {
+    amount: number | null;
+    currency: string;
+    paymentMethodType?: string | null;
+    packageSubtotalBeforeAchIncentive?: number | null;
+    achSavingsAmount?: number | null;
+  };
+  /** The succeeded PaymentIntent behind the session. */
+  paymentIntent: { amountReceived?: number | null; currency?: string | null; customer?: StripeRef } | null;
+}
+
+export interface SetupSettlementValidationInput extends AuthorizedOffer {
+  bookingOrderId: string;
+  session: SessionIdentity;
+  paymentAttempt: AttemptIdentity;
+  setupIntentStatus: string;
+  setupIntentCustomer?: StripeRef;
+}
+
+function fail(reason: string): SettlementValidationResult {
+  return { ok: false, permanent: true, reason };
+}
+
+function idOf(value: StripeRef): string | null {
   if (!value) return null;
   return typeof value === "string" ? value : value.id;
 }
 
+function isCents(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isDollars(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function validateIdentity(
+  bookingOrderId: string,
+  mode: "setup" | "payment",
+  session: SessionIdentity,
+  attempt: AttemptIdentity,
+  intentCustomer: StripeRef
+): SettlementValidationResult {
+  if (session.metadata?.booking_order_id !== bookingOrderId) {
+    return fail(`session metadata booking_order_id mismatch (session=${session.metadata?.booking_order_id ?? "null"}, expected=${bookingOrderId})`);
+  }
+  if (attempt.bookingOrderId !== bookingOrderId) {
+    return fail(`payment_attempt booking_order_id mismatch (attempt=${attempt.bookingOrderId}, expected=${bookingOrderId})`);
+  }
+  if (attempt.stripeCheckoutSessionId !== session.id) {
+    return fail(`payment_attempt session id mismatch (attempt=${attempt.stripeCheckoutSessionId}, session=${session.id})`);
+  }
+  if (attempt.mode !== mode) {
+    return fail(`payment_attempt mode mismatch (attempt=${attempt.mode}, expected=${mode})`);
+  }
+  const sessionCustomer = idOf(session.customer);
+  if (!attempt.stripeCustomerId || sessionCustomer !== attempt.stripeCustomerId) {
+    return fail(`stripe customer mismatch (attempt=${attempt.stripeCustomerId ?? "null"}, session=${sessionCustomer ?? "null"})`);
+  }
+  const intentCustomerId = idOf(intentCustomer);
+  if (intentCustomerId && intentCustomerId !== attempt.stripeCustomerId) {
+    return fail(`stripe intent customer mismatch (attempt=${attempt.stripeCustomerId}, intent=${intentCustomerId})`);
+  }
+  return { ok: true };
+}
+
+/** Uses session.created only, so late webhooks and delayed ACH stay valid. */
+function validateOfferWindow(session: SessionIdentity, offer: AuthorizedOffer): SettlementValidationResult {
+  if (offer.lockedOfferPercent == null) return { ok: true };
+  const createdAt = new Date(typeof session.created === "number" ? session.created * 1000 : Number.NaN);
+  if (wasCheckoutSessionCreatedInsideOfferWindow(createdAt, offer.lockedOfferPercent, offer.offerType, { newYearEndsAt: offer.newYearEndsAt })) {
+    return { ok: true };
+  }
+  return fail(`session.created outside authorized first-cleaning offer window (created=${session.created}, lockedPercent=${offer.lockedOfferPercent}, offerType=${offer.offerType ?? "unknown"})`);
+}
+
 /**
  * Fail-closed validation for a prepaid Checkout Session settlement.
- * Permanent failures must not activate a package; transient callers should
- * only treat thrown DB/network errors as retryable.
+ * Package discounts and the ACH incentive are already inside the frozen
+ * attempt amount, so the Stripe subtotal must equal it exactly, no further
+ * Stripe discount or shipping is authorized, and the total must be
+ * subtotal + exclusive tax.
  */
-export function validatePrepaidCheckoutSettlement(
-  input: PrepaidSettlementValidationInput
-): SettlementValidationResult {
-  const { session, paymentAttempt, bookingOrderId } = input;
+export function validatePrepaidCheckoutSettlement(input: PrepaidSettlementValidationInput): SettlementValidationResult {
+  const { session, paymentAttempt: attempt, paymentIntent } = input;
 
-  if (session.metadata?.booking_order_id !== bookingOrderId) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `session metadata booking_order_id mismatch (session=${session.metadata?.booking_order_id ?? "null"}, expected=${bookingOrderId})`,
-    };
-  }
-  if (paymentAttempt.bookingOrderId !== bookingOrderId) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `payment_attempt booking_order_id mismatch (attempt=${paymentAttempt.bookingOrderId}, expected=${bookingOrderId})`,
-    };
-  }
-  if (paymentAttempt.stripeCheckoutSessionId !== session.id) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `payment_attempt session id mismatch (attempt=${paymentAttempt.stripeCheckoutSessionId}, session=${session.id})`,
-    };
-  }
+  const identity = validateIdentity(input.bookingOrderId, "payment", session, attempt, paymentIntent?.customer);
+  if (!identity.ok) return identity;
 
-  const sessionCustomerId = customerIdOf(session.customer);
-  if (
-    paymentAttempt.stripeCustomerId &&
-    sessionCustomerId &&
-    paymentAttempt.stripeCustomerId !== sessionCustomerId
-  ) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `stripe customer mismatch (attempt=${paymentAttempt.stripeCustomerId}, session=${sessionCustomerId})`,
-    };
-  }
-
+  const expectedCurrency = (attempt.currency ?? "").toLowerCase();
   const currency = (session.currency ?? "").toLowerCase();
-  const expectedCurrency = (paymentAttempt.currency || "usd").toLowerCase();
-  if (!currency || currency !== expectedCurrency) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `currency mismatch (session=${session.currency ?? "null"}, expected=${expectedCurrency})`,
-    };
+  if (!expectedCurrency || currency !== expectedCurrency) {
+    return fail(`currency mismatch (session=${session.currency ?? "null"}, expected=${expectedCurrency || "null"})`);
   }
 
-  if (paymentAttempt.amount == null || session.amount_subtotal == null) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `missing required payment amount (attempt.amount=${paymentAttempt.amount}, session.amount_subtotal=${session.amount_subtotal})`,
-    };
+  if (!isDollars(attempt.amount) || !isDollars(input.packageTotal) || !isCents(session.amount_subtotal) || !isCents(session.amount_total)) {
+    return fail(`missing required payment amount (attempt.amount=${attempt.amount}, session.amount_subtotal=${session.amount_subtotal}, session.amount_total=${session.amount_total})`);
   }
+  const authorized = toStripeCents(attempt.amount);
+  const packageCents = toStripeCents(input.packageTotal);
 
-  if (
-    !sessionMatchesAuthorizedAmount(paymentAttempt.amount, session.amount_subtotal, {
-      requireAmounts: true,
-    })
-  ) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `authorized amount mismatch (attempt.amount=${paymentAttempt.amount}, session.amount_subtotal_cents=${session.amount_subtotal})`,
-    };
-  }
-
-  const taxCents = session.total_details?.amount_tax;
-  if (
-    taxCents != null &&
-    session.amount_total != null &&
-    Number.isFinite(taxCents) &&
-    Number.isFinite(session.amount_total)
-  ) {
-    const expectedTotal = session.amount_subtotal + taxCents;
-    if (Math.abs(expectedTotal - session.amount_total) > 1) {
-      return {
-        ok: false,
-        permanent: true,
-        reason: `tax/total inconsistency (subtotal=${session.amount_subtotal}, tax=${taxCents}, amount_total=${session.amount_total})`,
-      };
+  // The attempt must itself be consistent with the package being activated.
+  if (attempt.paymentMethodType === "us_bank_account") {
+    if (!isDollars(attempt.packageSubtotalBeforeAchIncentive) || !isDollars(attempt.achSavingsAmount)) {
+      return fail("missing required ACH incentive amounts on payment_attempt");
     }
-  }
-
-  const enforcePromoWindow =
-    shouldApplyFirstCleaningOfferCheckoutExpiry(input.lockedOfferPercent, input.offerType) &&
-    sessionLooksLikePromoTimedCheckout(session);
-  if (enforcePromoWindow) {
-    const sessionCreatedAt = new Date(session.created * 1000);
-    if (
-      !wasCheckoutSessionCreatedInsideOfferWindow(
-        sessionCreatedAt,
-        input.lockedOfferPercent,
-        input.offerType,
-        { newYearEndsAt: input.newYearEndsAt }
-      )
-    ) {
-      return {
-        ok: false,
-        permanent: true,
-        reason: `session.created outside authorized first-cleaning offer window (created=${sessionCreatedAt.toISOString()}, lockedPercent=${input.lockedOfferPercent}, offerType=${input.offerType})`,
-      };
+    if (toStripeCents(attempt.packageSubtotalBeforeAchIncentive) !== packageCents || packageCents - toStripeCents(attempt.achSavingsAmount) !== authorized) {
+      return fail(`ACH authorization does not match package total (attempt.amount=${attempt.amount}, package=${input.packageTotal})`);
     }
+  } else if (authorized !== packageCents) {
+    return fail(`payment_attempt amount does not match package total (attempt.amount=${attempt.amount}, package=${input.packageTotal})`);
   }
 
-  return { ok: true };
+  if (session.amount_subtotal !== authorized) {
+    return fail(`authorized amount mismatch (attempt.amount=${attempt.amount}, session.amount_subtotal_cents=${session.amount_subtotal})`);
+  }
+
+  const tax = session.total_details?.amount_tax ?? 0;
+  const discount = session.total_details?.amount_discount ?? 0;
+  const shipping = session.total_details?.amount_shipping ?? 0;
+  if (!isCents(tax) || !isCents(discount) || !isCents(shipping)) {
+    return fail("invalid total_details on session");
+  }
+  if (discount !== 0 || shipping !== 0) {
+    return fail(`unauthorized Stripe discount or shipping (discount=${discount}, shipping=${shipping})`);
+  }
+  if (session.amount_total !== authorized + tax) {
+    return fail(`tax/total inconsistency (subtotal=${authorized}, tax=${tax}, amount_total=${session.amount_total})`);
+  }
+
+  if (!paymentIntent || !isCents(paymentIntent.amountReceived)) {
+    return fail("missing required payment amount on payment_intent");
+  }
+  if ((paymentIntent.currency ?? "").toLowerCase() !== expectedCurrency) {
+    return fail(`payment_intent currency mismatch (intent=${paymentIntent.currency ?? "null"}, expected=${expectedCurrency})`);
+  }
+  if (paymentIntent.amountReceived !== session.amount_total) {
+    return fail(`payment_intent amount mismatch (received=${paymentIntent.amountReceived}, amount_total=${session.amount_total})`);
+  }
+
+  return validateOfferWindow(session, input);
 }
 
-export interface SetupSettlementValidationInput {
-  bookingOrderId: string;
-  session: {
-    id: string;
-    metadata: { booking_order_id?: string | null } | null;
-    customer: string | { id: string } | null;
-    created: number;
-    expires_at?: number | null;
-  };
-  paymentAttempt: {
-    bookingOrderId: string;
-    stripeCheckoutSessionId: string;
-    stripeCustomerId: string | null;
-  };
-  setupIntentStatus: string;
-  lockedOfferPercent: number | null;
-  offerType: FirstCleaningOfferType | null;
-  newYearEndsAt?: Date | null;
-}
-
-/**
- * Setup-mode settlement: SetupIntent success + booking/session identity —
- * never payment-amount comparison.
- */
-export function validateSetupCheckoutSettlement(
-  input: SetupSettlementValidationInput
-): SettlementValidationResult {
+/** Setup-mode settlement: a succeeded SetupIntent plus identity and offer checks. No amount comparison. */
+export function validateSetupCheckoutSettlement(input: SetupSettlementValidationInput): SettlementValidationResult {
   if (input.setupIntentStatus !== "succeeded") {
-    return {
-      ok: false,
-      permanent: false,
-      reason: `setup_intent status is ${input.setupIntentStatus}, not succeeded`,
-    };
+    return { ok: false, permanent: false, reason: `setup_intent status is ${input.setupIntentStatus}, not succeeded` };
   }
-  if (input.session.metadata?.booking_order_id !== input.bookingOrderId) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `session metadata booking_order_id mismatch`,
-    };
-  }
-  if (input.paymentAttempt.bookingOrderId !== input.bookingOrderId) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `payment_attempt booking_order_id mismatch`,
-    };
-  }
-  if (input.paymentAttempt.stripeCheckoutSessionId !== input.session.id) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `payment_attempt session id mismatch`,
-    };
-  }
-  const sessionCustomerId = customerIdOf(input.session.customer);
-  if (
-    input.paymentAttempt.stripeCustomerId &&
-    sessionCustomerId &&
-    input.paymentAttempt.stripeCustomerId !== sessionCustomerId
-  ) {
-    return {
-      ok: false,
-      permanent: true,
-      reason: `stripe customer mismatch`,
-    };
-  }
-
-  const enforcePromoWindow =
-    shouldApplyFirstCleaningOfferCheckoutExpiry(input.lockedOfferPercent, input.offerType) &&
-    sessionLooksLikePromoTimedCheckout(input.session);
-  if (enforcePromoWindow) {
-    const sessionCreatedAt = new Date(input.session.created * 1000);
-    if (
-      !wasCheckoutSessionCreatedInsideOfferWindow(
-        sessionCreatedAt,
-        input.lockedOfferPercent,
-        input.offerType,
-        { newYearEndsAt: input.newYearEndsAt }
-      )
-    ) {
-      return {
-        ok: false,
-        permanent: true,
-        reason: `setup session.created outside authorized first-cleaning offer window`,
-      };
-    }
-  }
-
-  return { ok: true };
-}
-
-/** Helper for logging dollar totals from Stripe cents without inventing values. */
-export function stripeCentsToDollars(cents: number | null | undefined): number | null {
-  if (cents == null || !Number.isFinite(cents)) return null;
-  return roundToCents(cents / 100);
+  const identity = validateIdentity(input.bookingOrderId, "setup", input.session, input.paymentAttempt, input.setupIntentCustomer);
+  if (!identity.ok) return identity;
+  return validateOfferWindow(input.session, input);
 }

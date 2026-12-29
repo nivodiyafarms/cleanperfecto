@@ -72,8 +72,8 @@ export interface BookingRepository extends CompletedServiceHistoryRepository {
   findActivePaymentAttempt(bookingOrderId: string): Promise<PaymentAttemptRow | null>;
   /** The (status='completed') attempt that actually settled this booking order, if any — the original PaymentIntent a prepaid-package cancellation refund is issued against. See refund-prepaid-package.ts. Distinct from findActivePaymentAttempt, which only ever finds a still-open one. */
   findCompletedPaymentAttemptForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow | null>;
-  /** Count of payment_attempts rows for this booking — used to build stable Stripe idempotency keys per logical attempt index. */
-  countPaymentAttempts(bookingOrderId: string): Promise<number>;
+  /** Every attempt for this booking, oldest first. One read gives both the duplicate-checkout checks and the index for the next idempotency key. */
+  listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]>;
   insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow>;
   updatePaymentAttemptBySessionId(sessionId: string, patch: PaymentAttemptStatusPatch): Promise<void>;
   findPaymentAttemptBySessionId(sessionId: string): Promise<PaymentAttemptRow | null>;

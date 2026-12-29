@@ -21,7 +21,7 @@ import {
   CheckoutExpiredRefreshError,
   CheckoutSessionConflictError,
   firstCleaningOfferCheckoutExpiresAtUnix,
-  resolveQuoteOfferAsOf,
+  checkoutOfferRefusalMessage,
   shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
@@ -88,7 +88,7 @@ export async function createPrepaidPackageCheckout(
 
     // Prepaid is always a revised estimate vs the one-visit quote snapshot.
     // First-cleaning offer windows still gate new promo sessions; promo
-    // sessions get expires_at = creation + 30 minutes.
+    // sessions get expires_at = creation + 31 minutes.
     const bookedAt = new Date();
 
     const eligibility = await checkFirstCleaningEligibility(
@@ -250,8 +250,8 @@ export async function createPrepaidPackageCheckout(
       packageSubtotalBeforeAchIncentive: achIncentive ? cardSubtotal : null,
       achSavingsAmount: achIncentive ? achIncentive.achSavingsAmount : null,
       requirePromoCheckoutTtl,
-      resolveExpiresAtUnix: () =>
-        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(new Date()) : null,
+      resolveExpiresAtUnix: (now) =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(now) : null,
       createSession: ({ idempotencyKey, expiresAtUnix }) =>
         isAch
           ? createPrepaidAchCheckoutSession(stripe, {
@@ -276,14 +276,14 @@ export async function createPrepaidPackageCheckout(
             }),
       // Rechecked immediately before NEW session create; reuse of an open
       // pre-cutoff session is allowed until its original expires_at.
-      assertStillBookable: () => {
-        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+      assertStillBookable: (now) => {
+        const refusal = checkoutOfferRefusalMessage(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
           quoteCreatedAt: quote.createdAt,
-          bookingNow: new Date(),
+          bookingNow: now,
         });
-        if (!again.ok) {
-          throw new OfferRefreshRequiredError(again.message);
+        if (refusal) {
+          throw new OfferRefreshRequiredError(refusal);
         }
       },
     });

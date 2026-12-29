@@ -143,12 +143,8 @@ export function createFakeBookingRepository(
       return null;
     },
 
-    async countPaymentAttempts(bookingOrderId: string): Promise<number> {
-      let count = 0;
-      for (const attempt of paymentAttemptsById.values()) {
-        if (attempt.bookingOrderId === bookingOrderId) count += 1;
-      }
-      return count;
+    async listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]> {
+      return [...paymentAttemptsById.values()].filter((attempt) => attempt.bookingOrderId === bookingOrderId);
     },
 
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {

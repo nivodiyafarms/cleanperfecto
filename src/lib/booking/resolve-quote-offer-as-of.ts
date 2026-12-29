@@ -1,5 +1,7 @@
 import {
+  findFirstCleaningOfferTypeByPercent,
   getActiveFirstCleaningOffer,
+  getFirstCleaningOfferCheckoutPolicy,
   isNewYearFirstCleaningOfferActive,
   NEW_YEAR_OFFER_ENDS_AT,
   NEW_YEAR_OFFER_PERCENT,
@@ -38,12 +40,6 @@ export const CHECKOUT_EXPIRED_REFRESH_MESSAGE =
  * approval before release.
  */
 export const FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS = 31 * 60;
-
-/** Offer types that use promotional Checkout Session expiry (shared config). */
-const PROMO_CHECKOUT_EXPIRY_OFFER_TYPES: ReadonlySet<FirstCleaningOfferType> = new Set([
-  "december",
-  "newyear",
-]);
 
 /**
  * Thrown when an expired/invalid discounted Checkout Session cannot be
@@ -336,7 +332,7 @@ export function resolveQuoteOfferAsOf(
 
   // December promotional quotes: booking wall clock must fall inside the
   // December window. Start checkout before OFFER_ENDS_AT; a separate
-  // Stripe expires_at (+30 min) covers finishing after midnight when the
+  // Stripe expires_at (+31 min) covers finishing after midnight when the
   // session was already opened.
   if (locked.percent === 20 || locked.offerType === "december") {
     if (bookingNow.getTime() < OFFER_SWITCH_AT.getTime()) {
@@ -398,11 +394,8 @@ export function requireQuoteOfferAsOf(baseInput: CalculationInput, options: Reso
 /**
  * True when NEW Stripe Checkout sessions for this locked first-cleaning offer
  * should receive `expires_at = creation + 31 minutes` (see TTL constant).
- *
- * Only offer types listed in the shared first-cleaning offer configuration
- * (`december`, `newyear`) qualify. Historical launch (30%) / standard (25%)
- * quotes keep prior booking rules. Unknown future types must be added to
- * `PROMO_CHECKOUT_EXPIRY_OFFER_TYPES` explicitly — they never default on.
+ * Driven by FIRST_CLEANING_OFFER_CHECKOUT_POLICIES; historical launch (30%)
+ * and standard (25%) commitments keep their prior booking rules.
  */
 export function shouldApplyFirstCleaningOfferCheckoutExpiry(
   lockedOfferPercent: number | null,
@@ -411,10 +404,7 @@ export function shouldApplyFirstCleaningOfferCheckoutExpiry(
   if (lockedOfferPercent == null || !(lockedOfferPercent > 0)) {
     return false;
   }
-  if (!offerType || !PROMO_CHECKOUT_EXPIRY_OFFER_TYPES.has(offerType)) {
-    return false;
-  }
-  return true;
+  return getFirstCleaningOfferCheckoutPolicy(offerType)?.kind === "booking_window";
 }
 
 /**
@@ -446,9 +436,8 @@ export function decemberOfferCheckoutExpiresAtUnix(sessionCreatedAt: Date = new 
  * (never the webhook arrival time / Date.now()) so a delayed ACH settlement
  * or late webhook delivery never fails this check for a legitimate payment.
  *
- * Non-promo / historical sessions (launch/standard/null): always true.
- * Unknown future offer types: **false** until their window is added to the
- * shared offer configuration — never default unknown windows to valid.
+ * Windows come from the shared offer configuration. An unknown offer type,
+ * or a percent that does not match the configured offer, is invalid.
  */
 export function wasCheckoutSessionCreatedInsideOfferWindow(
   sessionCreatedAt: Date,
@@ -456,23 +445,31 @@ export function wasCheckoutSessionCreatedInsideOfferWindow(
   offerType: FirstCleaningOfferType | null,
   options: { newYearEndsAt?: Date | null } = {}
 ): boolean {
-  // No promotional checkout window for historical / non-promo quotes.
   if (lockedOfferPercent == null) return true;
-  if (offerType === "launch" || offerType === "standard") return true;
+  const policy = getFirstCleaningOfferCheckoutPolicy(offerType, options);
+  if (!policy || policy.percent !== lockedOfferPercent) return false;
+  if (policy.kind === "honored_commitment") return true;
 
   const ms = sessionCreatedAt.getTime();
-  if (!Number.isFinite(ms)) {
-    return false;
-  }
-  if (offerType === "december" || lockedOfferPercent === 20) {
-    return ms >= OFFER_SWITCH_AT.getTime() && ms < OFFER_ENDS_AT.getTime();
-  }
-  if (offerType === "newyear" || lockedOfferPercent === NEW_YEAR_OFFER_PERCENT) {
-    const newYearEndsAt = options.newYearEndsAt !== undefined ? options.newYearEndsAt : NEW_YEAR_OFFER_ENDS_AT;
-    return isNewYearFirstCleaningOfferActive(sessionCreatedAt, newYearEndsAt);
-  }
-  // Unknown / future offer types without an explicit shared-config window.
-  return false;
+  if (!Number.isFinite(ms)) return false;
+  return ms >= policy.startsAt.getTime() && (policy.endsAt === null || ms < policy.endsAt.getTime());
+}
+
+/**
+ * The offer a website checkout froze onto its booking order. Only the
+ * normal and prepaid website checkout actions write
+ * `lockedFirstCleaningOfferPercent`; agreed-quote bookings copy their
+ * negotiated snapshot verbatim and never carry it, so they resolve to null.
+ */
+export function resolveAuthorizedCheckoutOffer(
+  snapshotInput: CalculationInput | null | undefined
+): { percent: number; offerType: FirstCleaningOfferType | null } | null {
+  const percent = snapshotInput?.lockedFirstCleaningOfferPercent;
+  if (typeof percent !== "number" || !(percent > 0)) return null;
+  const asOf = parseTrustedOfferInstant(snapshotInput?.asOf as unknown);
+  const atQuote = asOf ? getActiveFirstCleaningOffer(asOf) : null;
+  const offerType = atQuote?.percent === percent ? atQuote.offerType : findFirstCleaningOfferTypeByPercent(percent);
+  return { percent, offerType };
 }
 
 /**
@@ -493,7 +490,7 @@ export function sessionMatchesAuthorizedAmount(
     return !requireAmounts;
   }
   const authorizedCents = Math.round(authorizedAmountDollars * 100);
-  return Math.abs(authorizedCents - sessionAmountSubtotalCents) <= 1;
+  return authorizedCents === sessionAmountSubtotalCents;
 }
 
 /**
@@ -512,4 +509,22 @@ export function isOverlongLegacySessionForPromoCheckout(
   // Allow a small skew above our technical TTL; anything near Stripe's
   // default day-long lifetime must not be reused for promo checkouts.
   return lifetimeSeconds > FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS + 120;
+}
+
+/**
+ * Final gate before a new website Checkout Session: re-resolves the quote's
+ * offer at `now` and requires the locked offer to be inside its configured
+ * window. Returns the customer message when the session must not be created.
+ */
+export function checkoutOfferRefusalMessage(
+  baseInput: CalculationInput,
+  options: ResolveQuoteOfferOptions & { bookingNow: Date }
+): string | null {
+  const resolved = resolveQuoteOfferAsOf(baseInput, options);
+  if (!resolved.ok) return resolved.message;
+  return wasCheckoutSessionCreatedInsideOfferWindow(options.bookingNow, resolved.lockedOfferPercent, resolved.offerType, {
+    newYearEndsAt: options.newYearEndsAt,
+  })
+    ? null
+    : OFFER_REFRESH_REQUIRED_MESSAGE;
 }

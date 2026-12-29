@@ -204,11 +204,6 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(decemberOfferCheckoutExpiresAtUnix(MIDNIGHT)).toBeNull();
     expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
     expect(firstCleaningOfferCheckoutExpiresAtUnix(FEBRUARY)).toBe(Math.floor(FEBRUARY.getTime() / 1000) + 1860);
-    const attempt = readFileSync("src/lib/booking/create-checkout-attempt.ts", "utf8");
-    // Reuse of an already-open session skips the cutoff gate; expired sessions
-    // never bypass offer eligibility.
-    expect(attempt).toContain("isLiveSessionReusable");
-    expect(attempt).toContain("CheckoutExpiredRefreshError");
   });
 
   it("preserves explicit no-offer snapshots in January", () => {

@@ -216,6 +216,55 @@ export function getActiveFirstCleaningOffer(
 }
 
 /**
+ * Checkout policy for every configured first-cleaning offer.
+ * - `honored_commitment`: saved quotes keep their terms whenever booked.
+ * - `booking_window`: a NEW checkout may only be opened inside
+ *   [startsAt, endsAt); `endsAt: null` is open-ended.
+ * A future offer must add an entry here. A type with no entry is treated as
+ * invalid by checkout and settlement validation.
+ */
+export type FirstCleaningOfferCheckoutPolicy =
+  | { kind: "honored_commitment"; percent: number }
+  | { kind: "booking_window"; percent: number; startsAt: Date; endsAt: Date | null };
+
+export const FIRST_CLEANING_OFFER_CHECKOUT_POLICIES: Readonly<
+  Record<FirstCleaningOfferType, FirstCleaningOfferCheckoutPolicy>
+> = {
+  launch: { kind: "honored_commitment", percent: LAUNCH_OFFER_PERCENT },
+  standard: { kind: "honored_commitment", percent: STANDARD_OFFER_PERCENT },
+  december: { kind: "booking_window", percent: DECEMBER_OFFER_PERCENT, startsAt: OFFER_SWITCH_AT, endsAt: OFFER_ENDS_AT },
+  newyear: {
+    kind: "booking_window",
+    percent: NEW_YEAR_OFFER_PERCENT,
+    startsAt: NEW_YEAR_OFFER_STARTS_AT,
+    endsAt: NEW_YEAR_OFFER_ENDS_AT,
+  },
+};
+
+/** The configured checkout policy, or null for an unknown offer type. */
+export function getFirstCleaningOfferCheckoutPolicy(
+  offerType: string | null | undefined,
+  options: FirstCleaningOfferOptions = {}
+): FirstCleaningOfferCheckoutPolicy | null {
+  if (!offerType || !Object.prototype.hasOwnProperty.call(FIRST_CLEANING_OFFER_CHECKOUT_POLICIES, offerType)) {
+    return null;
+  }
+  const policy = FIRST_CLEANING_OFFER_CHECKOUT_POLICIES[offerType as FirstCleaningOfferType];
+  if (offerType === "newyear" && policy.kind === "booking_window" && options.newYearEndsAt !== undefined) {
+    return { ...policy, endsAt: options.newYearEndsAt };
+  }
+  return policy;
+}
+
+/** The configured offer type carrying `percent`, or null when none does. */
+export function findFirstCleaningOfferTypeByPercent(percent: number): FirstCleaningOfferType | null {
+  const entries = Object.entries(FIRST_CLEANING_OFFER_CHECKOUT_POLICIES) as Array<
+    [FirstCleaningOfferType, FirstCleaningOfferCheckoutPolicy]
+  >;
+  return entries.find(([, policy]) => policy.percent === percent)?.[0] ?? null;
+}
+
+/**
  * Determines whether the given cleaning type is eligible for the first-cleaning
  * offer at the specified instant. All active offer phases apply to every
  * cleaning type (standard, deep, move). When no offer is active, none are eligible.

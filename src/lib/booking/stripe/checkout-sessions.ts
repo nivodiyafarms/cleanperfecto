@@ -16,7 +16,7 @@ export interface CreateSetupCheckoutSessionParams {
   bookingOrderId: string;
   successUrl: string;
   cancelUrl: string;
-  /** Fresh per attempt — protects only this one create-call from a network-level double-fire, never a stand-in for cross-attempt dedup (that's the booking_orders.client_request_id + "is there still an open attempt" checks). */
+  /** Stable per logical checkout attempt (see create-checkout-attempt.ts). Also stored in metadata so a retry can find the session this key created. */
   idempotencyKey: string;
   /** Optional Unix timestamp — caps session life (e.g. first-cleaning offer +31 minutes technical TTL). */
   expiresAtUnix?: number | null;
@@ -43,7 +43,7 @@ export async function createSetupCheckoutSession(
       customer: params.stripeCustomerId,
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
+      metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
       ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
@@ -108,7 +108,7 @@ export async function createPrepaidCardCheckoutSession(
       payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
+      metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
       ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
@@ -153,7 +153,7 @@ export async function createPrepaidAchCheckoutSession(
       payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
+      metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
       ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
     },
     { idempotencyKey: params.idempotencyKey }
