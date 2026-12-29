@@ -167,17 +167,15 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
     hasVisitPricing: visitPricing != null,
     isPrepaidPackage: bookingSummary?.isPrepaidPackage ?? false,
     isRecurring: bookingSummary?.isRecurring ?? false,
-    recurringApprovedBaseAmount: bookingSummary?.recurringApprovedBaseAmount ?? null,
+    recurringApprovedBaseAmount: bookingSummary?.collectionInput.referencePrice ?? null,
     packagePaidVerified: bookingSummary?.prepaidSummary?.packagePaidVerified ?? false,
   });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
   // Collapsible Payment History (Batch 2) — exactly one section below the
   // financial summary. Outstanding balance is visit-level (never per attempt).
-  const paymentHistory = await loadAdminPaymentHistoryForVisit(visitId, {
-    isPrepaidPackage: bookingSummary?.isPrepaidPackage === true,
-    packagePaidVerified: bookingSummary?.prepaidSummary?.packagePaidVerified === true,
-  });
+  const paymentHistory = await loadAdminPaymentHistoryForVisit(visitId, bookingSummary?.collectionInput);
+  const amountToCollect = bookingSummary?.amountToCollect ?? paymentHistory.amountToCollect;
 
   // Feature 1 — "Record Cash/Zelle Payment Received": eligible whenever
   // pricing is confirmed and there's either no payment row yet at all, or
@@ -274,7 +272,6 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       {/* Exactly one Payment History — collapsed by default, below financial summary */}
       <PaymentHistory
         entries={paymentHistory.entries}
-        visitOutstandingBalance={paymentHistory.visitOutstandingBalance}
         amountToCollect={paymentHistory.amountToCollect}
         defaultOpen={false}
       />
@@ -491,12 +488,14 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
             {!visitPricing && finalScopeBaseline.kind === "prepaid_covered" && (
               <div>Final (current estimate): {finalScopeBaseline.label}</div>
             )}
-            {!visitPricing && finalScopeBaseline.kind === "recurring_scheduled" && (
+            {!visitPricing && finalScopeBaseline.kind === "recurring_scheduled" && amountToCollect.kind !== "unavailable" && (
               <div>Final (current estimate): {finalScopeBaseline.label}</div>
             )}
-            {!visitPricing && finalScopeBaseline.kind === "price_not_yet_available" && (
+            {!visitPricing && finalScopeBaseline.kind === "price_not_yet_available" && amountToCollect.kind !== "unavailable" && (
               <div>Final (current estimate): {finalScopeBaseline.label}</div>
             )}
+
+            <div className="font-medium">Amount to collect: {amountToCollect.label}</div>
 
           </dl>
 

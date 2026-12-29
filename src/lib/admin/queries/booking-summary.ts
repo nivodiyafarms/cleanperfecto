@@ -10,6 +10,9 @@ import { SERVICES } from "@/lib/services";
 import type { MoveDirection, MovePackageLevel } from "@/lib/pricing/types";
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
 import {
+  resolveAmountToCollect,
+  type AmountToCollectDisplay,
+  type ResolveAmountToCollectInput,
   resolveAdminListPriceDisplay,
   resolveAdminPricingBreakdown,
   resolveFinalScopeEstimateCopy,
@@ -225,6 +228,9 @@ export interface BookingSummaryData {
   prepaidSummary: PrepaidPackageSummaryDisplay | null;
   /** Recurring plan financial summary when applicable (Batch 2). */
   recurringSummary: RecurringPlanSummaryDisplay | null;
+  /** Inputs and result of the shared resolver, reused by Final Scope and Payment History. */
+  collectionInput: ResolveAmountToCollectInput;
+  amountToCollect: AmountToCollectDisplay;
   /** Context-specific admin list/summary price wording. */
   listPriceDisplay: AdminListPriceDisplay;
   /** Active recurring scope approved base (subsequent visits). */
@@ -523,8 +529,7 @@ export async function resolveBookingSummaryForVisit(
           customChargeAmount: visitPricingRow.customChargeAmount,
         }
       : null;
-  const paymentAttemptStatus = visitPaymentRow?.status ?? null;
-  const referralCreditAmount = visitPaymentRow?.referralCreditAmount ?? null;
+  const collection = { pricing: visitPricingRow, payment: visitPaymentRow };
 
   let prepaidSummary: PrepaidPackageSummaryDisplay | null = null;
   if (isPrepaidPackage && input.prepaidPackageId) {
@@ -537,9 +542,7 @@ export async function resolveBookingSummaryForVisit(
         remainingVisitCount: pkg.remainingVisitCount,
         effectivePricePerVisit: pkg.effectivePricePerVisit,
         additionalServicesAmount: visitPricingRow?.amountDueFromCustomer ?? 0,
-        paymentStatus: visitPricingRow?.paymentStatus ?? null,
-        paymentAttemptStatus,
-        referralCreditAmount,
+        collection,
       });
     }
   }
@@ -568,12 +571,17 @@ export async function resolveBookingSummaryForVisit(
       regularVisitPrice: recurringApprovedBaseAmount,
       thisVisitExtras,
       currentVisitTotal: visitPricingRow?.totalAmount ?? null,
-      paymentStatus: visitPricingRow?.paymentStatus ?? null,
-      paymentAttemptStatus,
-      amountDueFromCustomer: visitPricingRow?.amountDueFromCustomer ?? null,
-      referralCreditAmount,
+      collection,
     });
   }
+
+  const collectionInput: ResolveAmountToCollectInput = {
+    ...collection,
+    isPrepaidPackage,
+    packagePaidVerified: prepaidSummary?.packagePaidVerified ?? false,
+    referencePrice: isRecurring ? (recurringSummary?.currentVisitTotal ?? null) : bookedTotal,
+  };
+  const amountToCollect = resolveAmountToCollect(collectionInput);
 
   // Prefer schedule cadence when the visit/booking omitted frequency
   // (generated recurring visits often leave frequency null/one_time).
@@ -665,6 +673,8 @@ export async function resolveBookingSummaryForVisit(
     bookingOrder,
     prepaidSummary,
     recurringSummary,
+    collectionInput,
+    amountToCollect,
     listPriceDisplay,
     recurringApprovedBaseAmount,
     visitPricingSummary,

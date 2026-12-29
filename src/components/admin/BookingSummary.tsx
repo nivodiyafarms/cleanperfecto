@@ -4,12 +4,7 @@ import { formatMoney } from "@/lib/admin/format";
 import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
 import { formatAdminCompleteMoveLevelLine } from "@/lib/quote/move-service-label";
 import { AdminPricingBreakdownPanel } from "@/components/admin/AdminPricingBreakdown";
-import type { AmountToCollectDisplay } from "@/lib/admin/financial-visibility";
 
-function formatAmountToCollect(display: AmountToCollectDisplay): string {
-  if (display.kind === "processing") return display.label;
-  return formatMoney(display.amount);
-}
 
 interface BookingSummaryProps {
   data: BookingSummaryData;
@@ -135,29 +130,25 @@ export function BookingSummary({
           </div>
         )}
 
-        {/* Booked total — one-time / agreed only; prepaid/recurring use sections below */}
+        {/* Booked price — one-time / agreed only; prepaid/recurring use sections below */}
         {hasBookedTotal && !data.isPrepaidPackage && !data.isRecurring && (
           <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-            <span className="font-medium text-foreground">Booked total</span>
+            <span className="font-medium text-foreground">Booked price</span>
             <span className="font-semibold text-foreground">{formatMoney(data.bookedTotal!)}</span>
           </div>
         )}
 
-        {(data.isPrepaidPackage || data.isRecurring) && (
-          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-            <span className="font-medium text-foreground">Amount to collect</span>
-            <span className="font-semibold text-foreground">
-              {data.prepaidSummary
-                ? formatAmountToCollect(data.prepaidSummary.amountToCollect)
-                : data.recurringSummary
-                  ? formatAmountToCollect(data.recurringSummary.amountToCollect)
-                  : data.listPriceDisplay.label}
-            </span>
-          </div>
+        {!hasBookedTotal && !hasQuotedRange && !data.isPrepaidPackage && !data.isRecurring &&
+          data.listPriceDisplay.kind !== "price_not_yet_available" && (
+          <p className="text-sm text-muted">{data.listPriceDisplay.label}</p>
         )}
 
-        {!hasBookedTotal && !hasQuotedRange && !data.isPrepaidPackage && !data.isRecurring && (
-          <p className="text-sm text-muted">{data.listPriceDisplay.label}</p>
+        {/* One Amount to collect per card: here unless an expanded section below shows it. */}
+        {!(expanded && (data.prepaidSummary || data.recurringSummary)) && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
+            <span className="font-medium text-foreground">Amount to collect</span>
+            <span className="font-semibold text-foreground">{data.amountToCollect.label}</span>
+          </div>
         )}
       </div>
 
@@ -201,7 +192,7 @@ export function BookingSummary({
             <div className="flex flex-wrap items-center justify-between gap-x-2">
               <dt className="font-medium text-foreground">Amount to collect</dt>
               <dd className="font-semibold text-foreground">
-                {formatAmountToCollect(data.prepaidSummary.amountToCollect)}
+                {data.prepaidSummary.amountToCollect.label}
               </dd>
             </div>
           </dl>
@@ -245,14 +236,16 @@ export function BookingSummary({
             </div>
             {data.recurringSummary.currentVisitTotal != null && (
               <div className="flex flex-wrap items-center justify-between gap-x-2">
-                <dt className="text-muted">Current visit total</dt>
+                <dt className="text-muted">
+                  {data.recurringSummary.amountToCollect.kind === "not_finalized" ? "Scheduled price" : "Current visit total"}
+                </dt>
                 <dd className="text-foreground">{formatMoney(data.recurringSummary.currentVisitTotal)}</dd>
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-x-2">
               <dt className="font-medium text-foreground">Amount to collect</dt>
               <dd className="font-semibold text-foreground">
-                {formatAmountToCollect(data.recurringSummary.amountToCollect)}
+                {data.recurringSummary.amountToCollect.label}
               </dd>
             </div>
           </dl>

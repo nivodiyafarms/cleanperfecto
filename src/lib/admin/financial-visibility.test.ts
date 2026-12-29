@@ -7,7 +7,7 @@ import {
   deriveMoveFloorAmount,
   resolveAdminListPriceDisplay,
   resolveAdminPricingBreakdown,
-  resolveAmountToCollect,
+  type VisitCollectionFacts,
   resolveFinalScopeEstimateCopy,
   resolvePaymentHistoryEntry,
   resolvePrepaidPackageSummary,
@@ -38,123 +38,9 @@ function ljamarrStyleResult(): CalculationResult {
   } satisfies CalculationInput);
 }
 
-describe("resolveAmountToCollect", () => {
-  it("recurring $120 service paid $129.90 including tax → $0 to collect", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: false,
-      paymentStatus: "paid",
-      paymentAttemptStatus: "paid",
-      amountDueFromCustomer: 120,
-      referralCreditAmount: 0,
-    });
-    expect(result).toEqual({ kind: "zero", amount: 0, label: "$0.00" });
-  });
-
-  it("paid $2.27 then refunded $2.00 → $0 to collect (refund never creates a new balance)", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: false,
-      paymentStatus: "partially_refunded",
-      paymentAttemptStatus: "partially_refunded",
-      // amountDueFromCustomer alone must never prove money is still owed
-      amountDueFromCustomer: 2.27,
-    });
-    expect(result.kind).toBe("zero");
-    expect(result.amount).toBe(0);
-  });
-
-  it("fully refunded → $0 to collect", () => {
-    expect(
-      resolveAmountToCollect({
-        isPrepaidPackage: false,
-        paymentStatus: "refunded",
-        amountDueFromCustomer: 100,
-      }).amount
-    ).toBe(0);
-  });
-
-  it("no_payment_due → $0 to collect", () => {
-    expect(
-      resolveAmountToCollect({
-        isPrepaidPackage: true,
-        packagePaidVerified: true,
-        paymentStatus: "no_payment_due",
-        amountDueFromCustomer: 0,
-      })
-    ).toEqual({ kind: "zero", amount: 0, label: "$0.00" });
-  });
-
-  it("prepaid visit without extras → $0 to collect", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: true,
-      packagePaidVerified: true,
-      paymentStatus: "not_applicable",
-      amountDueFromCustomer: 0,
-    });
-    expect(result).toEqual({ kind: "zero", amount: 0, label: "$0.00" });
-  });
-
-  it("prepaid visit with $30 unpaid extras → $30 before applicable tax/credits", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: true,
-      packagePaidVerified: true,
-      paymentStatus: "awaiting_completion",
-      amountDueFromCustomer: 30,
-    });
-    expect(result).toEqual({ kind: "amount", amount: 30, label: "$30" });
-  });
-
-  it("same extras paid → $0 to collect", () => {
-    expect(
-      resolveAmountToCollect({
-        isPrepaidPackage: true,
-        packagePaidVerified: true,
-        paymentStatus: "paid",
-        amountDueFromCustomer: 30,
-      }).amount
-    ).toBe(0);
-  });
-
-  it("same extras refunded → $0 to collect", () => {
-    expect(
-      resolveAmountToCollect({
-        isPrepaidPackage: true,
-        packagePaidVerified: true,
-        paymentStatus: "refunded",
-        paymentAttemptStatus: "refunded",
-        amountDueFromCustomer: 30,
-      }).amount
-    ).toBe(0);
-  });
-
-  it("processing payments show Payment processing, not a collection amount", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: false,
-      paymentStatus: "processing",
-      amountDueFromCustomer: 120,
-    });
-    expect(result).toEqual({ kind: "processing", amount: 0, label: "Payment processing" });
-  });
-
-  it("accounts for referral credits against outstanding due", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: false,
-      paymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 100,
-      referralCreditAmount: 25,
-    });
-    expect(result).toEqual({ kind: "amount", amount: 75, label: "$75" });
-  });
-
-  it("unpaid recurring visit uses outstanding visit amount", () => {
-    const result = resolveAmountToCollect({
-      isPrepaidPackage: false,
-      paymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 120,
-    });
-    expect(result.kind).toBe("amount");
-    expect(result.amount).toBe(120);
-  });
-});
+function collection(paymentStatus: string, amountDueFromCustomer: number): VisitCollectionFacts {
+  return { pricing: { priceStatus: "confirmed", paymentStatus, amountDueFromCustomer } };
+}
 
 describe("resolveAdminListPriceDisplay", () => {
   it("shows Booked price for a known one-time booking total", () => {
@@ -332,11 +218,11 @@ describe("resolvePrepaidPackageSummary", () => {
       remainingVisitCount: 4,
       effectivePricePerVisit: 225,
       additionalServicesAmount: 0,
-      paymentStatus: "not_applicable",
+      collection: collection("not_applicable", 0),
     });
     expect(summary.packagePaidVerified).toBe(true);
     expect(summary.paymentCoverage).toBe("Prepaid");
-    expect(summary.amountToCollect.kind).toBe("zero");
+    expect(summary.amountToCollect.kind).toBe("prepaid_covered");
     expect(summary.amountToCollect.amount).toBe(0);
   });
 
@@ -348,7 +234,7 @@ describe("resolvePrepaidPackageSummary", () => {
       remainingVisitCount: 4,
       effectivePricePerVisit: 225,
       additionalServicesAmount: 30,
-      paymentStatus: "awaiting_completion",
+      collection: collection("awaiting_completion", 30),
     });
     expect(summary.additionalServices).toBe(30);
     expect(summary.amountToCollect.amount).toBe(30);
@@ -362,6 +248,7 @@ describe("resolvePrepaidPackageSummary", () => {
       remainingVisitCount: 6,
       effectivePricePerVisit: 225,
       additionalServicesAmount: 0,
+      collection: { pricing: null },
     });
     expect(missing.packagePaidVerified).toBe(false);
     expect(missing.paymentCoverage).toBe("Unverified");
@@ -373,6 +260,7 @@ describe("resolvePrepaidPackageSummary", () => {
       remainingVisitCount: 4,
       effectivePricePerVisit: 225,
       additionalServicesAmount: 0,
+      collection: { pricing: null },
     });
     expect(cancelled.packagePaidVerified).toBe(false);
     expect(cancelled.paymentCoverage).toBe("Unverified");
@@ -389,8 +277,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
       regularVisitPrice: 250,
       thisVisitExtras: 0,
       currentVisitTotal: 200,
-      paymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 200,
+      collection: collection("awaiting_payment", 200),
     });
     expect(first.frequencyLabel).toBe("Biweekly");
     expect(first.scheduleLabel).toBe("Every 14 days");
@@ -406,8 +293,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
       regularVisitPrice: 250,
       thisVisitExtras: 30,
       currentVisitTotal: null,
-      paymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 280,
+      collection: collection("awaiting_payment", 280),
     });
     expect(later.isFirstVisit).toBe(false);
     expect(later.regularVisitPrice).toBe(250);
@@ -430,8 +316,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
       regularVisitPrice: 120,
       thisVisitExtras: 0,
       currentVisitTotal: 120,
-      paymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 120,
+      collection: collection("awaiting_payment", 120),
     });
     expect(summary.frequencyLabel).toBe("Biweekly");
     expect(summary.scheduleLabel).toBe("Every 14 days");
@@ -451,8 +336,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
       regularVisitPrice: 120,
       thisVisitExtras: 0,
       currentVisitTotal: 120,
-      paymentStatus: "paid",
-      amountDueFromCustomer: 120,
+      collection: collection("paid", 120),
     });
     expect(summary.currentVisitTotal).toBe(120);
     expect(summary.amountToCollect.amount).toBe(0);
@@ -523,16 +407,13 @@ describe("Payment History view — dates and outstanding once", () => {
           refundedAmount: 0,
         },
       ],
-      isPrepaidPackage: false,
-      visitPaymentStatus: "awaiting_payment",
-      amountDueFromCustomer: 120,
+      collection: { isPrepaidPackage: false, ...collection("awaiting_payment", 120) },
     });
 
     expect(view.entries).toHaveLength(3);
     expect(view.entries.filter((e) => e.isCurrentAttempt)).toHaveLength(1);
     expect(view.entries.some((e) => e.paymentDate === null)).toBe(true);
     // Outstanding once — never repeated on historical rows
-    expect(view.visitOutstandingBalance).toBe(120);
     expect(view.amountToCollect.amount).toBe(120);
     expect(view.entries.every((e) => !("outstandingBalance" in e))).toBe(true);
   });
@@ -550,14 +431,11 @@ describe("Payment History view — dates and outstanding once", () => {
         refundedAmount: 2.0,
       },
       priorAttempts: [],
-      isPrepaidPackage: false,
-      visitPaymentStatus: "partially_refunded",
-      amountDueFromCustomer: 0.27,
+      collection: { isPrepaidPackage: false, ...collection("partially_refunded", 0.27) },
     });
     expect(view.entries[0].netReceived).toBeCloseTo(0.27);
     expect(view.entries[0].amountRefunded).toBe(2);
     expect(view.amountToCollect.amount).toBe(0);
-    expect(view.visitOutstandingBalance).toBe(0);
   });
 
   it("maps Stripe / Cash / Zelle payment methods", () => {

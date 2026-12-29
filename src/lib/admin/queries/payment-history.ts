@@ -5,6 +5,7 @@ import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-sc
 import {
   buildAdminPaymentHistoryView,
   type AdminPaymentHistoryView,
+  type ResolveAmountToCollectInput,
 } from "@/lib/admin/financial-visibility";
 
 export type { AdminPaymentHistoryView };
@@ -17,40 +18,20 @@ export type { AdminPaymentHistoryView };
  */
 export async function loadAdminPaymentHistoryForVisit(
   visitId: string,
-  options?: {
-    isPrepaidPackage?: boolean;
-    packagePaidVerified?: boolean;
-  }
+  /** The same resolver inputs Booking Summary used for this visit. */
+  collectionInput?: ResolveAmountToCollectInput | null
 ): Promise<AdminPaymentHistoryView> {
   const schedulingRepo = createSupabaseSchedulingRepository();
-  const [payment, pricing] = await Promise.all([
+  const [payment, pricing, prior] = await Promise.all([
     schedulingRepo.findServiceVisitPaymentByVisitId(visitId),
-    schedulingRepo.findServiceVisitPricingByVisitId(visitId),
+    collectionInput ? null : schedulingRepo.findServiceVisitPricingByVisitId(visitId),
+    loadPriorPaymentSnapshots(visitId),
   ]);
 
-  const prior = await loadPriorPaymentSnapshots(visitId);
-
   return buildAdminPaymentHistoryView({
-    currentPayment: payment
-      ? {
-          paymentMethodType: payment.paymentMethodType,
-          status: payment.status,
-          paidAt: payment.paidAt,
-          createdAt: payment.createdAt,
-          approvedAmount: payment.approvedAmount,
-          taxAmount: payment.taxAmount,
-          tipAmount: payment.tipAmount,
-          totalAmount: payment.totalAmount,
-          refundedAmount: payment.refundedAmount,
-          referralCreditAmount: payment.referralCreditAmount ?? null,
-        }
-      : null,
+    currentPayment: payment,
     priorAttempts: prior,
-    isPrepaidPackage: options?.isPrepaidPackage === true,
-    packagePaidVerified: options?.packagePaidVerified === true,
-    visitPaymentStatus: pricing?.paymentStatus ?? payment?.status ?? null,
-    amountDueFromCustomer: pricing?.amountDueFromCustomer ?? null,
-    referralCreditAmount: payment?.referralCreditAmount ?? null,
+    collection: collectionInput ?? { isPrepaidPackage: false, pricing },
   });
 }
 
