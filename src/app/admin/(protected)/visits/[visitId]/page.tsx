@@ -47,6 +47,8 @@ import { createSupabaseConsentRepository } from "@/lib/consent/consent-repositor
 import CardOnFileBadge from "@/components/admin/CardOnFileBadge";
 import { customerHasCardOnFile } from "@/lib/admin/card-on-file";
 import { BookingSummary } from "@/components/admin/BookingSummary";
+import { PaymentHistory } from "@/components/admin/PaymentHistory";
+import { loadAdminPaymentHistoryForVisit } from "@/lib/admin/queries/payment-history";
 
 const PRICED_ADD_ONS = Object.values(ADD_ON_CATALOG).filter((a) => a.kind !== "manual_quote");
 const QUANTIFIED_ADD_ONS = Object.values(QUANTIFIED_ADD_ON_CATALOG);
@@ -169,6 +171,10 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
+  // Collapsible Payment History (Batch 2) — current attempt + any prior
+  // snapshots from financial_audit_log. Display-only; refunds never create
+  // a new outstanding balance.
+  const paymentHistoryEntries = await loadAdminPaymentHistoryForVisit(visitId);
 
   // Feature 1 — "Record Cash/Zelle Payment Received": eligible whenever
   // pricing is confirmed and there's either no payment row yet at all, or
@@ -262,6 +268,8 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </div>
       )}
 
+      <PaymentHistory entries={paymentHistoryEntries} />
+
       {canManage && (
         <div className="mt-6 grid gap-6 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-surface p-5">
@@ -327,6 +335,8 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </div>
       )}
 
+      <PaymentHistory entries={paymentHistoryEntries} />
+
       {canManage && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-sm font-semibold text-foreground">Reschedule</h2>
@@ -370,6 +380,8 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           )}
         </div>
       )}
+
+      <PaymentHistory entries={paymentHistoryEntries} />
 
       {canManage && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
