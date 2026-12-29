@@ -12,7 +12,18 @@
 -- already owns writes; anon/authenticated gain no new privileges. A
 -- write-once trigger prevents overwriting a non-null attribution value
 -- during customization, checkout, or payment updates.
+--
+-- Non-null attribution must be a JSON object with required version (number 1),
+-- channel (string allowlist), and firstVisitAt (non-empty string). Optional
+-- campaign fields must be string or JSON null when present. Unexpected keys
+-- are rejected. SQL NULL inside those required fields cannot bypass checks
+-- (jsonb_typeof must match; ->> alone is insufficient).
 -- ============================================================================
+
+-- Short transaction-local lock wait so a stuck lock fails fast rather than
+-- hanging the migration runner. Supabase applies each migration in a
+-- transaction, so SET LOCAL lasts only for this file.
+set local lock_timeout = '5s';
 
 alter table public.quote_requests
   add column if not exists attribution jsonb;
@@ -26,8 +37,10 @@ comment on column public.quote_requests.attribution is
 comment on column public.booking_orders.attribution is
   'Copy of the source quote_requests.attribution at booking creation. Nullable; never overwritten after insert. Distinct from referral_code_id / referral_id.';
 
--- Structural validation: null OR a versioned object with required keys and
--- bounded string lengths. Channel must be one of the approved machine ids.
+-- Shared predicate: null column OR a tightly validated object.
+-- Required keys use jsonb_typeof so JSON null / wrong types cannot sneak past.
+-- Optional keys, when present, must be string or JSON null with length bounds.
+-- Unexpected keys are rejected via NOT EXISTS on jsonb_object_keys.
 alter table public.quote_requests
   drop constraint if exists quote_requests_attribution_check;
 
@@ -37,7 +50,10 @@ alter table public.quote_requests
     attribution is null
     or (
       jsonb_typeof(attribution) = 'object'
-      and (attribution->>'version') = '1'
+      and attribution ?& array['version', 'channel', 'firstVisitAt']
+      and jsonb_typeof(attribution->'version') = 'number'
+      and (attribution->'version') = '1'::jsonb
+      and jsonb_typeof(attribution->'channel') = 'string'
       and (attribution->>'channel') in (
         'google_ads',
         'paid',
@@ -48,16 +64,89 @@ alter table public.quote_requests
         'referral_website',
         'direct_unknown'
       )
-      and (attribution ? 'firstVisitAt')
-      and char_length(coalesce(attribution->>'firstVisitAt', '')) between 1 and 40
-      and char_length(coalesce(attribution->>'utmSource', '')) <= 120
-      and char_length(coalesce(attribution->>'utmMedium', '')) <= 120
-      and char_length(coalesce(attribution->>'utmCampaign', '')) <= 120
-      and char_length(coalesce(attribution->>'utmTerm', '')) <= 120
-      and char_length(coalesce(attribution->>'utmContent', '')) <= 120
-      and char_length(coalesce(attribution->>'gclid', '')) <= 150
-      and char_length(coalesce(attribution->>'referringDomain', '')) <= 120
-      and char_length(coalesce(attribution->>'landingPath', '')) <= 200
+      and jsonb_typeof(attribution->'firstVisitAt') = 'string'
+      and char_length(attribution->>'firstVisitAt') between 1 and 40
+      and (
+        not (attribution ? 'utmSource')
+        or jsonb_typeof(attribution->'utmSource') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmSource') is distinct from 'string'
+        or char_length(attribution->>'utmSource') <= 120
+      )
+      and (
+        not (attribution ? 'utmMedium')
+        or jsonb_typeof(attribution->'utmMedium') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmMedium') is distinct from 'string'
+        or char_length(attribution->>'utmMedium') <= 120
+      )
+      and (
+        not (attribution ? 'utmCampaign')
+        or jsonb_typeof(attribution->'utmCampaign') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmCampaign') is distinct from 'string'
+        or char_length(attribution->>'utmCampaign') <= 120
+      )
+      and (
+        not (attribution ? 'utmTerm')
+        or jsonb_typeof(attribution->'utmTerm') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmTerm') is distinct from 'string'
+        or char_length(attribution->>'utmTerm') <= 120
+      )
+      and (
+        not (attribution ? 'utmContent')
+        or jsonb_typeof(attribution->'utmContent') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmContent') is distinct from 'string'
+        or char_length(attribution->>'utmContent') <= 120
+      )
+      and (
+        not (attribution ? 'gclid')
+        or jsonb_typeof(attribution->'gclid') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'gclid') is distinct from 'string'
+        or char_length(attribution->>'gclid') <= 150
+      )
+      and (
+        not (attribution ? 'referringDomain')
+        or jsonb_typeof(attribution->'referringDomain') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'referringDomain') is distinct from 'string'
+        or char_length(attribution->>'referringDomain') <= 120
+      )
+      and (
+        not (attribution ? 'landingPath')
+        or jsonb_typeof(attribution->'landingPath') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'landingPath') is distinct from 'string'
+        or char_length(attribution->>'landingPath') between 1 and 200
+      )
+      and not exists (
+        select 1
+        from jsonb_object_keys(attribution) as keys(key)
+        where keys.key not in (
+          'version',
+          'channel',
+          'utmSource',
+          'utmMedium',
+          'utmCampaign',
+          'utmTerm',
+          'utmContent',
+          'gclid',
+          'referringDomain',
+          'landingPath',
+          'firstVisitAt'
+        )
+      )
     )
   );
 
@@ -70,7 +159,10 @@ alter table public.booking_orders
     attribution is null
     or (
       jsonb_typeof(attribution) = 'object'
-      and (attribution->>'version') = '1'
+      and attribution ?& array['version', 'channel', 'firstVisitAt']
+      and jsonb_typeof(attribution->'version') = 'number'
+      and (attribution->'version') = '1'::jsonb
+      and jsonb_typeof(attribution->'channel') = 'string'
       and (attribution->>'channel') in (
         'google_ads',
         'paid',
@@ -81,16 +173,89 @@ alter table public.booking_orders
         'referral_website',
         'direct_unknown'
       )
-      and (attribution ? 'firstVisitAt')
-      and char_length(coalesce(attribution->>'firstVisitAt', '')) between 1 and 40
-      and char_length(coalesce(attribution->>'utmSource', '')) <= 120
-      and char_length(coalesce(attribution->>'utmMedium', '')) <= 120
-      and char_length(coalesce(attribution->>'utmCampaign', '')) <= 120
-      and char_length(coalesce(attribution->>'utmTerm', '')) <= 120
-      and char_length(coalesce(attribution->>'utmContent', '')) <= 120
-      and char_length(coalesce(attribution->>'gclid', '')) <= 150
-      and char_length(coalesce(attribution->>'referringDomain', '')) <= 120
-      and char_length(coalesce(attribution->>'landingPath', '')) <= 200
+      and jsonb_typeof(attribution->'firstVisitAt') = 'string'
+      and char_length(attribution->>'firstVisitAt') between 1 and 40
+      and (
+        not (attribution ? 'utmSource')
+        or jsonb_typeof(attribution->'utmSource') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmSource') is distinct from 'string'
+        or char_length(attribution->>'utmSource') <= 120
+      )
+      and (
+        not (attribution ? 'utmMedium')
+        or jsonb_typeof(attribution->'utmMedium') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmMedium') is distinct from 'string'
+        or char_length(attribution->>'utmMedium') <= 120
+      )
+      and (
+        not (attribution ? 'utmCampaign')
+        or jsonb_typeof(attribution->'utmCampaign') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmCampaign') is distinct from 'string'
+        or char_length(attribution->>'utmCampaign') <= 120
+      )
+      and (
+        not (attribution ? 'utmTerm')
+        or jsonb_typeof(attribution->'utmTerm') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmTerm') is distinct from 'string'
+        or char_length(attribution->>'utmTerm') <= 120
+      )
+      and (
+        not (attribution ? 'utmContent')
+        or jsonb_typeof(attribution->'utmContent') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'utmContent') is distinct from 'string'
+        or char_length(attribution->>'utmContent') <= 120
+      )
+      and (
+        not (attribution ? 'gclid')
+        or jsonb_typeof(attribution->'gclid') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'gclid') is distinct from 'string'
+        or char_length(attribution->>'gclid') <= 150
+      )
+      and (
+        not (attribution ? 'referringDomain')
+        or jsonb_typeof(attribution->'referringDomain') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'referringDomain') is distinct from 'string'
+        or char_length(attribution->>'referringDomain') <= 120
+      )
+      and (
+        not (attribution ? 'landingPath')
+        or jsonb_typeof(attribution->'landingPath') in ('string', 'null')
+      )
+      and (
+        jsonb_typeof(attribution->'landingPath') is distinct from 'string'
+        or char_length(attribution->>'landingPath') between 1 and 200
+      )
+      and not exists (
+        select 1
+        from jsonb_object_keys(attribution) as keys(key)
+        where keys.key not in (
+          'version',
+          'channel',
+          'utmSource',
+          'utmMedium',
+          'utmCampaign',
+          'utmTerm',
+          'utmContent',
+          'gclid',
+          'referringDomain',
+          'landingPath',
+          'firstVisitAt'
+        )
+      )
     )
   );
 
