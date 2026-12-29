@@ -38,4 +38,16 @@ describe("AdminShellNav", () => {
     expect(html).toContain("Schedule");
     expect(html).toContain("Referrals");
   });
+
+  it("keeps the hamburger layout below xl (1280) and horizontal nav at xl+", async () => {
+    const fs = await import("node:fs");
+    const source = fs.readFileSync("src/components/admin/AdminShellNav.tsx", "utf8");
+    expect(source).toContain("xl:hidden");
+    expect(source).toContain("xl:flex");
+    expect(source).toContain("xl:block");
+    expect(source).not.toMatch(/className="[^"]*\blg:hidden\b/);
+    expect(source).toContain("flex-nowrap");
+    expect(source).toContain('from "@/lib/nav/restore-focus"');
+    expect(source).toContain("restoreFocusTo(hamburger)");
+  });
 });

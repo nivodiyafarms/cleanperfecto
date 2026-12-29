@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { signOutAction } from "@/lib/admin/actions/auth-actions";
 import {
   filterAdminNavGroups,
@@ -12,6 +12,14 @@ import {
 } from "@/lib/admin/nav-items";
 import { isNavItemActive } from "@/lib/nav/active-path";
 import { getFocusableElements, trapTabKey } from "@/lib/nav/focusable";
+import {
+  ADMIN_DESKTOP_MIN_WIDTH_PX,
+  isPortalMenuOpen,
+  menuPathAfterPathnameChange,
+  menuPathAfterViewportChange,
+  shouldUseAdminDrawer,
+} from "@/lib/nav/portal-nav-chrome";
+import { restoreFocusTo } from "@/lib/nav/restore-focus";
 import { AdminNavIcon, CloseIcon, MenuIcon, SignOutIcon } from "@/components/nav/OutlineIcons";
 
 interface AdminShellNavProps {
@@ -31,9 +39,9 @@ function DesktopNav({ groups }: { groups: readonly AdminNavGroup[] }) {
   const items = flattenAdminNavItems(groups);
 
   return (
-    <div className="hidden items-center gap-4 lg:flex">
+    <div className="hidden items-center gap-4 xl:flex">
       <span className="shrink-0 text-sm font-semibold text-foreground">CleanPerfecto Admin</span>
-      <nav aria-label="Admin" className="flex flex-wrap items-center gap-1">
+      <nav aria-label="Admin" className="flex flex-nowrap items-center gap-1">
         {items.map((item) => {
           const active = isNavItemActive(pathname, item);
           return (
@@ -42,7 +50,7 @@ function DesktopNav({ groups }: { groups: readonly AdminNavGroup[] }) {
               href={item.href}
               aria-current={active ? "page" : undefined}
               className={[
-                "inline-flex min-h-11 items-center rounded-md px-3 py-1.5 text-sm font-medium",
+                "inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium",
                 active ? "bg-primary/15 text-foreground" : "text-muted hover:bg-background-alt hover:text-foreground",
               ].join(" ")}
             >
@@ -51,7 +59,7 @@ function DesktopNav({ groups }: { groups: readonly AdminNavGroup[] }) {
           );
         })}
       </nav>
-      <form action={signOutAction} className="ml-auto">
+      <form action={signOutAction} className="ml-auto shrink-0">
         <button type="submit" className="inline-flex min-h-11 items-center text-sm font-medium text-muted hover:text-foreground">
           Sign out
         </button>
@@ -65,11 +73,13 @@ function DrawerNav({
   onClose,
   groups,
   titleId,
+  restoreFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
   groups: readonly AdminNavGroup[];
   titleId: string;
+  restoreFocusRef: RefObject<HTMLButtonElement | null>;
 }) {
   const pathname = usePathname() ?? "";
   const panelRef = useRef<HTMLDivElement>(null);
@@ -80,11 +90,10 @@ function DrawerNav({
     const panel = panelRef.current;
     if (!panel) return;
 
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const hamburger = restoreFocusRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // Prefer focusing the close button so the first Tab lands predictably.
     closeButtonRef.current?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -100,11 +109,10 @@ function DrawerNav({
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus?.();
+      restoreFocusTo(hamburger);
     };
-  }, [open, onClose]);
+  }, [open, onClose, restoreFocusRef]);
 
-  // Keep focus inside when focus somehow leaves (e.g. browser chrome).
   useEffect(() => {
     if (!open) return;
     const panel = panelRef.current;
@@ -121,11 +129,9 @@ function DrawerNav({
   if (!open) return null;
 
   return (
-    <div className="lg:hidden">
-      {/* Backdrop */}
+    <div className="xl:hidden">
       <div className="fixed inset-0 z-40 bg-foreground/40" aria-hidden="true" onClick={onClose} />
 
-      {/* Drawer panel */}
       <div
         ref={panelRef}
         id="admin-nav-drawer"
@@ -199,31 +205,49 @@ function DrawerNav({
 }
 
 /**
- * Sticky admin header: compact page-title + hamburger on mobile (drawer),
- * horizontal links on desktop. Role is passed from the server layout so
+ * Sticky admin header: compact page-title + hamburger below 1280px (drawer),
+ * horizontal links at xl+. Role is passed from the server layout so
  * capability-gated links stay in sync with RBAC without client auth.
  */
 export default function AdminShellNav({ role }: AdminShellNavProps) {
   const pathname = usePathname() ?? "";
   const groups = filterAdminNavGroups(role);
   const pageTitle = getAdminPageTitle(pathname, role);
-  // Open only while still on the path that opened the drawer — a route
-  // change (link click or browser back) closes it without an effect.
   const [menuPath, setMenuPath] = useState<string | null>(null);
-  const open = menuPath === pathname;
+  const [pathForMenu, setPathForMenu] = useState(pathname);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
-  // Drawer effect restores focus to the element that opened it (hamburger).
+  // Clear open state whenever the route changes (Back/Forward included).
+  if (pathForMenu !== pathname) {
+    setPathForMenu(pathname);
+    setMenuPath(menuPathAfterPathnameChange(menuPath, pathForMenu, pathname));
+  }
+
+  const open = isPortalMenuOpen(menuPath, pathname);
+
   const close = useCallback(() => setMenuPath(null), []);
   const openMenu = useCallback(() => setMenuPath(pathname), [pathname]);
+
+  // Close the drawer (and release body scroll via DrawerNav cleanup) when
+  // the viewport crosses into the desktop horizontal-nav layout.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(`(min-width: ${ADMIN_DESKTOP_MIN_WIDTH_PX}px)`);
+    const sync = () => {
+      if (!media.matches) return;
+      setMenuPath((current) => menuPathAfterViewportChange(current, ADMIN_DESKTOP_MIN_WIDTH_PX, shouldUseAdminDrawer));
+    };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-border bg-surface print:hidden">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2 sm:px-6">
-          {/* Mobile header */}
-          <div className="flex w-full items-center gap-2 lg:hidden">
+          <div className="flex w-full items-center gap-2 xl:hidden">
             <button
               ref={menuButtonRef}
               type="button"
@@ -241,14 +265,13 @@ export default function AdminShellNav({ role }: AdminShellNavProps) {
             </div>
           </div>
 
-          {/* Desktop header */}
-          <div className="hidden w-full lg:block">
+          <div className="hidden w-full xl:block">
             <DesktopNav groups={groups} />
           </div>
         </div>
       </header>
 
-      <DrawerNav open={open} onClose={close} groups={groups} titleId={titleId} />
+      <DrawerNav open={open} onClose={close} groups={groups} titleId={titleId} restoreFocusRef={menuButtonRef} />
     </>
   );
 }

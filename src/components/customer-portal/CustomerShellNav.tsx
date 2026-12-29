@@ -6,6 +6,14 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { signOutAction } from "@/lib/customer-portal/actions/auth-actions";
 import { CUSTOMER_NAV_ITEMS, getCustomerPageTitle } from "@/lib/customer-portal/nav-items";
 import { isNavItemActive } from "@/lib/nav/active-path";
+import {
+  CUSTOMER_DESKTOP_MIN_WIDTH_PX,
+  isPortalMenuOpen,
+  menuPathAfterPathnameChange,
+  menuPathAfterViewportChange,
+  shouldUseCustomerDropdown,
+  toggleMenuPath,
+} from "@/lib/nav/portal-nav-chrome";
 import { ChevronDownIcon, CustomerNavIcon, ProfileIcon, SignOutIcon } from "@/components/nav/OutlineIcons";
 
 function itemClass(active: boolean): string {
@@ -49,22 +57,38 @@ function DesktopTabs() {
 }
 
 /**
- * Compact customer account navigation: mobile dropdown showing the current
+ * Compact customer account navigation: mobile disclosure showing the current
  * section when collapsed; desktop horizontal tabs when they fit.
  */
 export default function CustomerShellNav() {
   const pathname = usePathname() ?? "";
   const pageTitle = getCustomerPageTitle(pathname);
-  // Open only while still on the path that opened the menu — navigation
-  // away closes it without an effect.
   const [menuPath, setMenuPath] = useState<string | null>(null);
-  const open = menuPath === pathname;
+  const [pathForMenu, setPathForMenu] = useState(pathname);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
+  if (pathForMenu !== pathname) {
+    setPathForMenu(pathname);
+    setMenuPath(menuPathAfterPathnameChange(menuPath, pathForMenu, pathname));
+  }
+
+  const open = isPortalMenuOpen(menuPath, pathname);
   const close = useCallback(() => setMenuPath(null), []);
-  const toggle = useCallback(() => setMenuPath((current) => (current === pathname ? null : pathname)), [pathname]);
+  const toggle = useCallback(() => setMenuPath((current) => toggleMenuPath(current, pathname)), [pathname]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(`(min-width: ${CUSTOMER_DESKTOP_MIN_WIDTH_PX}px)`);
+    const sync = () => {
+      if (!media.matches) return;
+      setMenuPath((current) => menuPathAfterViewportChange(current, CUSTOMER_DESKTOP_MIN_WIDTH_PX, shouldUseCustomerDropdown));
+    };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -97,7 +121,6 @@ export default function CustomerShellNav() {
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-surface print:hidden">
       <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6">
-        {/* Mobile */}
         <div className="lg:hidden" ref={rootRef}>
           <div className="mb-2 flex items-center justify-between gap-3">
             <div>
@@ -127,19 +150,16 @@ export default function CustomerShellNav() {
           {open ? (
             <div
               id={listId}
-              role="menu"
-              aria-label="Account destinations"
-              className="mt-2 overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
+              className="mt-2 flex max-h-[calc(100dvh-11rem)] flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
             >
-              <nav aria-label="My account">
-                <ul className="max-h-[min(70vh,28rem)] space-y-0.5 overflow-y-auto overscroll-contain p-2">
+              <nav aria-label="My account" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+                <ul className="space-y-0.5">
                   {CUSTOMER_NAV_ITEMS.map((item) => {
                     const active = isNavItemActive(pathname, item);
                     return (
-                      <li key={item.href} role="none">
+                      <li key={item.href}>
                         <Link
                           href={item.href}
-                          role="menuitem"
                           aria-current={active ? "page" : undefined}
                           className={itemClass(active)}
                           onClick={close}
@@ -154,11 +174,10 @@ export default function CustomerShellNav() {
                   })}
                 </ul>
               </nav>
-              <div className="border-t border-border p-2">
+              <div className="shrink-0 border-t border-border p-2">
                 <form action={signOutAction}>
                   <button
                     type="submit"
-                    role="menuitem"
                     className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:bg-background-alt hover:text-foreground"
                   >
                     <SignOutIcon />
@@ -170,7 +189,6 @@ export default function CustomerShellNav() {
           ) : null}
         </div>
 
-        {/* Desktop */}
         <DesktopTabs />
       </div>
     </header>

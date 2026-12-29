@@ -22,12 +22,20 @@ describe("CustomerShellNav", () => {
     pathname = "/my/cleanings";
   });
 
-  it("shows the current section in the collapsed mobile control", () => {
+  it("shows the current section in the collapsed disclosure control", () => {
     const html = renderToStaticMarkup(createElement(CustomerShellNav));
     expect(html).toContain("My Cleanings");
     expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("aria-controls=");
     expect(html).toContain("My Account");
     expect(html).toContain("CleanPerfecto");
+  });
+
+  it("does not use menu/menuitem roles — disclosure with normal links", () => {
+    const html = renderToStaticMarkup(createElement(CustomerShellNav));
+    expect(html).not.toContain('role="menu"');
+    expect(html).not.toContain('role="menuitem"');
+    expect(html).not.toContain('role="none"');
   });
 
   it("keeps existing desktop tab labels", () => {
@@ -42,5 +50,19 @@ describe("CustomerShellNav", () => {
     const html = renderToStaticMarkup(createElement(CustomerShellNav));
     expect(html).toMatch(/aria-current="page"/);
     expect(html).toContain("Invoices");
+  });
+});
+
+describe("CustomerShellNav open disclosure markup", () => {
+  it("limits panel height and scrolls internally when expanded", async () => {
+    // Force open by rendering with a path and simulating the open panel via
+    // a second render path: open state is client-only, so assert the class
+    // contract from source for the max-height scroll container.
+    const fs = await import("node:fs");
+    const source = fs.readFileSync("src/components/customer-portal/CustomerShellNav.tsx", "utf8");
+    expect(source).toContain("max-h-[calc(100dvh-11rem)]");
+    expect(source).toContain("overflow-y-auto");
+    expect(source).not.toContain('role="menu"');
+    expect(source).not.toContain('role="menuitem"');
   });
 });
