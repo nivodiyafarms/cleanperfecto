@@ -170,10 +170,10 @@ describe("3-step wizard → Step 4 flow", () => {
         onEditExtras: () => {},
       }),
     );
-    expect(html).toContain("Inside Refrigerator");
-    expect(html).toContain("from $35.00");
-    expect(html).toContain("Sofa Cleaning — 2 seats");
-    expect(html).toContain("from $38.00");
+    expect(html).toContain("Included in your price");
+    expect(html).toContain("Inside Refrigerator (from $35.00)");
+    expect(html).toContain("Sofa Cleaning — 2 seats (from $38.00)");
+    expect(html).toContain("All items listed above are already included in your total.");
     expect(html).toContain("Edit extras");
     expect(html).not.toContain("<details");
     expect(html).not.toContain('type="checkbox"');

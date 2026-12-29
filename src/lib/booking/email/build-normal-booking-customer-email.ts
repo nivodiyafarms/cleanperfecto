@@ -7,10 +7,12 @@ import { isPayAfterServiceBooking } from "../cancellation-policy";
 import type { BookingEmailDetails } from "./booking-email-details";
 import {
   extrasLinesFromSnapshot,
-  formatExtraLines,
-  formatIncludedInPriceLines,
-  partitionExtraLines,
+  formatCustomerIncludedLines,
+  formatCustomerSeparateQuoteLines,
+  partitionCustomerExtraLines,
 } from "@/lib/quote/extras-lines";
+
+const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
 
 function formatMoney(amount: number): string {
   return `$${amount.toFixed(2)}`;
@@ -60,34 +62,52 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
 
   const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
-  // Final booked selection, itemized from the booking's own saved snapshot.
-  // Complete Move package (etc.) is already inside calculatedTotal — list
-  // under "Included in your price" with no separate dollar amount.
-  const { includedInPrice, optional } = partitionExtraLines(
+  // Final booked selection from the booking's saved snapshot.
+  // Priced extras already inside calculatedTotal → "Included in your price"
+  // (Complete Move package: label only; other priced extras keep amount/qty).
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(
     extrasLinesFromSnapshot(bookingOrder.pricingSnapshot)
   );
-  const includedLines = formatIncludedInPriceLines(includedInPrice);
-  const optionalLines = optional.length > 0 ? formatExtraLines(optional) : includedInPrice.length === 0 ? ["None"] : [];
+  const includedLines = formatCustomerIncludedLines(includedInPrice);
+  const separateLines = formatCustomerSeparateQuoteLines(separateQuote);
 
   const extrasTextBlocks: string[] = [];
   if (includedLines.length > 0) {
-    extrasTextBlocks.push("Included in your price:", ...includedLines.map((line) => `- ${line}`), "");
+    extrasTextBlocks.push(
+      "Included in your price:",
+      ...includedLines.map((line) => `- ${line}`),
+      "",
+      INCLUDED_IN_TOTAL_NOTE,
+      ""
+    );
   }
-  if (optionalLines.length > 0) {
-    extrasTextBlocks.push("Optional extras:", ...optionalLines.map((line) => `- ${line}`), "");
+  if (separateLines.length > 0) {
+    extrasTextBlocks.push(
+      "Additional services requiring a separate quote:",
+      ...separateLines.map((line) => `- ${line}`),
+      ""
+    );
+  } else if (includedLines.length === 0) {
+    extrasTextBlocks.push("Optional extras:", "- None", "");
   }
 
   const extrasHtmlBlocks: string[] = [];
   if (includedLines.length > 0) {
     extrasHtmlBlocks.push(
       "<p><strong>Included in your price:</strong></p>",
-      `<ul>${includedLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+      `<ul>${includedLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+      `<p>${escapeHtml(INCLUDED_IN_TOTAL_NOTE)}</p>`
     );
   }
-  if (optionalLines.length > 0) {
+  if (separateLines.length > 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Additional services requiring a separate quote:</strong></p>",
+      `<ul>${separateLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+    );
+  } else if (includedLines.length === 0) {
     extrasHtmlBlocks.push(
       "<p><strong>Optional extras:</strong></p>",
-      `<ul>${optionalLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+      "<ul><li>None</li></ul>"
     );
   }
 

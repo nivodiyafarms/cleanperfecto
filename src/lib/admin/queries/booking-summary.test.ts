@@ -101,6 +101,27 @@ describe("classifyBookingType", () => {
       })
     ).toBe("agreed_quote");
   });
+
+  it("classifies recurring before agreed-quote so recurring agreed visits never get one-time amounts", () => {
+    expect(
+      classifyBookingType({
+        bookingType: null,
+        frequency: "biweekly",
+        prepaidPackageId: null,
+        recurringScheduleId: "sched-agreed-1",
+        isAgreedQuote: true,
+      })
+    ).toBe("recurring");
+
+    expect(
+      resolveFinalScopeBaselineDisplay({
+        bookedTotal: 450,
+        hasVisitPricing: false,
+        isPrepaidPackage: false,
+        isRecurring: true,
+      })
+    ).toEqual({ kind: "no_estimate" });
+  });
 });
 
 describe("resolveFinalScopeBaselineDisplay", () => {
@@ -200,20 +221,13 @@ describe("Requests list passes recurringScheduleId", () => {
   });
 });
 
-describe("quote booked total uses calculated_total not quoteDisplayAmount", () => {
-  it("getAdminQuoteDetail maps booking calculatedTotal from num(calculated_total)", () => {
-    const source = readFileSync(join(process.cwd(), "src/lib/admin/queries/quotes.ts"), "utf8");
-    expect(source).toContain("// Use the actual saved calculated_total, not quoteDisplayAmount");
-    expect(source).toContain("calculatedTotal: num(b.calculated_total as number | string | null)");
-    // Must not wrap booking calculatedTotal in quoteDisplayAmount
-    expect(source).not.toMatch(/calculatedTotal:\s*quoteDisplayAmount\(\{/);
-  });
-
-  it("quote detail page hides booked total for prepaid and non-one-time bookings", () => {
+describe("quote detail page booked-total row gating", () => {
+  it("quote detail page uses savedBookingTotal and hides the row for prepaid/non-one-time", () => {
     const source = readFileSync(
       join(process.cwd(), "src/app/admin/(protected)/quotes/[quoteId]/page.tsx"),
       "utf8"
     );
+    expect(source).toContain("booked.savedBookingTotal");
     expect(source).toContain('booked.bookingType !== "prepaid_package"');
     expect(source).toContain('booked.frequency === "one_time"');
   });

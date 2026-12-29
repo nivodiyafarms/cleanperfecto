@@ -285,22 +285,23 @@ export function classifyBookingType(input: {
   recurringScheduleId: string | null | undefined;
   isAgreedQuote: boolean;
 }): BookingTypeKind {
-  // Prepaid package takes priority
+  // Prepaid package takes priority over everything else.
   if (input.bookingType === "prepaid_package" || (input.prepaidPackageId != null && input.prepaidPackageId !== "")) {
     return "prepaid_package";
   }
 
-  // Agreed quote (checked via snapshot)
-  if (input.isAgreedQuote) {
-    return "agreed_quote";
-  }
-
-  // Recurring (has recurring schedule or non-one-time frequency, but not prepaid)
+  // Recurring before agreed-quote: an agreed recurring visit must never be
+  // treated as a one-time agreed booking for financial display.
   if (
     (input.recurringScheduleId != null && input.recurringScheduleId !== "") ||
     (input.frequency != null && input.frequency !== "one_time")
   ) {
     return "recurring";
+  }
+
+  // Agreed quote (one-time only after recurring is ruled out)
+  if (input.isAgreedQuote) {
+    return "agreed_quote";
   }
 
   // One-time (has a booking with one_time frequency or no frequency)

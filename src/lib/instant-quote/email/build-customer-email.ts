@@ -6,32 +6,40 @@ import { SITE_CONTACT } from "@/lib/site-contact";
 import { getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml } from "./html-safety";
 import {
-  formatExtraLines,
-  formatIncludedInPriceLines,
-  partitionExtraLines,
+  formatCustomerIncludedLines,
+  formatCustomerSeparateQuoteLines,
+  partitionCustomerExtraLines,
   type ExtraLine,
 } from "@/lib/quote/extras-lines";
 
+const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
+
 /**
- * Customer-facing extras sections. Extras already inside the quoted total
- * (e.g. Complete Move package) go under "Included in your price" with NO
- * dollar amount — listing them under "Optional extras" with a $ amount next
- * to the total misleads customers into reading the total as exclusive.
+ * Customer-facing extras:
+ * - Everything already inside the displayed total → "Included in your price"
+ *   (Complete Move package: label only; other priced extras keep amount/qty)
+ * - Custom-quote / unpriced items → "Additional services requiring a separate quote"
  */
 function extrasText(extras: ExtraLine[] | undefined): string[] {
   // undefined = section omitted (legacy/manual paths). [] = explicitly none.
   if (!extras) return [];
-  const { includedInPrice, optional } = partitionExtraLines(extras);
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(extras);
   const lines: string[] = [];
   if (includedInPrice.length > 0) {
     lines.push(
       "Included in your price:",
-      ...formatIncludedInPriceLines(includedInPrice).map((line) => `- ${line}`),
+      ...formatCustomerIncludedLines(includedInPrice).map((line) => `- ${line}`),
+      "",
+      INCLUDED_IN_TOTAL_NOTE,
       ""
     );
   }
-  if (optional.length > 0) {
-    lines.push("Optional extras:", ...formatExtraLines(optional).map((line) => `- ${line}`), "");
+  if (separateQuote.length > 0) {
+    lines.push(
+      "Additional services requiring a separate quote:",
+      ...formatCustomerSeparateQuoteLines(separateQuote).map((line) => `- ${line}`),
+      ""
+    );
   } else if (includedInPrice.length === 0) {
     lines.push("Optional extras:", "- None", "");
   }
@@ -40,21 +48,22 @@ function extrasText(extras: ExtraLine[] | undefined): string[] {
 
 function extrasHtml(extras: ExtraLine[] | undefined): string[] {
   if (!extras) return [];
-  const { includedInPrice, optional } = partitionExtraLines(extras);
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(extras);
   const blocks: string[] = [];
   if (includedInPrice.length > 0) {
     blocks.push(
       "<p><strong>Included in your price:</strong></p>",
       "<ul>",
-      ...formatIncludedInPriceLines(includedInPrice).map((line) => `<li>${escapeHtml(line)}</li>`),
-      "</ul>"
+      ...formatCustomerIncludedLines(includedInPrice).map((line) => `<li>${escapeHtml(line)}</li>`),
+      "</ul>",
+      `<p>${escapeHtml(INCLUDED_IN_TOTAL_NOTE)}</p>`
     );
   }
-  if (optional.length > 0) {
+  if (separateQuote.length > 0) {
     blocks.push(
-      "<p><strong>Optional extras:</strong></p>",
+      "<p><strong>Additional services requiring a separate quote:</strong></p>",
       "<ul>",
-      ...formatExtraLines(optional).map((line) => `<li>${escapeHtml(line)}</li>`),
+      ...formatCustomerSeparateQuoteLines(separateQuote).map((line) => `<li>${escapeHtml(line)}</li>`),
       "</ul>"
     );
   } else if (includedInPrice.length === 0) {

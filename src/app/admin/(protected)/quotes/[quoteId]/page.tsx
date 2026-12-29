@@ -186,19 +186,26 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
             </div>
           )}
 
-          {/* Explanatory note for internal estimate vs booked total */}
+          {/* Explanatory note: only mention booked total when that row is shown */}
           {internalCalculatedEstimate !== null && (
             <p className="mt-2 text-xs text-muted">
               The internal estimate is used to calculate the quoted range.
-              {booked && booked.calculatedTotal !== null && " The booked total reflects the customer's booking price."}
+              {booked &&
+                booked.savedBookingTotal !== null &&
+                booked.bookingType !== "prepaid_package" &&
+                booked.frequency === "one_time" &&
+                " The booked total reflects the customer's booking price."}
             </p>
           )}
 
-          {/* Booked total (when booked) - only for one-time and agreed-quote, not prepaid/recurring */}
-          {booked && booked.calculatedTotal !== null && booked.bookingType !== "prepaid_package" && booked.frequency === "one_time" && (
+          {/* Booked total — uses savedBookingTotal (calculated_total), not quoteDisplayAmount */}
+          {booked &&
+            booked.savedBookingTotal !== null &&
+            booked.bookingType !== "prepaid_package" &&
+            booked.frequency === "one_time" && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-2 mt-2">
               <dt className="font-medium text-foreground">Booked total</dt>
-              <dd className="font-semibold text-foreground">{formatMoney(booked.calculatedTotal)}</dd>
+              <dd className="font-semibold text-foreground">{formatMoney(booked.savedBookingTotal)}</dd>
             </div>
           )}
 

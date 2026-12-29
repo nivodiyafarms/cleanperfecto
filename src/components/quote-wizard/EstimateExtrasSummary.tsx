@@ -1,7 +1,8 @@
 import {
+  formatCustomerIncludedLine,
+  formatCustomerSeparateQuoteLine,
   formatExtraLine,
-  formatIncludedInPriceLine,
-  partitionExtraLines,
+  partitionCustomerExtraLines,
   type ExtraLine,
 } from "@/lib/quote/extras-lines";
 
@@ -13,10 +14,12 @@ interface EstimateExtrasSummaryProps {
   onEditExtras: () => void;
 }
 
+const INCLUDED_IN_TOTAL_NOTE = "All items listed above are already included in your total.";
+
 /** Step 4 summary of the selected extras — replaces the repeated extras picker. */
 export default function EstimateExtrasSummary({ extras, pending, onEditExtras }: EstimateExtrasSummaryProps) {
-  const { includedInPrice, optional } = partitionExtraLines(extras ?? []);
-  const hasExtras = includedInPrice.length > 0 || optional.length > 0;
+  const { includedInPrice, separateQuote } = partitionCustomerExtraLines(extras ?? []);
+  const hasExtras = includedInPrice.length > 0 || separateQuote.length > 0;
 
   return (
     <div className="mt-6 rounded-3xl border border-border bg-white p-5 sm:p-6" data-testid="estimate-extras-summary">
@@ -40,29 +43,20 @@ export default function EstimateExtrasSummary({ extras, pending, onEditExtras }:
               <ul className="mt-1 divide-y divide-border">
                 {includedInPrice.map((line, index) => (
                   <li key={`included-${line.label}-${index}`} className="py-2 text-foreground">
-                    {formatIncludedInPriceLine(line)}
+                    {formatCustomerIncludedLine(line)}
                   </li>
                 ))}
               </ul>
+              <p className="mt-2 text-xs text-muted">{INCLUDED_IN_TOTAL_NOTE}</p>
             </div>
           )}
-          {optional.length > 0 && (
+          {separateQuote.length > 0 && (
             <div>
-              <p className="text-xs font-medium text-muted">Optional extras</p>
+              <p className="text-xs font-medium text-muted">Additional services requiring a separate quote</p>
               <ul className="mt-1 divide-y divide-border">
-                {optional.map((line, index) => (
-                  <li key={`optional-${line.label}-${index}`} className="flex justify-between gap-3 py-2">
-                    <span className="min-w-0 break-words text-foreground">
-                      {line.label}
-                      {line.quantityLabel ? ` — ${line.quantityLabel}` : ""}
-                    </span>
-                    <span className="shrink-0 text-muted">
-                      {line.customQuote
-                        ? "Custom quote"
-                        : line.amount !== null
-                          ? `${line.startingAt ? "from " : ""}$${line.amount.toFixed(2)}`
-                          : ""}
-                    </span>
+                {separateQuote.map((line, index) => (
+                  <li key={`separate-${line.label}-${index}`} className="py-2 text-foreground">
+                    {formatCustomerSeparateQuoteLine(line)}
                   </li>
                 ))}
               </ul>
@@ -73,7 +67,12 @@ export default function EstimateExtrasSummary({ extras, pending, onEditExtras }:
         <p className="mt-3 text-sm text-muted">No optional extras selected.</p>
       )}
       <span className="sr-only">
-        {[...includedInPrice.map(formatIncludedInPriceLine), ...optional.map(formatExtraLine)].join(", ")}
+        {[
+          ...includedInPrice.map(formatCustomerIncludedLine),
+          ...separateQuote.map(formatCustomerSeparateQuoteLine),
+          // Keep admin-style amounts in sr-only for accessibility parity with prior markup
+          ...(extras ?? []).map(formatExtraLine),
+        ].join(", ")}
       </span>
     </div>
   );
