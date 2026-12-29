@@ -52,7 +52,14 @@ export function BookingSummary({
 
   // Filter out move_package entries from extras to avoid duplication
   // (we display the Complete package separately with consistent formatting)
-  const filteredExtras = data.bookedExtras.filter((line) => line.kind !== "move_package");
+  const filteredBookedExtras = data.bookedExtras.filter((line) => line.kind !== "move_package");
+  const filteredQuoteExtras = data.originalQuotedExtras.filter((line) => line.kind !== "move_package");
+  
+  // Use booked extras if available, otherwise fall back to quote extras
+  // Never substitute quote extras when booking snapshot explicitly contains no extras
+  const hasBookingSnapshot = data.bookedExtras.length > 0 || data.bookedTotal !== null;
+  const filteredExtras = hasBookingSnapshot ? filteredBookedExtras : filteredQuoteExtras;
+  const isQuoteExtrasFallback = !hasBookingSnapshot && filteredQuoteExtras.length > 0;
   const hasExtras = filteredExtras.length > 0;
 
   // Build package/booking type label
@@ -119,7 +126,9 @@ export function BookingSummary({
       {/* Package & Add-ons section */}
       {(isMoveComplete || hasExtras) && expanded && (
         <div className="mt-4 space-y-2">
-          <p className="text-xs font-medium text-muted">Package & Add-ons</p>
+          <p className="text-xs font-medium text-muted">
+            {isQuoteExtrasFallback ? "Originally quoted extras" : "Package & Add-ons"}
+          </p>
           <ul className="space-y-1 text-sm">
             {/* Complete Move package - shown exactly once */}
             {isMoveComplete && (
@@ -156,9 +165,11 @@ export function BookingSummary({
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted">
-            Package and selected extras are already included in the booked total.
-          </p>
+          {!isQuoteExtrasFallback && (
+            <p className="text-xs text-muted">
+              Package and selected extras are already included in the booked total.
+            </p>
+          )}
         </div>
       )}
 

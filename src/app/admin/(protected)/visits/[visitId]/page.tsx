@@ -6,7 +6,11 @@ import { CANCELLATION_POLICY_TIERS } from "@/lib/booking/cancellation-policy";
 import { listCleaners } from "@/lib/admin/queries/cleaners";
 import { findServiceVisitDetail, listServiceFeeAssessments, listServiceVisitEvents } from "@/lib/admin/queries/service-visits";
 import { resolveDurationInputForVisit } from "@/lib/admin/queries/visit-scope";
-import { resolveBookingSummaryForVisit, getCleaningTypeLabel } from "@/lib/admin/queries/booking-summary";
+import {
+  resolveBookingSummaryForVisit,
+  resolveFinalScopeBaselineDisplay,
+  getCleaningTypeLabel,
+} from "@/lib/admin/queries/booking-summary";
 import { cancelVisitAction, completeVisitAction, markWorkFinishedAction, reassignCleanersAction, rescheduleVisitAction, waiveFeeAction } from "@/lib/admin/actions/schedule-actions";
 import { confirmVisitPricingAction, editRecurringCadenceAction, editRecurringVisitDateAction } from "@/lib/admin/actions/recurring-actions";
 import {
@@ -158,10 +162,15 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   });
 
   // The baseline total for one-time/agreed-quote visits when no service_visit_pricing exists yet.
-  // PR #36 scope: Only use booking_orders.calculated_total for one-time and agreed-quote.
-  // For recurring/prepaid, bookingSummary.bookedTotal is null to preserve existing production behavior.
-  // The existing production behavior for recurring/prepaid is to show visitPricing?.totalAmount or "No estimate yet".
-  const bookingBaselineTotal = bookingSummary?.bookedTotal ?? bookingOrder?.calculatedTotal ?? null;
+  // PR #36 scope: ONLY use bookingSummary.bookedTotal (already null for prepaid/recurring).
+  // Do NOT fall back to bookingOrder.calculatedTotal — that would bypass the prepaid/recurring exclusion.
+  const bookingBaselineTotal = bookingSummary?.bookedTotal ?? null;
+  const finalScopeBaseline = resolveFinalScopeBaselineDisplay({
+    bookedTotal: bookingBaselineTotal,
+    hasVisitPricing: visitPricing != null,
+    isPrepaidPackage: bookingSummary?.isPrepaidPackage ?? false,
+    isRecurring: bookingSummary?.isRecurring ?? false,
+  });
 
   const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
 
@@ -447,12 +456,12 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
           {/* Final Scope pricing - preserves production behavior */}
           <dl className="space-y-1 text-sm text-foreground">
             {/* For one-time/agreed-quote visits with no pricing row yet, show the booked baseline */}
-            {bookingBaselineTotal !== null && !visitPricing && !bookingSummary?.isPrepaidPackage && !bookingSummary?.isRecurring && (
+            {finalScopeBaseline.kind === "one_time_baseline" && (
               <>
-                <div>Booked total: {formatMoney(bookingBaselineTotal)}</div>
-                <div className="text-muted">Additional charges: {formatMoney(0)}</div>
-                <div className="text-muted">Adjustments: {formatMoney(0)}</div>
-                <div className="font-medium">Total to send: {formatMoney(bookingBaselineTotal)}</div>
+                <div>Booked total: {formatMoney(finalScopeBaseline.bookedTotal)}</div>
+                <div className="text-muted">Additional charges: {formatMoney(finalScopeBaseline.additionalCharges)}</div>
+                <div className="text-muted">Adjustments: {formatMoney(finalScopeBaseline.adjustments)}</div>
+                <div className="font-medium">Total to send: {formatMoney(finalScopeBaseline.totalToSend)}</div>
               </>
             )}
 
@@ -466,23 +475,11 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               </>
             )}
 
-            {/* Fallback when no pricing and no verified booked total (preserves production "No estimate yet") */}
-            {!visitPricing && bookingBaselineTotal === null && (
+            {/* Fallback when no pricing and no verified one-time booked total (preserves production "No estimate yet") */}
+            {!visitPricing && finalScopeBaseline.kind === "no_estimate" && (
               <div>Final (current estimate): No estimate yet</div>
             )}
 
-            {/* Fallback for prepaid/recurring visits - preserve production behavior */}
-            {!visitPricing && (bookingSummary?.isPrepaidPackage || bookingSummary?.isRecurring) && (
-              <div>Final (current estimate): No estimate yet</div>
-            )}
-
-            <div>
-              Customer approval required:{" "}
-              <span className={visitPricing?.requiresCustomerApproval ? "font-semibold text-amber-700" : "font-semibold text-emerald-700"}>
-                {visitPricing?.requiresCustomerApproval ? "YES" : "NO"}
-              </span>
-            </div>
-            <div className="text-xs text-muted">Final Total sent: {finalTotalAlreadySent ? "Yes" : "Not yet"}</div>
           </dl>
 
           {/* Package inclusion note when applicable */}
@@ -499,6 +496,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
             </p>
           )}
 
+          {/* Customer approval and Final Total status - appears exactly once */}
           <div className="flex items-center gap-4 text-sm">
             <div>
               Customer approval required:{" "}

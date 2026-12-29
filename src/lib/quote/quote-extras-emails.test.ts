@@ -98,6 +98,40 @@ describe("quote emails itemize every selected extra", () => {
     expect(buildInstantQuoteAdminEmail(details).text).toMatch(/--- Add-ons ---\nNone/);
     expect(buildInstantQuoteCustomerEmail(details).text).toMatch(/Optional extras:\n- None/);
   });
+
+  it("Complete Move package appears under Included in your price with no $ amount; main price unchanged", () => {
+    const moveInput: CalculationInput = {
+      ...input,
+      cleaningType: "move",
+      squareFeet: 1800,
+      movePackageLevel: "complete",
+      addOnIds: [],
+      specialRooms: undefined,
+      quantifiedAddOns: undefined,
+      outdoorSelection: undefined,
+    };
+    const result = calculateEstimate(moveInput);
+    expect(result.movePackageLevel).toBe("complete");
+    expect(typeof result.moveCompleteUpgrade).toBe("number");
+    expect(result.range).not.toBeNull();
+
+    const moveRaw = { ...rawInput, cleaningType: "move" as const };
+    const details = buildInstantQuoteEmailDetails(moveRaw, okResult(moveInput), {
+      input: moveInput,
+      result,
+    });
+    const customer = buildInstantQuoteCustomerEmail(details);
+
+    // Main customer price is still the range upper bound.
+    expect(customer.text).toContain(`$${result.range!.upper}`);
+    expect(customer.text).toContain("Included in your price:");
+    expect(customer.text).toContain("- Complete Move-In/Move-Out package");
+    // Must NOT list the Complete package under Optional extras with a dollar amount.
+    expect(customer.text).not.toMatch(/Optional extras:[\s\S]*Complete Move-In\/Move-Out package — \$/);
+    expect(customer.html).toContain("Included in your price:");
+    expect(customer.html).toContain("Complete Move-In/Move-Out package");
+    expect(customer.html).not.toMatch(/Optional extras:[\s\S]*Complete Move-In\/Move-Out package — \$/);
+  });
 });
 
 function bookingDetails(snapshotInput: CalculationInput): BookingEmailDetails {

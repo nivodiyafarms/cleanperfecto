@@ -241,6 +241,40 @@ export interface ResolveBookingSummaryInput {
 }
 
 /**
+ * Final Scope baseline display for one-time / agreed-quote visits when no
+ * service_visit_pricing row exists yet. Prepaid and recurring never use this
+ * path — they keep production "No estimate yet" until visit pricing exists.
+ */
+export type FinalScopeBaselineDisplay =
+  | { kind: "one_time_baseline"; bookedTotal: number; additionalCharges: number; adjustments: number; totalToSend: number }
+  | { kind: "no_estimate" };
+
+export function resolveFinalScopeBaselineDisplay(input: {
+  bookedTotal: number | null;
+  hasVisitPricing: boolean;
+  isPrepaidPackage: boolean;
+  isRecurring: boolean;
+}): FinalScopeBaselineDisplay {
+  if (input.hasVisitPricing) {
+    // Visit pricing is rendered separately by the page — not this helper.
+    return { kind: "no_estimate" };
+  }
+  if (input.isPrepaidPackage || input.isRecurring) {
+    return { kind: "no_estimate" };
+  }
+  if (input.bookedTotal != null) {
+    return {
+      kind: "one_time_baseline",
+      bookedTotal: input.bookedTotal,
+      additionalCharges: 0,
+      adjustments: 0,
+      totalToSend: input.bookedTotal,
+    };
+  }
+  return { kind: "no_estimate" };
+}
+
+/**
  * Determines the booking type classification.
  * Properly checks for null/undefined using nullish coalescing.
  */
@@ -295,7 +329,7 @@ export async function resolveBookingSummaryForVisit(
   const supabase = createSupabaseAdminClient();
   const bookingRepo = createSupabaseBookingRepository();
 
-  // Fetch customer info - always needed
+  // Fetch customer info - may be missing for edge cases
   const { data: customer, error: customerError } = await supabase
     .from("customers")
     .select("id,name,email,phone")
@@ -306,10 +340,7 @@ export async function resolveBookingSummaryForVisit(
     throw new Error(`[booking-summary] customer lookup failed: ${customerError.message}`);
   }
 
-  // If no customer found, we can't display anything meaningful
-  if (!customer) {
-    return null;
-  }
+  // Continue even if customer not found - we can still show visit/quote info
 
   let bookingOrder: BookingOrderRow | null = null;
   let quoteSnapshot: PricingSnapshotRow | null = null;
@@ -398,9 +429,9 @@ export async function resolveBookingSummaryForVisit(
   const halfBathrooms = snapshotInput?.rooms?.halfBathrooms ?? null;
 
   return {
-    customerName: customer.name ?? "Unknown customer",
-    customerEmail: customer.email ?? null,
-    customerPhone: customer.phone ?? null,
+    customerName: customer?.name ?? "Unknown customer",
+    customerEmail: customer?.email ?? null,
+    customerPhone: customer?.phone ?? null,
     quoteRequestId: quoteId,
     customerMessage,
 

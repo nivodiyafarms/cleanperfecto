@@ -5,7 +5,12 @@ import { formatRequestedStartTime } from "../format-start-time";
 import { getFrequencyLabel } from "@/lib/quote/frequency";
 import { isPayAfterServiceBooking } from "../cancellation-policy";
 import type { BookingEmailDetails } from "./booking-email-details";
-import { extrasLinesFromSnapshot, formatExtraLines } from "@/lib/quote/extras-lines";
+import {
+  extrasLinesFromSnapshot,
+  formatExtraLines,
+  formatIncludedInPriceLines,
+  partitionExtraLines,
+} from "@/lib/quote/extras-lines";
 
 function formatMoney(amount: number): string {
   return `$${amount.toFixed(2)}`;
@@ -56,7 +61,35 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
   const payAfterService = isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot);
   const offer = savedOfferLines(details);
   // Final booked selection, itemized from the booking's own saved snapshot.
-  const extrasLines = formatExtraLines(extrasLinesFromSnapshot(bookingOrder.pricingSnapshot));
+  // Complete Move package (etc.) is already inside calculatedTotal — list
+  // under "Included in your price" with no separate dollar amount.
+  const { includedInPrice, optional } = partitionExtraLines(
+    extrasLinesFromSnapshot(bookingOrder.pricingSnapshot)
+  );
+  const includedLines = formatIncludedInPriceLines(includedInPrice);
+  const optionalLines = optional.length > 0 ? formatExtraLines(optional) : includedInPrice.length === 0 ? ["None"] : [];
+
+  const extrasTextBlocks: string[] = [];
+  if (includedLines.length > 0) {
+    extrasTextBlocks.push("Included in your price:", ...includedLines.map((line) => `- ${line}`), "");
+  }
+  if (optionalLines.length > 0) {
+    extrasTextBlocks.push("Optional extras:", ...optionalLines.map((line) => `- ${line}`), "");
+  }
+
+  const extrasHtmlBlocks: string[] = [];
+  if (includedLines.length > 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Included in your price:</strong></p>",
+      `<ul>${includedLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+    );
+  }
+  if (optionalLines.length > 0) {
+    extrasHtmlBlocks.push(
+      "<p><strong>Optional extras:</strong></p>",
+      `<ul>${optionalLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+    );
+  }
 
   const textLines = [
     `Hi ${customerName},`,
@@ -68,9 +101,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `Requested time: ${timeWindowLabel}`,
     `Booking price on file: ${formatMoney(bookingOrder.calculatedTotal)}`,
     "",
-    "Optional extras:",
-    ...extrasLines.map((line) => `- ${line}`),
-    "",
+    ...extrasTextBlocks,
     ...offer.text,
     ...(payAfterService
       ? [
@@ -92,8 +123,7 @@ export function buildNormalBookingCustomerEmail(details: BookingEmailDetails) {
     `<li><strong>Requested time:</strong> ${escapeHtml(timeWindowLabel)}</li>`,
     `<li><strong>Booking price on file:</strong> ${escapeHtml(formatMoney(bookingOrder.calculatedTotal))}</li>`,
     "</ul>",
-    "<p><strong>Optional extras:</strong></p>",
-    `<ul>${extrasLines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+    ...extrasHtmlBlocks,
     ...offer.html,
     ...(payAfterService
       ? [

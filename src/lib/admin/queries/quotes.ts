@@ -146,6 +146,7 @@ export interface AdminQuoteBooking {
   bookingType: string;
   frequency: string;
   createdAt: string;
+  /** The actual saved booking total from booking_orders.calculated_total */
   calculatedTotal: number | null;
   pricingSnapshot: PricingSnapshotRow | null;
   selectedAddOnIds: string[];
@@ -225,11 +226,8 @@ export async function getAdminQuoteDetail(quoteId: string): Promise<AdminQuoteDe
     bookingType: String(b.booking_type),
     frequency: String(b.frequency),
     createdAt: String(b.created_at),
-    calculatedTotal: quoteDisplayAmount({
-      prepaid_package_total: b.prepaid_package_total as number | null,
-      display_range_upper: b.display_range_upper as number | null,
-      calculated_total: b.calculated_total as number | null,
-    }),
+    // Use the actual saved calculated_total, not quoteDisplayAmount
+    calculatedTotal: num(b.calculated_total as number | string | null),
     pricingSnapshot: (b.pricing_snapshot as PricingSnapshotRow | null) ?? null,
     selectedAddOnIds: Array.isArray(b.selected_add_on_ids) ? (b.selected_add_on_ids as string[]) : [],
   }));

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { calculateEstimate } from "@/lib/pricing/calculate-estimate";
 import type { CalculationInput } from "@/lib/pricing/types";
-import { extrasLinesFromSnapshot, formatExtraLines } from "./extras-lines";
+import {
+  extrasLinesFromSnapshot,
+  formatExtraLines,
+  formatIncludedInPriceLines,
+  isIncludedInPriceExtra,
+  partitionExtraLines,
+} from "./extras-lines";
 import {
   extrasSelectionFromSnapshotInput,
   hasAnyExtras,
@@ -89,11 +95,20 @@ describe("extrasLinesFromSnapshot", () => {
     expect(lines.join("\n")).toMatch(/custom quote/);
   });
 
-  it("Complete Move package is listed", () => {
-    const lines = formatExtraLines(
-      extrasLinesFromSnapshot(snap(base({ cleaningType: "move", squareFeet: 1800, movePackageLevel: "complete" })))
+  it("Complete Move package is listed as included-in-price (no separate $ amount)", () => {
+    const extras = extrasLinesFromSnapshot(
+      snap(base({ cleaningType: "move", squareFeet: 1800, movePackageLevel: "complete" }))
     );
-    expect(lines.join("\n")).toMatch(/Complete Move/);
+    const moveLine = extras.find((line) => line.kind === "move_package");
+    expect(moveLine).toBeDefined();
+    expect(isIncludedInPriceExtra(moveLine!)).toBe(true);
+    expect(formatExtraLines([moveLine!])[0]).toBe("Complete Move-In/Move-Out package");
+    expect(formatExtraLines([moveLine!])[0]).not.toMatch(/\$/);
+
+    const { includedInPrice, optional } = partitionExtraLines(extras);
+    expect(includedInPrice.some((line) => line.kind === "move_package")).toBe(true);
+    expect(optional.some((line) => line.kind === "move_package")).toBe(false);
+    expect(formatIncludedInPriceLines(includedInPrice).join("\n")).toContain("Complete Move-In/Move-Out package");
   });
 
   it("historical quotes without extras or without a snapshot stay readable", () => {

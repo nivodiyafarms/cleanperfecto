@@ -194,8 +194,8 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
             </p>
           )}
 
-          {/* Booked total (when booked) */}
-          {booked && booked.calculatedTotal !== null && (
+          {/* Booked total (when booked) - only for one-time and agreed-quote, not prepaid/recurring */}
+          {booked && booked.calculatedTotal !== null && booked.bookingType !== "prepaid_package" && booked.frequency === "one_time" && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-2 mt-2">
               <dt className="font-medium text-foreground">Booked total</dt>
               <dd className="font-semibold text-foreground">{formatMoney(booked.calculatedTotal)}</dd>

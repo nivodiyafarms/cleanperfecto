@@ -135,8 +135,46 @@ export function extrasLinesFromSnapshot(snapshot: PricingSnapshotLike | null | u
   return lines;
 }
 
+/**
+ * True when this extra's price is already inside calculatedTotal / range.upper
+ * (e.g. Complete Move package upgrade). Must not be listed as a separate
+ * optional charge with a dollar amount next to the customer-facing total.
+ */
+export function isIncludedInPriceExtra(line: ExtraLine): boolean {
+  if (line.kind === "included") return true;
+  // Complete Move package upgrade is added into calculatedTotal before the
+  // customer-facing range is built — never show it as an optional $ add-on.
+  if (line.kind === "move_package" && !line.customQuote) return true;
+  return false;
+}
+
+/** Split extras into included-in-price vs separately optional. */
+export function partitionExtraLines(lines: ExtraLine[]): {
+  includedInPrice: ExtraLine[];
+  optional: ExtraLine[];
+} {
+  const includedInPrice: ExtraLine[] = [];
+  const optional: ExtraLine[] = [];
+  for (const line of lines) {
+    if (isIncludedInPriceExtra(line)) includedInPrice.push(line);
+    else optional.push(line);
+  }
+  return { includedInPrice, optional };
+}
+
+/** Label only — no dollar amount (price already in the customer total). */
+export function formatIncludedInPriceLine(line: ExtraLine): string {
+  return line.label;
+}
+
+export function formatIncludedInPriceLines(lines: ExtraLine[]): string[] {
+  return lines.map(formatIncludedInPriceLine);
+}
+
 /** "Inside Oven — $30.00", "Sofa Cleaning — 3 seats — $57.00", "Large Patio — custom quote". */
 export function formatExtraLine(line: ExtraLine): string {
+  // Included-in-price lines never carry a separate dollar amount.
+  if (isIncludedInPriceExtra(line)) return formatIncludedInPriceLine(line);
   const parts = [line.label];
   if (line.quantityLabel) parts.push(line.quantityLabel);
   if (line.customQuote) parts.push("custom quote");

@@ -5,21 +5,62 @@ import {
 import { SITE_CONTACT } from "@/lib/site-contact";
 import { getInstantQuoteCleaningTypeLabel, getInstantQuoteFrequencyLabel, getInstantQuotePropertyTypeLabel } from "./labels";
 import { escapeHtml } from "./html-safety";
-import { formatExtraLines, type ExtraLine } from "@/lib/quote/extras-lines";
+import {
+  formatExtraLines,
+  formatIncludedInPriceLines,
+  partitionExtraLines,
+  type ExtraLine,
+} from "@/lib/quote/extras-lines";
 
+/**
+ * Customer-facing extras sections. Extras already inside the quoted total
+ * (e.g. Complete Move package) go under "Included in your price" with NO
+ * dollar amount — listing them under "Optional extras" with a $ amount next
+ * to the total misleads customers into reading the total as exclusive.
+ */
 function extrasText(extras: ExtraLine[] | undefined): string[] {
+  // undefined = section omitted (legacy/manual paths). [] = explicitly none.
   if (!extras) return [];
-  return ["Optional extras:", ...formatExtraLines(extras).map((line) => `- ${line}`), ""];
+  const { includedInPrice, optional } = partitionExtraLines(extras);
+  const lines: string[] = [];
+  if (includedInPrice.length > 0) {
+    lines.push(
+      "Included in your price:",
+      ...formatIncludedInPriceLines(includedInPrice).map((line) => `- ${line}`),
+      ""
+    );
+  }
+  if (optional.length > 0) {
+    lines.push("Optional extras:", ...formatExtraLines(optional).map((line) => `- ${line}`), "");
+  } else if (includedInPrice.length === 0) {
+    lines.push("Optional extras:", "- None", "");
+  }
+  return lines;
 }
 
 function extrasHtml(extras: ExtraLine[] | undefined): string[] {
   if (!extras) return [];
-  return [
-    "<p><strong>Optional extras:</strong></p>",
-    "<ul>",
-    ...formatExtraLines(extras).map((line) => `<li>${escapeHtml(line)}</li>`),
-    "</ul>",
-  ];
+  const { includedInPrice, optional } = partitionExtraLines(extras);
+  const blocks: string[] = [];
+  if (includedInPrice.length > 0) {
+    blocks.push(
+      "<p><strong>Included in your price:</strong></p>",
+      "<ul>",
+      ...formatIncludedInPriceLines(includedInPrice).map((line) => `<li>${escapeHtml(line)}</li>`),
+      "</ul>"
+    );
+  }
+  if (optional.length > 0) {
+    blocks.push(
+      "<p><strong>Optional extras:</strong></p>",
+      "<ul>",
+      ...formatExtraLines(optional).map((line) => `<li>${escapeHtml(line)}</li>`),
+      "</ul>"
+    );
+  } else if (includedInPrice.length === 0) {
+    blocks.push("<p><strong>Optional extras:</strong></p>", "<ul>", "<li>None</li>", "</ul>");
+  }
+  return blocks;
 }
 import type { InstantQuoteEmailDetails } from "./build-email-details";
 
