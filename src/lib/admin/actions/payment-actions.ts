@@ -8,12 +8,14 @@ import { InvalidVisitStateError, LegacyPackageTaxUnknownError } from "@/lib/sche
 import { createStripeVisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { recordExternalPayment } from "@/lib/payments/record-external-payment";
 import { recordCashOrZellePayment } from "@/lib/payments/record-cash-or-zelle-payment";
+import { recordOutsidePayment } from "@/lib/payments/record-outside-payment";
+import { isOwnerEquivalent } from "@/lib/admin/rbac/capabilities";
+import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { collectServiceFeeExternally } from "@/lib/payments/collect-service-fee";
 import { refundPrepaidPackage } from "@/lib/payments/refund-prepaid-package";
 import { refundVisitPayment } from "@/lib/payments/refund-visit-payment";
 import { retryExternalTaxSync } from "@/lib/payments/retry-external-tax-sync";
 import { retryTaxReversal } from "@/lib/payments/retry-tax-reversal";
-import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { actionError, actionOk, type ActionResult } from "./types";
 
 /**
@@ -109,6 +111,79 @@ export async function recordCashOrZellePaymentAction(_prevState: ActionResult | 
 
   revalidatePath("/admin");
   return actionOk("Payment recorded.");
+}
+
+/**
+ * CP-24 — Owner-only "Record Outside Payment". Never charges Stripe and
+ * never enqueues customer emails/texts/reminders/review requests. Distinct
+ * from recordCashOrZellePaymentAction (operations-permitted, post-completion,
+ * Stripe Tax). Operations admins are refused here even on a direct call.
+ */
+export async function recordOutsidePaymentAction(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const admin = await requireAdmin();
+  assertCapability(admin.role, "record_outside_payment");
+  if (!isOwnerEquivalent(admin.role)) {
+    return actionError("Only an owner admin can record an outside payment.");
+  }
+
+  const repo = createSupabaseSchedulingRepository();
+  const bookingRepo = createSupabaseBookingRepository();
+
+  const serviceVisitId = String(formData.get("serviceVisitId") ?? "");
+  const paymentMethodType = String(formData.get("paymentMethodType") ?? "");
+  const serviceAmount = Number(formData.get("serviceAmount") ?? "");
+  const taxAmount = Number(formData.get("taxAmount") ?? "");
+  const tipAmount = Number(formData.get("tipAmount") ?? "0");
+  const totalReceived = Number(formData.get("totalReceived") ?? "");
+  const paymentReceivedOn = String(formData.get("paymentReceivedOn") ?? "");
+  const externalPaymentReference = String(formData.get("externalPaymentReference") ?? "").trim() || null;
+  const privateNote = String(formData.get("privateNote") ?? "").trim() || null;
+  const taxManualReason = String(formData.get("taxManualReason") ?? "").trim() || null;
+  const confirmCompleted = String(formData.get("confirmCompleted") ?? "") === "on" || String(formData.get("confirmCompleted") ?? "") === "true";
+  const confirmReceived = String(formData.get("confirmReceived") ?? "") === "on" || String(formData.get("confirmReceived") ?? "") === "true";
+
+  if (!serviceVisitId || (paymentMethodType !== "zelle" && paymentMethodType !== "cash")) {
+    return actionError("Choose Zelle or Cash.");
+  }
+
+  try {
+    const visit = await repo.findServiceVisitById(serviceVisitId);
+    if (!visit) return actionError("Visit not found.");
+    const booking = visit.bookingOrderId ? await bookingRepo.findBookingOrderById(visit.bookingOrderId) : null;
+
+    const result = await recordOutsidePayment(repo, {
+      serviceVisitId,
+      paymentMethodType,
+      serviceAmount,
+      taxAmount,
+      tipAmount,
+      totalReceived,
+      paymentReceivedOn,
+      externalPaymentReference,
+      privateNote,
+      taxManualReason,
+      confirmCompleted,
+      confirmReceived,
+      actorAdminUserId: admin.adminUserId,
+      actorRole: admin.role,
+      isOwner: true,
+      booking: booking
+        ? {
+            calculatedTotal: booking.calculatedTotal,
+            bookingType: booking.bookingType,
+            frequency: booking.frequency,
+          }
+        : null,
+    });
+
+    revalidatePath("/admin");
+    revalidatePath(`/admin/visits/${serviceVisitId}`);
+    if (result.alreadyRecorded) return actionOk("Outside payment was already recorded.");
+    return actionOk("Outside payment recorded. Customer notifications suppressed.");
+  } catch (error) {
+    if (error instanceof InvalidVisitStateError) return actionError(error.message);
+    throw error;
+  }
 }
 
 /**

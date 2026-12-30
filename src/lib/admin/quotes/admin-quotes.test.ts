@@ -56,7 +56,10 @@ const db = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => {
   function builder(table: string) {
     const state: { filters: ((row: Record<string, unknown>) => boolean)[]; from?: number; to?: number } = { filters: [] };
-    const rows = () => (table === "quote_requests" ? db.quotes : db.bookings).filter((r) => state.filters.every((f) => f(r)));
+    const rows = () =>
+      (table === "quote_requests" ? db.quotes : table === "booking_orders" ? db.bookings : table === "service_visits" ? [] : db.bookings).filter((r) =>
+        state.filters.every((f) => f(r))
+      );
     const api: Record<string, unknown> = {
       select: () => api,
       order: () => api,

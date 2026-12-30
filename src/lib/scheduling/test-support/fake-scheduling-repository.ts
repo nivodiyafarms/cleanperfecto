@@ -100,6 +100,16 @@ export function createFakeSchedulingRepository(
     dayOverrides?: SchedulingDayOverrideRow[];
     serviceVisits?: ServiceVisitRow[];
     prepaidPackages?: PrepaidPackageRow[];
+    /** CP-24 — owner verification mirror of admin_users.role */
+    adminUsers?: Array<{ id: string; role: string }>;
+    /** CP-24 — frozen booking totals used when creating confirmed pricing */
+    bookingOrders?: Array<{
+      id: string;
+      calculatedTotal: number;
+      bookingType: string;
+      frequency: string;
+      pricingSnapshot?: Record<string, unknown>;
+    }>;
   } = {}
 ) {
   const cleaners = [...(seed.cleaners ?? [])];
@@ -112,6 +122,18 @@ export function createFakeSchedulingRepository(
 
   const prepaidPackagesById = new Map<string, PrepaidPackageRow>();
   for (const p of seed.prepaidPackages ?? []) prepaidPackagesById.set(p.id, p);
+
+  const adminUsersById = new Map<string, { id: string; role: string }>();
+  for (const a of seed.adminUsers ?? []) adminUsersById.set(a.id, a);
+
+  const bookingOrdersById = new Map<string, {
+    id: string;
+    calculatedTotal: number;
+    bookingType: string;
+    frequency: string;
+    pricingSnapshot?: Record<string, unknown>;
+  }>();
+  for (const b of seed.bookingOrders ?? []) bookingOrdersById.set(b.id, b);
 
   const assignments: FakeAssignment[] = [];
   const events: ServiceVisitEventRow[] = [];
@@ -1559,6 +1581,268 @@ export function createFakeSchedulingRepository(
         financialAuditLog.push(auditRow);
 
         return { ok: true as const, record: updatedPayment };
+      });
+    },
+    async recordOutsideVisitPaymentWithAudit(input) {
+      return withVisitPaymentClaimLock(input.serviceVisitId, async () => {
+        const actor = adminUsersById.get(input.actorAdminUserId);
+        if (!actor) throw new InvalidVisitStateError("Only an owner admin can record an outside payment.");
+        if (actor.role !== "owner_admin" && actor.role !== "admin") {
+          throw new InvalidVisitStateError("Only an owner admin can record an outside payment.");
+        }
+
+        const visit = serviceVisitsById.get(input.serviceVisitId);
+        if (!visit) throw new InvalidVisitStateError(`service_visit ${input.serviceVisitId} not found`);
+        if (visit.status === "cancelled") throw new InvalidVisitStateError("Cancelled visits cannot receive an outside payment.");
+        if (visit.status === "requested") throw new InvalidVisitStateError("Unconfirmed visit requests cannot receive an outside payment.");
+        if (visit.prepaidPackageId) throw new InvalidVisitStateError("Outside payment is not available for prepaid or recurring visits.");
+        if (visit.recurringScheduleId || (visit.frequency != null && visit.frequency !== "one_time")) {
+          throw new InvalidVisitStateError("Outside payment is not available for prepaid or recurring visits.");
+        }
+        if (!visit.bookingOrderId) throw new InvalidVisitStateError("A verified booking price is required before recording an outside payment.");
+
+        const booking = bookingOrdersById.get(visit.bookingOrderId);
+        if (!booking) throw new InvalidVisitStateError("A verified booking price is required before recording an outside payment.");
+        if (booking.bookingType === "prepaid_package" || booking.bookingType === "recurring" || booking.frequency !== "one_time") {
+          throw new InvalidVisitStateError("Outside payment is not available for prepaid or recurring visits.");
+        }
+
+        const expectedTotal = roundToCents(input.serviceAmount + input.taxAmount + input.tipAmount);
+        if (expectedTotal !== roundToCents(input.totalReceived)) {
+          throw new InvalidVisitStateError("Service + tax + tip must equal the total received.");
+        }
+        if (input.paymentReceivedOn > new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date())) {
+          throw new InvalidVisitStateError("Date received cannot be in the future (America/Chicago).");
+        }
+        // Fail closed before any mutation when tests simulate audit/DB failure.
+        if (financialAuditControl.simulateFailure) {
+          throw new Error("[fake-scheduling] simulated financial_audit_log insert failure — no state was mutated");
+        }
+
+        let pricing = servicePricingByVisitId.get(input.serviceVisitId) ?? null;
+        if (pricing) {
+          if (pricing.priceStatus === "pending_customer_approval" || pricing.requiresCustomerApproval) {
+            throw new InvalidVisitStateError("Resolve the pending customer pricing approval before recording an outside payment.");
+          }
+          if (pricing.priceStatus === "revision_in_progress") {
+            throw new InvalidVisitStateError("A pricing revision is in progress — finish or cancel it before recording an outside payment.");
+          }
+          if ((pricing.customChargeAmount ?? 0) !== 0 || (pricing.customDiscountAmount ?? 0) !== 0) {
+            throw new InvalidVisitStateError("Unresolved pricing adjustments/credits must be cleared before recording an outside payment.");
+          }
+          if (pricing.priceStatus === "confirmed") {
+            if (roundToCents(pricing.amountDueFromCustomer) !== roundToCents(input.serviceAmount)) {
+              throw new InvalidVisitStateError("Service amount must match the confirmed pricing or verified booking total.");
+            }
+          } else if (pricing.priceStatus === "estimated") {
+            if (visit.status === "completed") {
+              throw new InvalidVisitStateError("This visit is not eligible for an outside payment.");
+            }
+            if (
+              roundToCents(pricing.amountDueFromCustomer) !== roundToCents(booking.calculatedTotal) ||
+              roundToCents(input.serviceAmount) !== roundToCents(booking.calculatedTotal)
+            ) {
+              throw new InvalidVisitStateError("Service amount must match the confirmed pricing or verified booking total.");
+            }
+            pricing = {
+              ...pricing,
+              priceStatus: "confirmed",
+              previouslyApprovedAmount: pricing.amountDueFromCustomer,
+              confirmedAt: new Date(),
+              confirmedBy: `admin:${input.actorAdminUserId}`,
+              paymentStatus: pricing.amountDueFromCustomer > 0 ? "awaiting_payment" : pricing.paymentStatus,
+            };
+            servicePricingByVisitId.set(input.serviceVisitId, pricing);
+          } else {
+            throw new InvalidVisitStateError("This visit is not eligible for an outside payment.");
+          }
+        } else {
+          if (roundToCents(input.serviceAmount) !== roundToCents(booking.calculatedTotal)) {
+            throw new InvalidVisitStateError("Service amount must match the confirmed pricing or verified booking total.");
+          }
+          pricing = {
+            id: randomUUID(),
+            serviceVisitId: input.serviceVisitId,
+            pricingVersion: "outside_payment_v1",
+            pricingSnapshot: booking.pricingSnapshot ?? {},
+            baseAmount: booking.calculatedTotal,
+            addOnIds: [],
+            addOnAmount: 0,
+            customAdjustments: [],
+            customChargeAmount: 0,
+            customDiscountAmount: 0,
+            totalAmount: booking.calculatedTotal,
+            amountDueFromCustomer: booking.calculatedTotal,
+            priceStatus: "confirmed",
+            paymentStatus: "awaiting_payment",
+            previouslyApprovedAmount: booking.calculatedTotal,
+            requiresCustomerApproval: false,
+            confirmedAt: new Date(),
+            confirmedBy: `admin:${input.actorAdminUserId}`,
+            revisionNumber: 0,
+          };
+          servicePricingByVisitId.set(input.serviceVisitId, pricing);
+        }
+
+        const existingPayment = paymentsByVisitId.get(input.serviceVisitId) ?? null;
+        if (existingPayment) {
+          if (
+            existingPayment.status === "paid" &&
+            existingPayment.taxSource === "manual" &&
+            existingPayment.paymentMethodType === input.paymentMethodType &&
+            roundToCents(existingPayment.totalAmount ?? -1) === expectedTotal &&
+            roundToCents(existingPayment.approvedAmount) === roundToCents(input.serviceAmount) &&
+            roundToCents(existingPayment.taxAmount ?? -1) === roundToCents(input.taxAmount) &&
+            roundToCents(existingPayment.tipAmount ?? -1) === roundToCents(input.tipAmount) &&
+            existingPayment.paymentReceivedOn === input.paymentReceivedOn
+          ) {
+            return { record: existingPayment, alreadyRecorded: true };
+          }
+          if (["paid", "partially_refunded", "refunded", "no_payment_due"].includes(existingPayment.status)) {
+            throw new InvalidVisitStateError("This visit is already paid or refunded.");
+          }
+          if (["processing", "requires_action"].includes(existingPayment.status) || (existingPayment.stripePaymentIntentId && existingPayment.status !== "payment_failed")) {
+            throw new InvalidVisitStateError("A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.");
+          }
+          if (existingPayment.status !== "created") {
+            throw new InvalidVisitStateError("This visit is not eligible for an outside payment.");
+          }
+          if (
+            existingPayment.taxAmount != null &&
+            roundToCents(existingPayment.taxAmount) !== roundToCents(input.taxAmount) &&
+            !(input.taxManualReason && input.taxManualReason.trim())
+          ) {
+            throw new InvalidVisitStateError("Enter a reason when the tax collected differs from the previously saved tax calculation.");
+          }
+        }
+
+        if ((visit.status === "scheduled" || visit.status === "work_finished") && !input.confirmCompleted) {
+          throw new InvalidVisitStateError("Confirm that this cleaning was completed.");
+        }
+
+        const now = new Date();
+        const settled: ServiceVisitPaymentRow = existingPayment
+          ? {
+              ...existingPayment,
+              approvedAmount: roundToCents(input.serviceAmount),
+              tipBasisAmount: roundToCents(input.serviceAmount),
+              tipSelectionType: "custom",
+              tipPercentage: null,
+              tipAmount: roundToCents(input.tipAmount),
+              taxAmount: roundToCents(input.taxAmount),
+              totalAmount: expectedTotal,
+              tipSelectedAt: existingPayment.tipSelectedAt ?? now,
+              tipConfirmedAt: now,
+              paymentMethodType: input.paymentMethodType,
+              externalPaymentReference: input.externalPaymentReference,
+              status: "paid",
+              paidAt: now,
+              paymentReceivedOn: input.paymentReceivedOn,
+              taxSource: "manual",
+              taxManualReason: input.taxManualReason?.trim() || null,
+              recordedByAdminUserId: input.actorAdminUserId,
+              outsidePaymentPrivateNote: input.privateNote?.trim() || null,
+              taxTransactionStatus: "not_applicable",
+              stripeTaxCalculationId: null,
+              stripeTaxTransactionId: null,
+            }
+          : {
+              id: randomUUID(),
+              serviceVisitId: input.serviceVisitId,
+              serviceVisitPricingId: pricing.id,
+              approvedAmount: roundToCents(input.serviceAmount),
+              tipBasisAmount: roundToCents(input.serviceAmount),
+              tipSelectionType: "custom",
+              tipPercentage: null,
+              tipAmount: roundToCents(input.tipAmount),
+              taxAmount: roundToCents(input.taxAmount),
+              totalAmount: expectedTotal,
+              tipSelectedAt: now,
+              tipConfirmedAt: now,
+              taxLocationSnapshot: null,
+              currency: "usd",
+              paymentMethodType: input.paymentMethodType,
+              stripeCustomerId: null,
+              stripePaymentMethodId: null,
+              cardBrand: null,
+              cardLast4: null,
+              stripePaymentIntentId: null,
+              stripeTaxCalculationId: null,
+              taxCalculationExpiresAt: null,
+              taxTransactionStatus: "not_applicable",
+              stripeTaxTransactionId: null,
+              taxTransactionFailureCode: null,
+              taxTransactionFailureMessage: null,
+              taxTransactionLastAttemptAt: null,
+              externalPaymentReference: input.externalPaymentReference,
+              status: "paid",
+              idempotencyKey: input.idempotencyKey,
+              failureCode: null,
+              failureMessage: null,
+              refundedAmount: 0,
+              refundedAt: null,
+              paidAt: now,
+              paymentReceivedOn: input.paymentReceivedOn,
+              taxSource: "manual",
+              taxManualReason: input.taxManualReason?.trim() || null,
+              recordedByAdminUserId: input.actorAdminUserId,
+              outsidePaymentPrivateNote: input.privateNote?.trim() || null,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+        const completedVisit: ServiceVisitRow = {
+          ...visit,
+          status: "completed",
+          completedAt: visit.completedAt ?? now,
+          workFinishedAt: visit.workFinishedAt ?? (visit.status === "scheduled" || visit.status === "work_finished" ? now : visit.workFinishedAt),
+          reviewRequestSuppressed: true,
+        };
+        serviceVisitsById.set(input.serviceVisitId, completedVisit);
+        servicePricingByVisitId.set(input.serviceVisitId, { ...pricing, paymentStatus: "paid" });
+        paymentsByVisitId.set(input.serviceVisitId, settled);
+
+        for (const [id, n] of [...notifications.entries()]) {
+          if (
+            n.serviceVisitId === input.serviceVisitId &&
+            (n.state === "pending" || n.state === "sending") &&
+            [
+              "reminder_24h",
+              "completed",
+              "final_total_ready",
+              "review_request",
+              "payment_succeeded",
+              "payment_failed",
+              "payment_action_required",
+              "pricing_approval_required",
+            ].includes(n.notificationType)
+          ) {
+            notifications.set(id, { ...n, state: "cancelled" });
+          }
+        }
+
+        financialAuditLog.push({
+          id: `audit-${financialAuditLog.length + 1}`,
+          actorAdminUserId: input.actorAdminUserId,
+          actorRole: actor.role,
+          actionType: "outside_payment_recorded",
+          targetEntityType: "service_visit_payment",
+          targetEntityId: settled.id,
+          serviceVisitId: input.serviceVisitId,
+          reason: input.externalPaymentReference ?? "outside_payment",
+          metadata: {
+            paymentMethodType: input.paymentMethodType,
+            serviceAmount: roundToCents(input.serviceAmount),
+            taxAmount: roundToCents(input.taxAmount),
+            tipAmount: roundToCents(input.tipAmount),
+            totalReceived: expectedTotal,
+            paymentReceivedOn: input.paymentReceivedOn,
+            taxSource: "manual",
+          },
+          createdAt: now,
+        });
+
+        return { record: settled, alreadyRecorded: false };
       });
     },
     async refundServiceVisitPaymentWithAudit(id, patch, audit) {

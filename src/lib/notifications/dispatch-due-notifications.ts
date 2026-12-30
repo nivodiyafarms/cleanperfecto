@@ -112,6 +112,40 @@ export async function dispatchDueNotifications(
         notification.serviceVisitId ? repo.findServiceVisitById(notification.serviceVisitId) : Promise.resolve(null),
       ]);
 
+      // CP-24 — recheck settlement / review suppression before sending. The
+      // outside-payment RPC cancels pending rows, but a worker may have
+      // already claimed one; never send payment/completion/review mail after
+      // an outside settlement or when review requests are suppressed.
+      if (notification.serviceVisitId && visit) {
+        const suppressible = new Set([
+          "completed",
+          "final_total_ready",
+          "review_request",
+          "payment_succeeded",
+          "payment_failed",
+          "payment_action_required",
+          "pricing_approval_required",
+        ]);
+        if (suppressible.has(notification.notificationType)) {
+          const [payment, pricing] = await Promise.all([
+            repo.findServiceVisitPaymentByVisitId(notification.serviceVisitId),
+            repo.findServiceVisitPricingByVisitId(notification.serviceVisitId),
+          ]);
+          const outsideSettled = payment?.status === "paid" && payment.taxSource === "manual";
+          const pricingPaid = pricing?.paymentStatus === "paid" && payment?.taxSource === "manual";
+          if (outsideSettled || pricingPaid) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "suppressed_after_outside_payment");
+            result.failedTerminal += 1;
+            continue;
+          }
+          if (notification.notificationType === "review_request" && visit.reviewRequestSuppressed) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "review_request_suppressed");
+            result.failedTerminal += 1;
+            continue;
+          }
+        }
+      }
+
       // final_total_ready gets a one-click authenticated link when possible
       // — see customer-auth-link.ts. A generation failure (transient
       // Supabase API issue, misconfigured NEXT_PUBLIC_SITE_URL, etc.) is

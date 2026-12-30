@@ -258,6 +258,11 @@ function toServiceVisitPaymentRow(row: Record<string, unknown>): ServiceVisitPay
     refundedAmount: Number(row.refunded_amount),
     refundedAt: row.refunded_at ? new Date(row.refunded_at as string) : null,
     paidAt: row.paid_at ? new Date(row.paid_at as string) : null,
+    paymentReceivedOn: (row.payment_received_on as string | null | undefined) ?? null,
+    taxSource: (row.tax_source as ServiceVisitPaymentRow["taxSource"] | null | undefined) ?? null,
+    taxManualReason: (row.tax_manual_reason as string | null | undefined) ?? null,
+    recordedByAdminUserId: (row.recorded_by_admin_user_id as string | null | undefined) ?? null,
+    outsidePaymentPrivateNote: (row.outside_payment_private_note as string | null | undefined) ?? null,
     createdAt: new Date(row.created_at as string),
     updatedAt: new Date(row.updated_at as string),
   };
@@ -1626,6 +1631,41 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
       return { ok: true, record: toServiceVisitPaymentRow(data) };
     },
 
+    async recordOutsideVisitPaymentWithAudit(input) {
+      const { data: priorRow } = await supabase
+        .from("service_visit_payments")
+        .select("id,status,tax_source,total_amount")
+        .eq("service_visit_id", input.serviceVisitId)
+        .maybeSingle();
+      const { data, error } = await supabase.rpc("record_outside_visit_payment_with_audit", {
+        p_service_visit_id: input.serviceVisitId,
+        p_actor_admin_user_id: input.actorAdminUserId,
+        p_payment_method_type: input.paymentMethodType,
+        p_service_amount: input.serviceAmount,
+        p_tax_amount: input.taxAmount,
+        p_tip_amount: input.tipAmount,
+        p_total_received: input.totalReceived,
+        p_payment_received_on: input.paymentReceivedOn,
+        p_external_payment_reference: input.externalPaymentReference,
+        p_private_note: input.privateNote,
+        p_tax_manual_reason: input.taxManualReason,
+        p_confirm_completed: input.confirmCompleted,
+        p_idempotency_key: input.idempotencyKey,
+      });
+      if (error) {
+        throw new InvalidVisitStateError(mapOutsidePaymentRpcError(error.message));
+      }
+      const record = toServiceVisitPaymentRow(data);
+      const alreadyRecorded = Boolean(
+        priorRow &&
+          priorRow.status === "paid" &&
+          priorRow.tax_source === "manual" &&
+          priorRow.id === record.id &&
+          Number(priorRow.total_amount) === record.totalAmount
+      );
+      return { record, alreadyRecorded };
+    },
+
     async updateServiceVisitPaymentTaxSync(id: string, patch: ServiceVisitPaymentTaxSyncPatch) {
       const update: Record<string, unknown> = {
         tax_transaction_status: patch.taxTransactionStatus,
@@ -1889,4 +1929,51 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
       return toInvoiceRow(data);
     },
   };
+}
+
+/** Maps CP-24 RPC exception tokens to admin-facing copy — never leaks raw Postgres detail. */
+function mapOutsidePaymentRpcError(message: string): string {
+  if (message.includes("outside_payment_owner_required") || message.includes("outside_payment_actor_not_found")) {
+    return "Only an owner admin can record an outside payment.";
+  }
+  if (message.includes("outside_payment_total_mismatch")) {
+    return "Service + tax + tip must equal the total received.";
+  }
+  if (message.includes("outside_payment_future_date")) {
+    return "Date received cannot be in the future (America/Chicago).";
+  }
+  if (message.includes("outside_payment_visit_cancelled")) {
+    return "Cancelled visits cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_visit_unconfirmed")) {
+    return "Unconfirmed visit requests cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_prepaid_blocked") || message.includes("outside_payment_recurring_blocked") || message.includes("outside_payment_booking_type_blocked")) {
+    return "Outside payment is not available for prepaid or recurring visits.";
+  }
+  if (message.includes("outside_payment_pending_customer_approval")) {
+    return "Resolve the pending customer pricing approval before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_revision_in_progress")) {
+    return "A pricing revision is in progress — finish or cancel it before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_ambiguous_adjustments")) {
+    return "Unresolved pricing adjustments/credits must be cleared before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_already_settled")) {
+    return "This visit is already paid or refunded.";
+  }
+  if (message.includes("outside_payment_stripe_in_flight") || message.includes("outside_payment_concurrent_conflict")) {
+    return "A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.";
+  }
+  if (message.includes("outside_payment_service_amount_mismatch")) {
+    return "Service amount must match the confirmed pricing or verified booking total.";
+  }
+  if (message.includes("outside_payment_tax_reason_required")) {
+    return "Enter a reason when the tax collected differs from the previously saved tax calculation.";
+  }
+  if (message.includes("outside_payment_completion_confirmation_required")) {
+    return "Confirm that this cleaning was completed.";
+  }
+  return `Outside payment could not be recorded (${message})`;
 }

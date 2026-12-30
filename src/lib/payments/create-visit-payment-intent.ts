@@ -66,12 +66,23 @@ export async function createVisitPaymentIntent(
     throw new InvalidVisitStateError("A tip selection is required before payment.");
   }
 
+  // Shared settlement guard with CP-24 outside payment — refuse online
+  // collection once an outside (manual-tax) settlement already paid the visit.
+  // Other settled statuses keep the pre-existing tipConfirmedAt branch message
+  // below ("already been settled through another method").
+  if (payment.status === "no_payment_due") {
+    return { outcome: "no_payment_due" };
+  }
+  if (payment.status === "paid" && payment.taxSource === "manual") {
+    throw new InvalidVisitStateError("This payment has already been settled through another method.");
+  }
+  if (pricing.paymentStatus === "paid" && payment.taxSource === "manual") {
+    throw new InvalidVisitStateError("This payment has already been settled through another method.");
+  }
+
   if (payment.tipConfirmedAt) {
     // Already frozen. Idempotent recovery: reuse whatever this row already
     // resolved to rather than ever creating a second PaymentIntent.
-    if (payment.status === "no_payment_due") {
-      return { outcome: "no_payment_due" };
-    }
     if (payment.stripePaymentIntentId) {
       const intent = await gateway.retrievePaymentIntent(payment.stripePaymentIntentId);
 

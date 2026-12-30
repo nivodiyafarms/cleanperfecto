@@ -520,6 +520,29 @@ export interface SchedulingRepository {
     audit: { actorAdminUserId: string; actorRole: string },
     cas?: { expectedRevisionNumber?: number | null; expectedTotalAmount?: number | null; expectedTipAmount?: number | null }
   ): Promise<{ ok: true; record: ServiceVisitPaymentRow } | { ok: false; reason: "revision_in_progress" | "stale_pricing_version" }>;
+
+  /**
+   * CP-24 — owner-only outside payment. Single Postgres RPC
+   * (record_outside_visit_payment_with_audit): verifies owner, locks,
+   * optionally creates confirmed pricing from the frozen booking, completes
+   * the visit, suppresses notifications, records the paid payment with
+   * manual tax, and writes financial_audit_log — all or nothing.
+   */
+  recordOutsideVisitPaymentWithAudit(input: {
+    serviceVisitId: string;
+    actorAdminUserId: string;
+    paymentMethodType: "zelle" | "cash";
+    serviceAmount: number;
+    taxAmount: number;
+    tipAmount: number;
+    totalReceived: number;
+    paymentReceivedOn: string;
+    externalPaymentReference: string | null;
+    privateNote: string | null;
+    taxManualReason: string | null;
+    confirmCompleted: boolean;
+    idempotencyKey: string;
+  }): Promise<{ record: ServiceVisitPaymentRow; alreadyRecorded: boolean }>;
   /** Tax-sync-only update — never touches status/paidAt/any frozen financial fact. Used by both the stripe_card reconciliation path and the external retry-tax-sync path. */
   updateServiceVisitPaymentTaxSync(id: string, patch: ServiceVisitPaymentTaxSyncPatch): Promise<ServiceVisitPaymentRow | null>;
   /** Refund reconciliation from charge.refunded — never touches tip/tax/total, only refund + status fields. `allowedFromStatuses` is the same CAS guard as updateServiceVisitPaymentStatus, see payment-status-transitions.ts. */
