@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { customerReviewMessage } from "@/lib/booking/payment-review";
+import { customerReviewMessage, isUnresolvedPaymentReview } from "@/lib/booking/payment-review";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { canCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { isPayAfterServiceBooking } from "@/lib/booking/cancellation-policy";
@@ -44,7 +44,7 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
 
   const awaitingSettlement = bookingOrder.status !== "pending_confirmation" && bookingOrder.status !== "payment_completed" && bookingOrder.status !== "confirmed";
   const attempts = awaitingSettlement ? await repo.listPaymentAttemptsForBookingOrder(bookingOrder.id) : [];
-  const held = attempts.find((attempt) => attempt.review);
+  const held = attempts.find((attempt) => isUnresolvedPaymentReview(attempt));
 
   if (held) {
     heading = held.mode === "payment" ? "Payment under review" : "Booking under review";

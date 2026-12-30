@@ -19,13 +19,17 @@ checks(severity, check_name, conflicts) as (
   select 'advisory', 'Preview migration count is 105 before applying #39',
     case when (select count(*) from supabase_migrations.schema_migrations) = 105 then 0 else 1 end::bigint
   union all
-  select 'blocking', 'new columns do not exist yet', count(*)
+  select 'blocking', 'new review/reservation columns do not exist yet', count(*)
   from information_schema.columns
   where table_schema = 'public' and table_name = 'payment_attempts'
     and column_name in ('checkout_idempotency_key', 'checkout_request_params', 'review_required_at', 'review_reason_code')
   union all
-  select 'blocking', 'guard function and indexes do not exist yet',
+  select 'blocking', 'resolution ledger does not exist yet',
+    (to_regclass('public.payment_attempt_review_resolutions') is not null)::int::bigint
+  union all
+  select 'blocking', 'guard/resolve functions and indexes do not exist yet',
     (to_regprocedure('public.guard_payment_attempt()') is not null
+      or to_regprocedure('public.resolve_payment_attempt_review(uuid,text,text,uuid,text,text,text,numeric,text)') is not null
       or to_regclass('public.payment_attempts_one_live_per_booking_idx') is not null
       or to_regclass('public.payment_attempts_review_required_idx') is not null)::int::bigint
   union all
@@ -69,4 +73,5 @@ checks(severity, check_name, conflicts) as (
   select 'advisory', 'quotes with live attempts on more than one booking', count(*)
   from (select quote_request_id from live group by 1 having count(distinct booking_order_id) > 1) d
 )
-select severity, check_name, conflicts, conflicts = 0 as ok from checks;
+select severity, check_name, conflicts, conflicts = 0 as ok from checks
+order by severity, check_name;

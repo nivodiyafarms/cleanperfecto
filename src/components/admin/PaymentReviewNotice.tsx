@@ -65,13 +65,22 @@ export function PaymentReviewFilterList({ reviews }: { reviews: AdminPaymentRevi
 
 export function PaymentReviewDetails({ reviews }: { reviews: AdminPaymentReview[] }) {
   if (reviews.length === 0) return null;
+  const unresolved = reviews.filter((r) => r.resolutionType === null);
+  const resolved = reviews.filter((r) => r.resolutionType !== null);
   return (
     <section aria-labelledby="payment-review-heading" className="mt-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-sm">
       <h2 id="payment-review-heading" className="text-base font-semibold text-red-900">{PAYMENT_REVIEW_LABEL}</h2>
-      <p className="mt-1 text-red-900">This checkout was held. It was not fulfilled or refunded automatically, and new checkouts for this quote are blocked.</p>
-      {reviews.map((r) => {
+      {unresolved.length > 0 ? (
+        <p className="mt-1 text-red-900">
+          This checkout was held. It was not fulfilled or refunded automatically, and new checkouts for this quote remain blocked until an owner-authorized resolution is recorded.
+        </p>
+      ) : (
+        <p className="mt-1 text-red-900">Earlier checkout holds on this quote were resolved. Original review evidence is preserved.</p>
+      )}
+      {[...unresolved, ...resolved].map((r) => {
         const paid = r.mode === "payment";
         const rows: [string, string][] = [
+          ["Status", r.resolutionType ? `Resolved (${r.resolutionType})` : "Unresolved — blocking checkouts"],
           ["Reason", reason(r)],
           ["Expected amount", paid ? `${money(r.expectedAmount, r.expectedCurrency)} before tax` : "No charge (card setup)"],
           ["Received amount", paid ? `${money(r.receivedAmount, r.receivedCurrency)}${r.receivedTax ? ` (includes ${money(r.receivedTax, r.receivedCurrency)} tax)` : ""}` : "None"],
@@ -79,6 +88,7 @@ export function PaymentReviewDetails({ reviews }: { reviews: AdminPaymentReview[
           ["Stripe reference", r.stripeReference],
           ["Booking", `${r.bookingOrderId} (${r.bookingStatus})`],
         ];
+        if (r.resolvedAt) rows.push(["Resolved at", formatInstant(r.resolvedAt)]);
         return (
           <dl key={r.id} className="mt-3 grid gap-x-4 gap-y-1 border-t border-red-200 pt-3 sm:grid-cols-[10rem_1fr]">
             {rows.map(([label, value]) => (

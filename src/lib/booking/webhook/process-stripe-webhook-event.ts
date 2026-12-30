@@ -13,7 +13,7 @@ import {
   type SettlementValidationResult,
   validateSetupCheckoutSettlement,
 } from "../checkout-settlement-validation";
-import type { PaymentReviewReasonCode } from "../payment-review";
+import { isUnresolvedPaymentReview, type PaymentReviewReasonCode } from "../payment-review";
 import { resolveAuthorizedCheckoutOffer } from "../resolve-quote-offer-as-of";
 import type { PaymentAttemptRow, PaymentAttemptStatusPatch, PrepaidFrequency } from "../types";
 import { reconcileVisitPayment, reconcileVisitPaymentRefund } from "@/lib/payments/reconcile-visit-payment";
@@ -58,7 +58,11 @@ async function checkDuplicateSettlement(
 ): Promise<SettlementValidationResult> {
   if (!validation.ok || attempt.status === "created" || attempt.status === "processing" || attempt.status === "completed") return validation;
   const others = await repo.listPaymentAttemptsForBookingOrder(attempt.bookingOrderId);
-  const rival = others.find((o) => o.id !== attempt.id && (o.review || o.status === "created" || o.status === "processing" || o.status === "completed"));
+  const rival = others.find(
+    (o) =>
+      o.id !== attempt.id &&
+      (isUnresolvedPaymentReview(o) || o.status === "created" || o.status === "processing" || o.status === "completed")
+  );
   return rival ? { ok: false, code: "duplicate_settlement", reason: `another live attempt ${rival.id} exists for this booking` } : validation;
 }
 
@@ -108,7 +112,7 @@ async function completeAttempt(repo: BookingRepository, sessionId: string, patch
   await repo.updatePaymentAttemptBySessionId(sessionId, { status: "completed", ...patch });
   const current = await repo.findPaymentAttemptBySessionId(sessionId);
   if (!current) throw new Error(`[booking] payment_attempt for session ${sessionId} disappeared`);
-  return !current.review && current.status === "completed";
+  return !isUnresolvedPaymentReview(current) && current.status === "completed";
 }
 
 /**
@@ -224,7 +228,7 @@ async function handleSetupSessionCompleted(
     );
   }
 
-  if (paymentAttempt.review) return;
+  if (isUnresolvedPaymentReview(paymentAttempt)) return;
 
   const customer = await repo.getCustomerForStripe(bookingOrder.customerId);
   const offer = resolveAuthorizedCheckoutOffer(bookingOrder.pricingSnapshot?.input);
@@ -305,8 +309,8 @@ async function finalizeVerifiedPayment(
     );
   }
 
-  // A held payment stays held until an administrator resolves it.
-  if (paymentAttempt.review) return;
+  // An unresolved hold stays until an owner-authorized resolution is recorded.
+  if (isUnresolvedPaymentReview(paymentAttempt)) return;
   if (
     bookingOrder.bookingType !== "prepaid_package" ||
     bookingOrder.prepaidPackageTotal === null ||

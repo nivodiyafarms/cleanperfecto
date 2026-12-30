@@ -18,6 +18,15 @@ export const PAYMENT_REVIEW_REASONS = {
 
 export type PaymentReviewReasonCode = keyof typeof PAYMENT_REVIEW_REASONS;
 
+/** Must match payment_attempt_review_resolutions_type_check. */
+export const PAYMENT_REVIEW_RESOLUTION_TYPES = {
+  payment_verified: "Payment verified — complete and fulfill once",
+  payment_refunded: "Verified successful full refund — release hold, do not fulfill",
+  setup_discarded: "Setup-only discarded — no funds received; permit retry",
+} as const;
+
+export type PaymentReviewResolutionType = keyof typeof PAYMENT_REVIEW_RESOLUTION_TYPES;
+
 export interface PaymentReview {
   requiredAt: string;
   reasonCode: PaymentReviewReasonCode;
@@ -30,6 +39,19 @@ export interface PaymentReview {
   receivedStripeCustomerId: string | null;
 }
 
+export interface PaymentReviewResolution {
+  id: string;
+  resolutionType: PaymentReviewResolutionType;
+  reason: string;
+  resolvedByAdminUserId: string;
+  resolvedAt: string;
+  stripePaymentIntentId: string | null;
+  stripeRefundId: string | null;
+  stripeSetupIntentId: string | null;
+  verifiedAmount: number | null;
+  verifiedCurrency: string | null;
+}
+
 export const PAYMENT_REVIEW_CUSTOMER_MESSAGE =
   "We've received your payment and are reviewing your booking. Please do not pay again. We'll contact you shortly.";
 
@@ -38,6 +60,14 @@ export const SETUP_REVIEW_CUSTOMER_MESSAGE =
 
 export function customerReviewMessage(mode: PaymentAttemptMode): string {
   return mode === "payment" ? PAYMENT_REVIEW_CUSTOMER_MESSAGE : SETUP_REVIEW_CUSTOMER_MESSAGE;
+}
+
+/** True while review evidence exists and no terminal resolution has been recorded. */
+export function isUnresolvedPaymentReview(attempt: {
+  review?: PaymentReview | null;
+  reviewResolution?: PaymentReviewResolution | null;
+}): boolean {
+  return Boolean(attempt.review && !attempt.reviewResolution);
 }
 
 export class CheckoutReviewRequiredError extends Error {

@@ -72,7 +72,8 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
   const { quoteId } = await params;
   const quote = await getAdminQuoteDetail(quoteId);
   if (!quote) notFound();
-  const reviews = await listAdminPaymentReviews(quote.id);
+  const reviews = await listAdminPaymentReviews(quote.id, { includeResolved: true });
+  const unresolvedReviews = reviews.filter((r) => r.resolutionType === null);
 
   const originalExtras = extrasLinesFromSnapshot(quote.pricingSnapshot);
   const booked = pickBookedBooking(quote.bookings);
@@ -141,7 +142,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <h1 className="break-words text-xl font-semibold text-foreground">{quote.name}</h1>
         <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${statusClass(quote.status)}`}>{quote.status}</span>
-        {reviews.length > 0 && <PaymentReviewBadge />}
+        {unresolvedReviews.length > 0 && <PaymentReviewBadge />}
         {isAgreedQuote && (
           <span className="rounded-full border border-purple-300 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-800">
             Agreed Quote

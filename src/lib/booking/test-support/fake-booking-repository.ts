@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isUnresolvedPaymentReview } from "../payment-review";
 import type { CustomerDefaultPaymentMethodPatch, CustomerStripeInfo, BookingRepository } from "../repository";
 import type {
   BookingOrderRow,
@@ -157,7 +158,7 @@ export function createFakeBookingRepository(
     },
 
     async listPaymentReviewsForQuote(quoteRequestId: string) {
-      return attemptsForQuote(quoteRequestId).filter((a) => a.review);
+      return attemptsForQuote(quoteRequestId).filter((a) => isUnresolvedPaymentReview(a));
     },
 
     async listOpenPaymentAttemptsForQuote(quoteRequestId: string) {
@@ -167,7 +168,9 @@ export function createFakeBookingRepository(
     // Mirrors the payment_attempts_guard trigger: check and insert are synchronous, hence atomic.
     async reservePaymentAttempt(row) {
       const quoteId = bookingOrdersById.get(row.bookingOrderId)?.quoteRequestId;
-      if (quoteId && attemptsForQuote(quoteId).some((a) => a.review)) return { reserved: false, reason: "review_required" };
+      if (quoteId && attemptsForQuote(quoteId).some((a) => isUnresolvedPaymentReview(a))) {
+        return { reserved: false, reason: "review_required" };
+      }
       if ([...paymentAttemptsById.values()].some((a) => a.bookingOrderId === row.bookingOrderId && LIVE.includes(a.status))) {
         return { reserved: false, reason: "active_attempt" };
       }
@@ -182,6 +185,7 @@ export function createFakeBookingRepository(
         status: "created",
         createdAt: new Date().toISOString(),
         review: null,
+        reviewResolution: null,
       };
       paymentAttemptsById.set(attempt.id, attempt);
       return { reserved: true, attempt };
@@ -210,7 +214,59 @@ export function createFakeBookingRepository(
     async holdPaymentAttemptForReview(attemptId, review, evidence) {
       const existing = paymentAttemptsById.get(attemptId);
       if (!existing || existing.review || existing.status === "completed") return;
-      paymentAttemptsById.set(attemptId, { ...existing, ...evidence, status: "processing", review });
+      paymentAttemptsById.set(attemptId, { ...existing, ...evidence, status: "processing", review, reviewResolution: null });
+    },
+
+    async resolvePaymentAttemptReview(input) {
+      const existing = paymentAttemptsById.get(input.paymentAttemptId);
+      if (!existing || !isUnresolvedPaymentReview(existing) || existing.status !== "processing") {
+        throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_INVALID");
+      }
+      if (!input.resolvedByAdminUserId) {
+        throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_UNAUTHORIZED");
+      }
+      if (input.resolutionType === "payment_verified") {
+        if (existing.mode !== "payment" || !input.stripePaymentIntentId || input.stripeRefundId || input.verifiedAmount == null || !input.verifiedCurrency) {
+          throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_INVALID");
+        }
+      } else if (input.resolutionType === "payment_refunded") {
+        if (
+          existing.mode !== "payment" ||
+          !input.stripePaymentIntentId ||
+          !input.stripeRefundId ||
+          input.verifiedAmount == null ||
+          !input.verifiedCurrency ||
+          existing.review?.receivedAmount == null ||
+          input.verifiedAmount !== existing.review.receivedAmount
+        ) {
+          throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_INVALID");
+        }
+      } else if (input.resolutionType === "setup_discarded") {
+        if (existing.mode !== "setup" || input.stripeRefundId || (input.verifiedAmount != null && input.verifiedAmount !== 0) || existing.review?.receivedAmount != null) {
+          throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_INVALID");
+        }
+      } else {
+        throw new Error("[booking] payment review resolution failed: PAYMENT_REVIEW_RESOLUTION_INVALID");
+      }
+      const resolutionId = randomUUID();
+      const nextStatus = input.resolutionType === "payment_verified" ? "completed" : "canceled";
+      paymentAttemptsById.set(input.paymentAttemptId, {
+        ...existing,
+        status: nextStatus,
+        reviewResolution: {
+          id: resolutionId,
+          resolutionType: input.resolutionType,
+          reason: input.reason.trim(),
+          resolvedByAdminUserId: input.resolvedByAdminUserId,
+          resolvedAt: new Date().toISOString(),
+          stripePaymentIntentId: input.stripePaymentIntentId ?? null,
+          stripeRefundId: input.stripeRefundId ?? null,
+          stripeSetupIntentId: input.stripeSetupIntentId ?? existing.stripeSetupIntentId,
+          verifiedAmount: input.verifiedAmount ?? null,
+          verifiedCurrency: input.verifiedCurrency ?? null,
+        },
+      });
+      return { resolutionId };
     },
 
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {
@@ -234,6 +290,8 @@ export function createFakeBookingRepository(
         paymentMethodType: row.paymentMethodType,
         packageSubtotalBeforeAchIncentive: row.packageSubtotalBeforeAchIncentive,
         achSavingsAmount: row.achSavingsAmount,
+        review: null,
+        reviewResolution: null,
       };
       paymentAttemptsById.set(id, created);
       paymentAttemptsBySessionId.set(row.stripeCheckoutSessionId, id);
@@ -249,7 +307,7 @@ export function createFakeBookingRepository(
       const id = paymentAttemptsBySessionId.get(sessionId);
       if (!id) return;
       const existing = paymentAttemptsById.get(id);
-      if (!existing || existing.review) return;
+      if (!existing || isUnresolvedPaymentReview(existing)) return;
       if ((patch.status === "processing" || patch.status === "expired") && existing.status !== "created") return;
       if (patch.status === "failed" && existing.status !== "created" && existing.status !== "processing") return;
       paymentAttemptsById.set(id, {

@@ -3,7 +3,7 @@ import "server-only";
 import { createSupabaseInstantQuoteRepository } from "@/lib/instant-quote/supabase-repository";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { CustomerDefaultPaymentMethodPatch, CustomerStripeInfo, BookingRepository } from "./repository";
-import type { PaymentReviewReasonCode } from "./payment-review";
+import type { PaymentReviewReasonCode, PaymentReviewResolutionType } from "./payment-review";
 import type {
   BookingOrderRow,
   BookingOrderStatus,
@@ -15,6 +15,9 @@ import type {
   QuoteRequestForBookingRow,
   WebhookClaim,
 } from "./types";
+
+const PAYMENT_ATTEMPT_SELECT =
+  "*, payment_attempt_review_resolutions(id, resolution_type, reason, resolved_by_admin_user_id, resolved_at, stripe_payment_intent_id, stripe_refund_id, stripe_setup_intent_id, verified_amount, verified_currency)";
 
 // Every id column this repository looks up by is a Postgres `uuid`. Passing
 // a non-UUID string to .eq() against a uuid column makes Postgres raise
@@ -71,6 +74,24 @@ function toBookingOrderRow(row: Record<string, unknown>): BookingOrderRow {
 
 const optionalNumber = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
+function toReviewResolution(row: Record<string, unknown>): Required<PaymentAttemptRow>["reviewResolution"] {
+  const raw = row.payment_attempt_review_resolutions;
+  const resolution = (Array.isArray(raw) ? raw[0] : raw) as Record<string, unknown> | null | undefined;
+  if (!resolution) return null;
+  return {
+    id: resolution.id as string,
+    resolutionType: resolution.resolution_type as PaymentReviewResolutionType,
+    reason: resolution.reason as string,
+    resolvedByAdminUserId: resolution.resolved_by_admin_user_id as string,
+    resolvedAt: resolution.resolved_at as string,
+    stripePaymentIntentId: (resolution.stripe_payment_intent_id as string | null) ?? null,
+    stripeRefundId: (resolution.stripe_refund_id as string | null) ?? null,
+    stripeSetupIntentId: (resolution.stripe_setup_intent_id as string | null) ?? null,
+    verifiedAmount: optionalNumber(resolution.verified_amount),
+    verifiedCurrency: (resolution.verified_currency as string | null) ?? null,
+  };
+}
+
 function toPaymentAttemptRow(row: Record<string, unknown>): Required<PaymentAttemptRow> {
   return {
     id: row.id as string,
@@ -106,6 +127,7 @@ function toPaymentAttemptRow(row: Record<string, unknown>): Required<PaymentAtte
           receivedStripeCustomerId: (row.received_stripe_customer_id as string | null) ?? null,
         }
       : null,
+    reviewResolution: toReviewResolution(row),
   };
 }
 
@@ -313,7 +335,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
     async findActivePaymentAttempt(bookingOrderId: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .eq("booking_order_id", bookingOrderId)
         .in("status", ["created", "processing"])
         .order("created_at", { ascending: false })
@@ -328,7 +350,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
     async findCompletedPaymentAttemptForBookingOrder(bookingOrderId: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .eq("booking_order_id", bookingOrderId)
         .eq("status", "completed")
         .order("created_at", { ascending: false })
@@ -343,7 +365,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
     async listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]> {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .eq("booking_order_id", bookingOrderId)
         .order("created_at", { ascending: true });
       if (error) {
@@ -355,18 +377,19 @@ export function createSupabaseBookingRepository(): BookingRepository {
     async listPaymentReviewsForQuote(quoteRequestId: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select("*, booking_orders!inner(quote_request_id)")
+        .select(`${PAYMENT_ATTEMPT_SELECT}, booking_orders!inner(quote_request_id)`)
         .eq("booking_orders.quote_request_id", quoteRequestId)
         .not("review_required_at", "is", null)
         .order("review_required_at", { ascending: false });
       if (error) throw new Error(`[booking] payment review lookup failed: ${error.message}`);
-      return (data ?? []).map(toPaymentAttemptRow);
+      // Blocking callers only care about unresolved holds; resolved history must not freeze the quote.
+      return (data ?? []).map(toPaymentAttemptRow).filter((attempt) => !attempt.reviewResolution);
     },
 
     async listOpenPaymentAttemptsForQuote(quoteRequestId: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select("*, booking_orders!inner(quote_request_id)")
+        .select(`${PAYMENT_ATTEMPT_SELECT}, booking_orders!inner(quote_request_id)`)
         .eq("booking_orders.quote_request_id", quoteRequestId)
         .eq("status", "created")
         .not("stripe_checkout_session_id", "is", null)
@@ -392,7 +415,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
           checkout_idempotency_key: row.reservation.idempotencyKey,
           checkout_request_params: row.reservation.params,
         })
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .single();
       if (error?.message.includes("PAYMENT_REVIEW_REQUIRED")) return { reserved: false, reason: "review_required" };
       if (error?.message.includes("CHECKOUT_ATTEMPT_ACTIVE") || error?.message.includes("payment_attempts_one_live_per_booking_idx")) {
@@ -405,7 +428,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
     async findPaymentAttemptByIdempotencyKey(idempotencyKey: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .eq("checkout_idempotency_key", idempotencyKey)
         .maybeSingle();
       if (error) throw new Error(`[booking] payment_attempts lookup by key failed: ${error.message}`);
@@ -418,11 +441,11 @@ export function createSupabaseBookingRepository(): BookingRepository {
         .update({ stripe_checkout_session_id: sessionId })
         .eq("id", attemptId)
         .is("stripe_checkout_session_id", null)
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .maybeSingle();
       if (error) throw new Error(`[booking] payment_attempts session attach failed: ${error.message}`);
       if (data) return toPaymentAttemptRow(data);
-      const current = await supabase.from("payment_attempts").select().eq("id", attemptId).single();
+      const current = await supabase.from("payment_attempts").select(PAYMENT_ATTEMPT_SELECT).eq("id", attemptId).single();
       if (current.error || !current.data) {
         throw new Error(`[booking] payment_attempts reload failed: ${current.error?.message ?? "no row returned"}`);
       }
@@ -476,7 +499,7 @@ export function createSupabaseBookingRepository(): BookingRepository {
           package_subtotal_before_ach_incentive: row.packageSubtotalBeforeAchIncentive,
           ach_savings_amount: row.achSavingsAmount,
         })
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .single();
       if (error || !data) {
         throw new Error(`[booking] payment_attempts insert failed: ${error?.message ?? "no row returned"}`);
@@ -484,10 +507,28 @@ export function createSupabaseBookingRepository(): BookingRepository {
       return toPaymentAttemptRow(data);
     },
 
+    async resolvePaymentAttemptReview(input) {
+      const { data, error } = await supabase.rpc("resolve_payment_attempt_review", {
+        p_payment_attempt_id: input.paymentAttemptId,
+        p_resolution_type: input.resolutionType,
+        p_reason: input.reason,
+        p_resolved_by_admin_user_id: input.resolvedByAdminUserId,
+        p_stripe_payment_intent_id: input.stripePaymentIntentId ?? null,
+        p_stripe_refund_id: input.stripeRefundId ?? null,
+        p_stripe_setup_intent_id: input.stripeSetupIntentId ?? null,
+        p_verified_amount: input.verifiedAmount ?? null,
+        p_verified_currency: input.verifiedCurrency ?? null,
+      });
+      if (error || !data) {
+        throw new Error(`[booking] payment review resolution failed: ${error?.message ?? "no resolution id returned"}`);
+      }
+      return { resolutionId: data as string };
+    },
+
     async findPaymentAttemptBySessionId(sessionId: string) {
       const { data, error } = await supabase
         .from("payment_attempts")
-        .select()
+        .select(PAYMENT_ATTEMPT_SELECT)
         .eq("stripe_checkout_session_id", sessionId)
         .maybeSingle();
       if (error) {
