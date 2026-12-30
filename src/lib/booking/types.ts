@@ -1,4 +1,3 @@
-import type { PaymentReview } from "./payment-review";
 import type {
   AddOnId,
   CalculationInput,
@@ -244,6 +243,8 @@ export interface NewBookingOrderRow {
   referralCodeId?: string | null;
   referralId?: string | null;
 }
+
+import type { PaymentReview } from "./payment-review";
 
 export interface PaymentAttemptRow {
   id: string;
