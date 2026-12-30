@@ -108,7 +108,7 @@ where event_type = 'cleanperfecto.payment_review.fulfill' and processing_status 
 
 ## Stale `created` attempts
 
-This migration and this work leave existing stale attempts unchanged. Age alone never means paid, canceled or expired. When a customer retries the same booking, the application asks Stripe about the session and marks it expired only if Stripe reports it expired. A reservation with no recorded session is canceled only after a Stripe search finds no session for it and the replay window has passed.
+This migration and this work leave existing stale attempts unchanged. Age alone never means paid, canceled or expired. When a customer retries the same booking, the application asks Stripe about the session and marks it expired only if Stripe reports it expired. A reservation with no recorded session is canceled only after a Stripe search finds no session for it and any in-flight create request has had time to finish.
 
 ### Preview (`pitvmtsenkcuapixrilg`)
 
