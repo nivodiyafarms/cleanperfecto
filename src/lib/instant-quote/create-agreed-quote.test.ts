@@ -149,6 +149,7 @@ describe("createAgreedQuote", () => {
     if (!result.ok) return;
     expect(repo.insertedRows).toHaveLength(1);
     expect(repo.insertedRows[0].entry_channel).toBe("admin");
+    expect(repo.insertedRows[0].attribution).toBeNull();
     expect(repo.insertedRows[0].estimate_type).toBe("instant_range");
     expect(repo.insertedRows[0].calculated_total).toBe(300);
     expect(invitationRepo.rows).toHaveLength(1);

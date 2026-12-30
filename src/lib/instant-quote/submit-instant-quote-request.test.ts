@@ -13,6 +13,11 @@ vi.mock("./email/resend-instant-quote-email-sender", () => ({
   createResendInstantQuoteEmailSender: vi.fn(),
 }));
 
+const readAttributionFromCookie = vi.fn<() => Promise<unknown>>(async () => null);
+vi.mock("@/lib/attribution/read-attribution", () => ({
+  readAttributionFromCookie: () => readAttributionFromCookie(),
+}));
+
 const { createSupabaseInstantQuoteRepository } = await import("./supabase-repository");
 const { createResendInstantQuoteEmailSender } = await import("./email/resend-instant-quote-email-sender");
 const { submitInstantQuoteRequest } = await import("./submit-instant-quote-request");
@@ -124,6 +129,8 @@ let emailSender: FakeEmailSender;
 beforeEach(() => {
   repo = new FakeInstantQuoteRepository();
   emailSender = new FakeEmailSender();
+  readAttributionFromCookie.mockReset();
+  readAttributionFromCookie.mockResolvedValue(null);
   vi.mocked(createSupabaseInstantQuoteRepository).mockReturnValue(repo);
   vi.mocked(createResendInstantQuoteEmailSender).mockReturnValue(emailSender);
 });
@@ -146,6 +153,35 @@ describe("submitInstantQuoteRequest", () => {
       throw new Error("expected instant_range");
     }
     expect(repo.insertedRows).toHaveLength(1);
+    expect(repo.insertedRows[0].attribution).toBeNull();
+  });
+
+  it("saves GBP first-touch attribution with the quote and keeps referral_code separate", async () => {
+    readAttributionFromCookie.mockResolvedValue({
+      version: 1,
+      channel: "google_business_profile",
+      utmSource: "google",
+      utmMedium: "organic",
+      utmCampaign: "gbp",
+      utmTerm: null,
+      utmContent: "appointment",
+      gclid: null,
+      referringDomain: null,
+      landingPath: "/locations/frisco",
+      firstVisitAt: "2026-12-29T16:35:00.000Z",
+    });
+
+    const result = await submitInstantQuoteRequest(
+      rawInput({ referralCode: "ABCD2345", leadSource: "referral" })
+    );
+    expect(result.success).toBe(true);
+    expect(repo.insertedRows[0].attribution).toMatchObject({
+      channel: "google_business_profile",
+      utmCampaign: "gbp",
+      landingPath: "/locations/frisco",
+    });
+    expect(repo.insertedRows[0].referral_code).toBe("ABCD2345");
+    expect(repo.insertedRows[0].lead_source).toBe("referral");
   });
 
   it("a manual-review quote (manual-review ZIP) persists and returns a customer-safe manual-review result", async () => {

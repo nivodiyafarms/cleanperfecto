@@ -245,6 +245,7 @@ async function startCheckout(raw: NormalBookingSelectionInput): Promise<CreateNo
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(false),
       referralCodeId: referral.referralCodeId,
       referralId: referral.referralId,
+      attribution: quote.attribution ?? null,
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 

@@ -1,3 +1,4 @@
+import type { AttributionRecord } from "@/lib/attribution/types";
 import type { ServiceId } from "@/lib/services";
 import type { CalculationInput, CalculationResult } from "@/lib/pricing/types";
 import { mapEstimateTypeToDb } from "./pricing-snapshot";
@@ -27,6 +28,12 @@ export interface BuildQuoteRequestRowParams {
    */
   forceManualReview?: boolean;
   referralCode?: string | null;
+  /**
+   * First-touch marketing attribution (server-derived from the signed cookie).
+   * Null for admin-created quotes and when capture failed / was skipped.
+   * Never accepted from the public payload.
+   */
+  attribution?: AttributionRecord | null;
 }
 
 /**
@@ -102,6 +109,7 @@ export function buildQuoteRequestRow(params: BuildQuoteRequestRowParams) {
 
     pricing_snapshot: { input: calculationInput, result },
     referral_code: params.referralCode ?? validated.referralCode ?? null,
+    attribution: params.attribution ?? null,
   };
 }
 

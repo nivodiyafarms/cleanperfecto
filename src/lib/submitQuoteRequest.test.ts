@@ -21,6 +21,11 @@ vi.mock("@/lib/email/quote-request-emails", () => ({
   sendCustomerQuoteRequestEmail: (...args: unknown[]) => sendCustomerQuoteRequestEmail(...args),
 }));
 
+const readAttributionFromCookie = vi.fn<() => Promise<unknown>>(async () => null);
+vi.mock("@/lib/attribution/read-attribution", () => ({
+  readAttributionFromCookie: () => readAttributionFromCookie(),
+}));
+
 const { submitQuoteRequest } = await import("@/lib/submitQuoteRequest");
 
 function validPayload(overrides: Partial<QuoteRequestPayload> = {}): QuoteRequestPayload {
@@ -41,6 +46,8 @@ describe("submitQuoteRequest", () => {
   beforeEach(() => {
     insertMock.mockReset();
     fromMock.mockClear();
+    readAttributionFromCookie.mockReset();
+    readAttributionFromCookie.mockResolvedValue(null);
     sendAdminQuoteRequestNotification.mockReset();
     sendAdminQuoteRequestNotification.mockResolvedValue({
       configured: true,
@@ -99,6 +106,7 @@ describe("submitQuoteRequest", () => {
       service_id: "deep",
       preferred_date: "2026-09-01",
       message: "Notes",
+      attribution: null,
     });
 
     expect(sendAdminQuoteRequestNotification).toHaveBeenCalledTimes(1);
@@ -176,6 +184,40 @@ describe("submitQuoteRequest", () => {
     await submitQuoteRequest(validPayload());
 
     expect(sendCustomerQuoteRequestEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists first-touch attribution from the signed cookie alongside the quote", async () => {
+    insertMock.mockResolvedValue({ error: null });
+    readAttributionFromCookie.mockResolvedValue({
+      version: 1,
+      channel: "google_business_profile",
+      utmSource: "google",
+      utmMedium: "organic",
+      utmCampaign: "gbp",
+      utmTerm: null,
+      utmContent: null,
+      gclid: null,
+      referringDomain: null,
+      landingPath: "/",
+      firstVisitAt: "2026-12-29T16:35:00.000Z",
+    });
+
+    const result = await submitQuoteRequest(validPayload());
+
+    expect(result).toEqual({ ok: true });
+    expect(insertMock.mock.calls[0][0].attribution).toMatchObject({
+      channel: "google_business_profile",
+      utmCampaign: "gbp",
+    });
+  });
+
+  it("still saves the quote when attribution cookie read fails (returns null)", async () => {
+    insertMock.mockResolvedValue({ error: null });
+    readAttributionFromCookie.mockResolvedValue(null);
+
+    const result = await submitQuoteRequest(validPayload());
+    expect(result).toEqual({ ok: true });
+    expect(insertMock.mock.calls[0][0].attribution).toBeNull();
   });
 
   it("returns a failure when supabase admin client creation throws", async () => {

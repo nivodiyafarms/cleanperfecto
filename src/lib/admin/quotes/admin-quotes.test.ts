@@ -227,6 +227,20 @@ describe("admin quotes pages render", () => {
     expect(html).toContain("None");
     expect(html).toContain("No booking started from this quote.");
   });
+
+  it("historical rows show Marketing Source as Not tracked", async () => {
+    const { default: Detail } = await import("@/app/admin/(protected)/quotes/[quoteId]/page");
+    const html = renderToStaticMarkup(await Detail({ params: Promise.resolve({ quoteId: db.quotes[6].id as string }) }));
+    expect(html).toContain("Marketing Source");
+    expect(html).toContain("Not tracked");
+  });
+
+  it("list page shows a channel badge (Not tracked for historical rows)", async () => {
+    const { default: Page } = await import("@/app/admin/(protected)/quotes/page");
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain("Not tracked");
+    expect(html).toContain("Channel");
+  });
 });
 
 

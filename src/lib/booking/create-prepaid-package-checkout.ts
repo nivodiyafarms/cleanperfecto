@@ -217,6 +217,7 @@ async function startCheckout(raw: PrepaidBookingSelectionInput): Promise<CreateP
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(true),
       referralCodeId: referral.referralCodeId,
       referralId: referral.referralId,
+      attribution: quote.attribution ?? null,
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 
