@@ -172,6 +172,7 @@ export async function recordOutsidePaymentAction(_prevState: ActionResult | null
             calculatedTotal: booking.calculatedTotal,
             bookingType: booking.bookingType,
             frequency: booking.frequency,
+            status: booking.status,
           }
         : null,
     });
@@ -179,7 +180,17 @@ export async function recordOutsidePaymentAction(_prevState: ActionResult | null
     revalidatePath("/admin");
     revalidatePath(`/admin/visits/${serviceVisitId}`);
     if (result.alreadyRecorded) return actionOk("Outside payment was already recorded.");
-    return actionOk("Outside payment recorded. Customer notifications suppressed.");
+    if (result.documentsStatus === "issued") {
+      return actionOk("Outside payment recorded. Customer notifications suppressed. Invoice and receipt issued.");
+    }
+    if (result.documentsStatus === "failed") {
+      return actionOk(
+        "Outside payment recorded. Customer notifications suppressed. Invoice/receipt were not issued — review document status on this visit."
+      );
+    }
+    return actionOk(
+      "Outside payment recorded. Customer notifications suppressed. Invoice/receipt not issued yet."
+    );
   } catch (error) {
     if (error instanceof InvalidVisitStateError) return actionError(error.message);
     throw error;

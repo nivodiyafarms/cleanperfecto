@@ -1,7 +1,7 @@
 import { roundToCents } from "@/lib/pricing/money";
 import type { SchedulingRepository } from "@/lib/scheduling/repository";
 import { InvalidVisitStateError } from "@/lib/scheduling/errors";
-import { evaluateOutsidePaymentEligibility } from "./outside-payment-eligibility";
+import { describeOutsidePaymentIneligibility, evaluateOutsidePaymentEligibility } from "./outside-payment-eligibility";
 import { assertVisitNotAlreadySettled } from "./settlement-guard";
 import { issueDocumentsForVisitPayment } from "@/lib/invoicing/issue-documents-for-visit-payment";
 
@@ -30,6 +30,7 @@ export interface RecordOutsidePaymentInput {
     calculatedTotal: number | null;
     bookingType: string | null;
     frequency: string | null;
+    status?: string | null;
   } | null;
 }
 
@@ -128,7 +129,7 @@ export async function recordOutsidePayment(
     booking: input.booking,
   });
   if (!eligibility.eligible || eligibility.serviceAmount == null) {
-    throw new InvalidVisitStateError(eligibilityMessage(eligibility.reason));
+    throw new InvalidVisitStateError(describeOutsidePaymentIneligibility(eligibility.reason));
   }
   if (serviceAmount !== eligibility.serviceAmount) {
     throw new InvalidVisitStateError(
@@ -187,32 +188,3 @@ export async function recordOutsidePayment(
   };
 }
 
-function eligibilityMessage(reason: string | null): string {
-  switch (reason) {
-    case "not_owner":
-      return "Only an owner admin can record an outside payment.";
-    case "cancelled":
-      return "Cancelled visits cannot receive an outside payment.";
-    case "unconfirmed_request":
-      return "Unconfirmed visit requests cannot receive an outside payment.";
-    case "prepaid":
-    case "recurring":
-    case "booking_type_blocked":
-      return "Outside payment is not available for prepaid or recurring visits.";
-    case "no_booking":
-    case "booking_price_missing":
-      return "A verified booking price is required before recording an outside payment.";
-    case "pending_customer_approval":
-      return "Resolve the pending customer pricing approval before recording an outside payment.";
-    case "revision_in_progress":
-      return "A pricing revision is in progress — finish or cancel it before recording an outside payment.";
-    case "ambiguous_adjustments":
-      return "Unresolved pricing adjustments/credits must be cleared before recording an outside payment.";
-    case "already_settled":
-      return "This visit is already paid or refunded.";
-    case "stripe_in_flight":
-      return "A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.";
-    default:
-      return "This visit is not eligible for an outside payment.";
-  }
-}

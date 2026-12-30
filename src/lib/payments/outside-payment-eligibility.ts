@@ -4,6 +4,7 @@ import { getSettlementBlockReason, type SettlementSnapshot } from "./settlement-
 export type OutsidePaymentIneligibilityReason =
   | "not_owner"
   | "cancelled"
+  | "booking_cancelled"
   | "unconfirmed_request"
   | "prepaid"
   | "recurring"
@@ -17,6 +18,9 @@ export type OutsidePaymentIneligibilityReason =
   | "already_settled"
   | "stripe_in_flight"
   | "payment_ineligible"
+  | "payment_failed"
+  | "tip_confirmed"
+  | "referral_credit"
   | "no_service_amount";
 
 export interface OutsidePaymentEligibilityInput {
@@ -28,6 +32,7 @@ export interface OutsidePaymentEligibilityInput {
     calculatedTotal: number | null;
     bookingType: string | null;
     frequency: string | null;
+    status?: string | null;
   } | null;
   stripeIntentStatus?: SettlementSnapshot["stripeIntentStatus"];
 }
@@ -40,6 +45,54 @@ export interface OutsidePaymentEligibility {
   /** Visit still needs the completion confirmation checkbox. */
   needsCompletionConfirmation: boolean;
   source: "confirmed_pricing" | "frozen_booking" | null;
+}
+
+/**
+ * Human-readable eligibility copy shared by the admin visit page, form
+ * preflight, and recordOutsidePayment server path — keep identical to the
+ * DB RPC refusal semantics (form / server / database consistency).
+ */
+export function describeOutsidePaymentIneligibility(reason: OutsidePaymentIneligibilityReason | null): string {
+  switch (reason) {
+    case "not_owner":
+      return "Only an owner admin can record an outside payment.";
+    case "cancelled":
+      return "Cancelled visits cannot receive an outside payment.";
+    case "booking_cancelled":
+      return "Cancelled bookings cannot receive an outside payment.";
+    case "unconfirmed_request":
+      return "Unconfirmed visit requests cannot receive an outside payment.";
+    case "prepaid":
+    case "recurring":
+    case "booking_type_blocked":
+      return "Outside payment is not available for prepaid or recurring visits.";
+    case "no_booking":
+    case "booking_price_missing":
+      return "A verified booking price is required before recording an outside payment.";
+    case "pending_customer_approval":
+      return "Resolve the pending customer pricing approval before recording an outside payment.";
+    case "revision_in_progress":
+      return "A pricing revision is in progress — finish or cancel it before recording an outside payment.";
+    case "ambiguous_adjustments":
+      return "Unresolved pricing adjustments/credits must be cleared before recording an outside payment.";
+    case "already_settled":
+      return "This visit is already paid or refunded.";
+    case "stripe_in_flight":
+      return "A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.";
+    case "payment_failed":
+      return "A failed Stripe payment record exists for this visit — outside payment is not available. Review the existing payment before continuing.";
+    case "tip_confirmed":
+      return "A tip has already been confirmed for this visit. Review the existing payment before continuing.";
+    case "referral_credit":
+      return "This visit has an applied or unresolved referral credit — outside payment is not available.";
+    case "payment_ineligible":
+      return "The existing payment record is not eligible for an outside payment.";
+    case "pricing_ineligible":
+    case "no_service_amount":
+      return "Confirmed pricing or a verified booking total is required before recording an outside payment.";
+    default:
+      return "This visit is not eligible for an outside payment.";
+  }
 }
 
 /**
@@ -71,6 +124,7 @@ export function evaluateOutsidePaymentEligibility(input: OutsidePaymentEligibili
   if (visit.frequency != null && visit.frequency !== "one_time") return ineligible("recurring");
 
   if (!booking || !visit.bookingOrderId) return ineligible("no_booking");
+  if (booking.status === "cancelled") return ineligible("booking_cancelled");
   if (booking.calculatedTotal == null || !Number.isFinite(booking.calculatedTotal)) {
     return ineligible("booking_price_missing");
   }
@@ -82,6 +136,18 @@ export function evaluateOutsidePaymentEligibility(input: OutsidePaymentEligibili
     return ineligible("booking_type_blocked");
   }
 
+  if (payment && (payment.referralCreditAmount ?? 0) !== 0) {
+    return ineligible("referral_credit");
+  }
+
+  if (payment?.status === "payment_failed") {
+    return ineligible("payment_failed");
+  }
+
+  if (payment?.tipConfirmedAt != null && payment.status === "created") {
+    return ineligible("tip_confirmed");
+  }
+
   const settlementReason = getSettlementBlockReason({
     visit,
     pricing,
@@ -91,10 +157,7 @@ export function evaluateOutsidePaymentEligibility(input: OutsidePaymentEligibili
   if (settlementReason === "already_paid" || settlementReason === "pricing_paid" || settlementReason === "no_payment_due") {
     return ineligible("already_settled");
   }
-  if (
-    settlementReason === "refunded" ||
-    settlementReason === "partially_refunded"
-  ) {
+  if (settlementReason === "refunded" || settlementReason === "partially_refunded") {
     return ineligible("already_settled");
   }
   if (
@@ -106,7 +169,7 @@ export function evaluateOutsidePaymentEligibility(input: OutsidePaymentEligibili
     return ineligible("stripe_in_flight");
   }
 
-  if (payment && payment.status !== "created" && payment.status !== "payment_failed") {
+  if (payment && payment.status !== "created") {
     return ineligible("payment_ineligible");
   }
 

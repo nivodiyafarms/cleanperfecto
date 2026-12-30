@@ -224,4 +224,74 @@ describe("confirmFinalTotalAndPay", () => {
     const payment = await schedulingRepo.findServiceVisitPaymentByVisitId(visit.id);
     expect(payment).toBeNull();
   });
+
+  it("refuses an old payment link after an outside settlement — no completion side effects and no charge", async () => {
+    const { repo: schedulingRepo, state } = createFakeSchedulingRepository();
+    const { repo: bookingRepo } = createFakeBookingRepository({ customers: CUSTOMER_WITH_CARD });
+    const { gateway, state: gatewayState } = createFakeVisitPaymentGateway();
+    const visit = await seedConfirmedVisit(schedulingRepo, state, 230, false);
+    state.serviceVisitsById.set(visit.id, {
+      ...state.serviceVisitsById.get(visit.id)!,
+      status: "work_finished",
+      workFinishedAt: new Date(),
+    });
+    const pricing = state.servicePricingByVisitId.get(visit.id)!;
+    state.paymentsByVisitId.set(visit.id, {
+      id: "pay-outside",
+      serviceVisitId: visit.id,
+      serviceVisitPricingId: pricing.id,
+      approvedAmount: 230,
+      referralCreditAmount: 0,
+      tipBasisAmount: 230,
+      tipSelectionType: "custom",
+      tipPercentage: null,
+      tipAmount: 0,
+      taxAmount: 0,
+      totalAmount: 230,
+      tipSelectedAt: new Date(),
+      tipConfirmedAt: new Date(),
+      taxLocationSnapshot: {},
+      currency: "usd",
+      paymentMethodType: "zelle",
+      stripeCustomerId: null,
+      stripePaymentMethodId: null,
+      cardBrand: null,
+      cardLast4: null,
+      stripePaymentIntentId: null,
+      stripeTaxCalculationId: null,
+      taxCalculationExpiresAt: null,
+      taxTransactionStatus: "not_applicable",
+      stripeTaxTransactionId: null,
+      taxTransactionFailureCode: null,
+      taxTransactionFailureMessage: null,
+      taxTransactionLastAttemptAt: null,
+      externalPaymentReference: null,
+      status: "paid",
+      idempotencyKey: "outside-payment:v1",
+      failureCode: null,
+      failureMessage: null,
+      refundedAmount: 0,
+      refundedAt: null,
+      paidAt: new Date(),
+      paymentReceivedOn: "2026-10-15",
+      taxSource: "manual",
+      taxManualReason: null,
+      recordedByAdminUserId: "admin-1",
+      outsidePaymentPrivateNote: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    state.servicePricingByVisitId.set(visit.id, { ...pricing, paymentStatus: "paid" });
+
+    await expect(
+      confirmFinalTotalAndPay(schedulingRepo, bookingRepo, gateway, {
+        serviceVisitId: visit.id,
+        customerId: "customer-1",
+        tipSelectionType: "percentage_20",
+      })
+    ).rejects.toThrow(/already been settled through another method/);
+
+    expect(gatewayState.createPaymentIntentCallCount).toBe(0);
+    expect([...state.notifications.values()].filter((n) => n.notificationType === "completed")).toHaveLength(0);
+  });
 });

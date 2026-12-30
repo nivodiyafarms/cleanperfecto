@@ -146,6 +146,69 @@ describe("evaluateOutsidePaymentEligibility", () => {
     ).toBe("stripe_in_flight");
   });
 
+  it("blocks payment_failed, tip_confirmed, referral credit, and cancelled booking", () => {
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit({ status: "completed", completedAt: new Date() }),
+        pricing: pricing(),
+        payment: {
+          status: "payment_failed",
+          stripePaymentIntentId: "pi_dead",
+          tipConfirmedAt: new Date(),
+          taxSource: null,
+          paymentMethodType: "stripe_card",
+          referralCreditAmount: 0,
+        } as ServiceVisitPaymentRow,
+        booking,
+      }).reason
+    ).toBe("payment_failed");
+
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit({ status: "completed", completedAt: new Date() }),
+        pricing: pricing(),
+        payment: {
+          status: "created",
+          stripePaymentIntentId: null,
+          tipConfirmedAt: new Date(),
+          taxSource: null,
+          paymentMethodType: null,
+          referralCreditAmount: 0,
+        } as ServiceVisitPaymentRow,
+        booking,
+      }).reason
+    ).toBe("tip_confirmed");
+
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit(),
+        pricing: pricing(),
+        payment: {
+          status: "created",
+          stripePaymentIntentId: null,
+          tipConfirmedAt: null,
+          taxSource: null,
+          paymentMethodType: null,
+          referralCreditAmount: 25,
+        } as ServiceVisitPaymentRow,
+        booking,
+      }).reason
+    ).toBe("referral_credit");
+
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit(),
+        pricing: pricing(),
+        payment: null,
+        booking: { ...booking, status: "cancelled" },
+      }).reason
+    ).toBe("booking_cancelled");
+  });
+
   it("uses frozen booking when pricing is missing", () => {
     const result = evaluateOutsidePaymentEligibility({
       isOwner: true,

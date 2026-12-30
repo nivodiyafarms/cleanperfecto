@@ -115,3 +115,22 @@ export function assertVisitNotAlreadySettled(snapshot: SettlementSnapshot, actio
 export function isOutsideSettlement(payment: Pick<ServiceVisitPaymentRow, "status" | "taxSource"> | null | undefined): boolean {
   return payment?.status === "paid" && payment.taxSource === "manual";
 }
+
+/**
+ * Online collection entry points (confirmFinalTotalAndPay /
+ * createVisitPaymentIntent / selectVisitTip) must refuse once an outside
+ * settlement has already paid the visit — including when pricing.paymentStatus
+ * flipped to paid under tax_source=manual. Preserves legitimate Stripe retries
+ * for tip-frozen rows that still own a live PaymentIntent.
+ */
+export function assertOnlineCollectionNotBlockedByOutsideSettlement(
+  snapshot: Pick<SettlementSnapshot, "pricing" | "payment">
+): void {
+  const payment = snapshot.payment;
+  if (isOutsideSettlement(payment)) {
+    throw new InvalidVisitStateError("This payment has already been settled through another method.");
+  }
+  if (snapshot.pricing?.paymentStatus === "paid" && payment?.taxSource === "manual") {
+    throw new InvalidVisitStateError("This payment has already been settled through another method.");
+  }
+}

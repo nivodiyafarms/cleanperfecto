@@ -6,6 +6,7 @@ import { assertCanCreateStripeCharge } from "@/lib/config/payment-capabilities";
 import { decidePaymentIntentRetry } from "./payment-intent-retry-decision";
 import { refreshExpiredTaxCalculationIfNeeded } from "./refresh-expired-tax-calculation";
 import type { VisitPaymentGateway } from "./visit-payment-gateway";
+import { assertOnlineCollectionNotBlockedByOutsideSettlement } from "./settlement-guard";
 
 export type CreateVisitPaymentIntentOutcome =
   | { outcome: "needs_payment_method" }
@@ -69,16 +70,14 @@ export async function createVisitPaymentIntent(
   // Shared settlement guard with CP-24 outside payment — refuse online
   // collection once an outside (manual-tax) settlement already paid the visit.
   // Other settled statuses keep the pre-existing tipConfirmedAt branch message
-  // below ("already been settled through another method").
+  // below ("already been settled through another method"). Legitimate Stripe
+  // retries (tip frozen + live/dead PaymentIntent) continue through that branch.
+  // Durable revalidation still happens inside claim_visit_payment_attempt /
+  // begin_visit_payment_retry under the shared visit_payment_claim lock.
   if (payment.status === "no_payment_due") {
     return { outcome: "no_payment_due" };
   }
-  if (payment.status === "paid" && payment.taxSource === "manual") {
-    throw new InvalidVisitStateError("This payment has already been settled through another method.");
-  }
-  if (pricing.paymentStatus === "paid" && payment.taxSource === "manual") {
-    throw new InvalidVisitStateError("This payment has already been settled through another method.");
-  }
+  assertOnlineCollectionNotBlockedByOutsideSettlement({ pricing, payment });
 
   if (payment.tipConfirmedAt) {
     // Already frozen. Idempotent recovery: reuse whatever this row already

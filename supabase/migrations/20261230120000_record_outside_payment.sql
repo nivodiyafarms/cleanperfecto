@@ -11,7 +11,7 @@
 --
 -- Adds the minimal nullable metadata needed to record an already-received
 -- Zelle/Cash payment outside Stripe, plus one narrow atomic RPC that:
---   - verifies the actor is an owner-equivalent admin_users row
+--   - verifies the actor is an active owner-equivalent admin_users row
 --   - acquires the shared visit_payment_claim advisory lock
 --   - creates confirmed pricing from a frozen booking_orders total only
 --     when eligible and missing
@@ -28,6 +28,11 @@
 -- replacements are idempotent DROP IF EXISTS + CREATE. Incompatible-schema
 -- checks refuse to proceed when a required predecessor object is missing.
 -- ============================================================================
+
+-- Transaction-scoped lock timeout before any DDL so a stuck peer fails
+-- closed instead of hanging the migration indefinitely. Supabase applies
+-- each migration inside a transaction, so SET LOCAL is effective here.
+SET LOCAL lock_timeout = '5s';
 
 do $$
 begin
@@ -152,6 +157,7 @@ set search_path = public
 as $$
 declare
   v_actor_role text;
+  v_actor_active boolean;
   v_visit public.service_visits%rowtype;
   v_pricing public.service_visit_pricing%rowtype;
   v_payment public.service_visit_payments%rowtype;
@@ -159,6 +165,7 @@ declare
   v_booking_type text;
   v_booking_frequency text;
   v_booking_snapshot jsonb;
+  v_booking_status text;
   v_expected_total numeric(10, 2);
   v_previous_state jsonb;
   v_created_pricing boolean := false;
@@ -196,13 +203,17 @@ begin
     raise exception 'outside_payment_idempotency_required';
   end if;
 
-  -- Owner verification from durable admin_users — never trust a client-supplied role string.
-  select role into v_actor_role
+  -- Owner verification from durable admin_users — never trust a client-supplied
+  -- role string. Must match server authorization: active owner-equivalent only.
+  select role, active into v_actor_role, v_actor_active
   from public.admin_users
   where id = p_actor_admin_user_id;
 
   if v_actor_role is null then
     raise exception 'outside_payment_actor_not_found';
+  end if;
+  if v_actor_active is not true then
+    raise exception 'outside_payment_actor_inactive';
   end if;
   if v_actor_role not in ('owner_admin', 'admin') then
     raise exception 'outside_payment_owner_required';
@@ -210,6 +221,9 @@ begin
 
   -- Shared settlement lock with claim_visit_payment_attempt /
   -- record_external_visit_payment_with_audit / begin_visit_payment_retry.
+  -- Online collection that already claimed this lock / tip_confirmed_at
+  -- will refuse outside settlement below; outside settlement that wins
+  -- sets tip_confirmed_at so claim_visit_payment_attempt returns not_eligible.
   perform pg_advisory_xact_lock(hashtextextended('visit_payment_claim:' || p_service_visit_id::text, 0));
 
   select * into v_visit
@@ -246,12 +260,15 @@ begin
     raise exception 'outside_payment_booking_required';
   end if;
 
-  select calculated_total, booking_type, frequency, pricing_snapshot
-    into v_booking_total, v_booking_type, v_booking_frequency, v_booking_snapshot
+  select calculated_total, booking_type, frequency, pricing_snapshot, status
+    into v_booking_total, v_booking_type, v_booking_frequency, v_booking_snapshot, v_booking_status
   from public.booking_orders
   where id = v_visit.booking_order_id
   for share;
 
+  if v_booking_status = 'cancelled' then
+    raise exception 'outside_payment_booking_cancelled';
+  end if;
   if v_booking_total is null then
     raise exception 'outside_payment_booking_price_missing';
   end if;
@@ -359,6 +376,22 @@ begin
   where service_visit_id = p_service_visit_id
   for update;
 
+  -- Refuse applied / unresolved referral credits — never silently remove or
+  -- recalculate them. Check payment amount and any reserved/consumed redemption.
+  if v_payment.id is not null and coalesce(v_payment.referral_credit_amount, 0) <> 0 then
+    raise exception 'outside_payment_referral_credit_present';
+  end if;
+  if to_regclass('public.referral_redemptions') is not null then
+    if exists (
+      select 1
+      from public.referral_redemptions
+      where service_visit_id = p_service_visit_id
+        and status in ('reserved', 'consumed')
+    ) then
+      raise exception 'outside_payment_referral_credit_present';
+    end if;
+  end if;
+
   if v_payment.id is not null then
     -- Idempotent replay: same outside settlement already recorded.
     if v_payment.status = 'paid'
@@ -382,8 +415,17 @@ begin
     if v_payment.stripe_payment_intent_id is not null and v_payment.status <> 'payment_failed' then
       raise exception 'outside_payment_stripe_in_flight';
     end if;
+    -- payment_failed is refused (not silently overwritten) — matches form/server eligibility.
+    if v_payment.status = 'payment_failed' then
+      raise exception 'outside_payment_payment_ineligible';
+    end if;
     if v_payment.status <> 'created' then
       raise exception 'outside_payment_payment_ineligible';
+    end if;
+    -- Tip already confirmed on a created row (e.g. abandoned Stripe freeze) —
+    -- refuse with a specific reason rather than a misleading concurrent_conflict.
+    if v_payment.tip_confirmed_at is not null then
+      raise exception 'outside_payment_tip_confirmed';
     end if;
 
     v_existing_tax := v_payment.tax_amount;

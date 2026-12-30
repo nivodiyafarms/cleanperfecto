@@ -1,5 +1,6 @@
 import { enqueueNotification } from "@/lib/notifications/enqueue-notification";
 import { enqueueReviewRequest } from "@/lib/review/enqueue-review-request";
+import { isOutsideSettlement } from "@/lib/payments/settlement-guard";
 import { replenishRecurringVisitPlans } from "./replenish-recurring-visit-plans";
 import { cancelPendingReminder } from "./schedule-visit-reminder";
 import { onVisitMayQualify } from "@/lib/referrals/production-hooks";
@@ -71,7 +72,14 @@ export async function completeServiceVisit(
       await repo.updateServiceVisitPricingPaymentStatus(serviceVisitId, "awaiting_payment");
     }
 
-    if (!options.skipCompletedNotification) {
+    // CP-24: if an outside settlement completed/paid this visit in the race
+    // window between our before-read and after-read, do not queue customer
+    // completion or review messages — the outside RPC already cancelled
+    // pending ones and set review_request_suppressed.
+    const paymentAfter = await repo.findServiceVisitPaymentByVisitId(serviceVisitId);
+    const outsideSettled = isOutsideSettlement(paymentAfter);
+
+    if (!options.skipCompletedNotification && !outsideSettled) {
       await enqueueNotification(repo, {
         serviceVisitId,
         customerId: before.customerId,
@@ -88,7 +96,7 @@ export async function completeServiceVisit(
     // at all). enqueueReviewRequest itself checks suppression, the 180-day
     // cooldown, and GOOGLE_REVIEW_URL configuration — never touches
     // package credit, pricing, or payment state.
-    if (after) {
+    if (after && !outsideSettled) {
       await enqueueReviewRequest(repo, {
         serviceVisitId,
         customerId: before.customerId,

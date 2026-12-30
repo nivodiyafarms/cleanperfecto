@@ -1933,7 +1933,11 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
 
 /** Maps CP-24 RPC exception tokens to admin-facing copy — never leaks raw Postgres detail. */
 function mapOutsidePaymentRpcError(message: string): string {
-  if (message.includes("outside_payment_owner_required") || message.includes("outside_payment_actor_not_found")) {
+  if (
+    message.includes("outside_payment_owner_required") ||
+    message.includes("outside_payment_actor_not_found") ||
+    message.includes("outside_payment_actor_inactive")
+  ) {
     return "Only an owner admin can record an outside payment.";
   }
   if (message.includes("outside_payment_total_mismatch")) {
@@ -1944,6 +1948,9 @@ function mapOutsidePaymentRpcError(message: string): string {
   }
   if (message.includes("outside_payment_visit_cancelled")) {
     return "Cancelled visits cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_booking_cancelled")) {
+    return "Cancelled bookings cannot receive an outside payment.";
   }
   if (message.includes("outside_payment_visit_unconfirmed")) {
     return "Unconfirmed visit requests cannot receive an outside payment.";
@@ -1962,6 +1969,15 @@ function mapOutsidePaymentRpcError(message: string): string {
   }
   if (message.includes("outside_payment_already_settled")) {
     return "This visit is already paid or refunded.";
+  }
+  if (message.includes("outside_payment_tip_confirmed")) {
+    return "A tip has already been confirmed for this visit. Review the existing payment before continuing.";
+  }
+  if (message.includes("outside_payment_referral_credit_present")) {
+    return "This visit has an applied or unresolved referral credit — outside payment is not available.";
+  }
+  if (message.includes("outside_payment_payment_ineligible")) {
+    return "The existing payment record is not eligible for an outside payment.";
   }
   if (message.includes("outside_payment_stripe_in_flight") || message.includes("outside_payment_concurrent_conflict")) {
     return "A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.";

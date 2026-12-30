@@ -8,6 +8,7 @@ import { resolveTipAmount } from "./tip-rules";
 import { resolveTipBasisAmount } from "./resolve-tip-basis";
 import { resolveTaxLocationAddress } from "./resolve-tax-location";
 import type { VisitPaymentGateway } from "./visit-payment-gateway";
+import { assertOnlineCollectionNotBlockedByOutsideSettlement } from "./settlement-guard";
 
 export interface SelectVisitTipInput {
   serviceVisitId: string;
@@ -52,6 +53,7 @@ export async function selectVisitTip(repo: SchedulingRepository, gateway: VisitP
   if (!payment) {
     throw new InvalidVisitStateError(`service_visit ${input.serviceVisitId} has no payment review yet — call prepareVisitPaymentReview first`);
   }
+  assertOnlineCollectionNotBlockedByOutsideSettlement({ pricing, payment });
   if (payment.tipConfirmedAt) {
     throw new InvalidVisitStateError("This payment has already been confirmed — the tip can no longer be changed.");
   }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { assertVisitNotAlreadySettled, getSettlementBlockReason, isOutsideSettlement } from "./settlement-guard";
+import {
+  assertOnlineCollectionNotBlockedByOutsideSettlement,
+  assertVisitNotAlreadySettled,
+  getSettlementBlockReason,
+  isOutsideSettlement,
+} from "./settlement-guard";
 import { InvalidVisitStateError } from "@/lib/scheduling/errors";
 
 describe("settlement-guard", () => {
@@ -45,5 +50,20 @@ describe("settlement-guard", () => {
   it("isOutsideSettlement detects manual paid rows", () => {
     expect(isOutsideSettlement({ status: "paid", taxSource: "manual" })).toBe(true);
     expect(isOutsideSettlement({ status: "paid", taxSource: "stripe_tax" })).toBe(false);
+  });
+
+  it("assertOnlineCollectionNotBlockedByOutsideSettlement refuses outside-paid visits", () => {
+    expect(() =>
+      assertOnlineCollectionNotBlockedByOutsideSettlement({
+        pricing: { paymentStatus: "paid", priceStatus: "confirmed" },
+        payment: {
+          status: "paid",
+          stripePaymentIntentId: null,
+          tipConfirmedAt: new Date(),
+          taxSource: "manual",
+          paymentMethodType: "zelle",
+        },
+      })
+    ).toThrow(/already been settled through another method/);
   });
 });

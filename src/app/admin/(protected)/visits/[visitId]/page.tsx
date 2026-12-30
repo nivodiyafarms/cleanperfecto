@@ -36,7 +36,10 @@ import { ADD_ON_CATALOG, QUANTIFIED_ADD_ON_CATALOG, SOFA_CLEANING_STEPPER_LABEL 
 import type { QuantifiedAddOnId } from "@/lib/pricing/types";
 import RecordCashZellePaymentForm from "@/components/admin/RecordCashZellePaymentForm";
 import RecordOutsidePaymentForm from "@/components/admin/RecordOutsidePaymentForm";
-import { evaluateOutsidePaymentEligibility } from "@/lib/payments/outside-payment-eligibility";
+import {
+  describeOutsidePaymentIneligibility,
+  evaluateOutsidePaymentEligibility,
+} from "@/lib/payments/outside-payment-eligibility";
 import { previewServiceAmountAndTax } from "@/lib/payments/preview-service-amount-and-tax";
 import { createStripeVisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { buildVisitPaymentQrCode } from "@/lib/payments/visit-qr-code";
@@ -244,12 +247,26 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                 calculatedTotal: bookingOrder.calculatedTotal,
                 bookingType: bookingOrder.bookingType,
                 frequency: bookingOrder.frequency,
+                status: bookingOrder.status,
               }
             : null,
         })
       : null;
   const showOutsidePaymentForm = Boolean(outsideEligibility?.eligible && outsideEligibility.serviceAmount != null);
   const outsideSettlement = visitPayment?.status === "paid" && visitPayment.taxSource === "manual" ? visitPayment : null;
+  const outsideDocuments =
+    outsideSettlement != null
+      ? await (async () => {
+          const [invoices, receipts] = await Promise.all([
+            schedulingRepo.listInvoicesForCustomer(visit.customerId),
+            schedulingRepo.listReceiptsForCustomer(visit.customerId),
+          ]);
+          const invoice = invoices.find((row) => row.serviceVisitId === visitId) ?? null;
+          const receipt =
+            receipts.find((row) => row.serviceVisitPaymentId === outsideSettlement.id) ?? null;
+          return { invoice, receipt };
+        })()
+      : null;
   const taxReversalReconciliations = visitPayment
     ? await schedulingRepo.listTaxReversalReconciliationsForTarget("service_visit_payment", visitPayment.id)
     : [];
@@ -832,7 +849,10 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </details>
       )}
 
-      {(visitPayment || canRecordCashZelle || showOutsidePaymentForm) && (
+      {(visitPayment ||
+        canRecordCashZelle ||
+        showOutsidePaymentForm ||
+        (canRecordOutsidePaymentCapability && outsideEligibility && !outsideEligibility.eligible)) && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-sm font-semibold text-foreground">Payment</h2>
           {visitPayment && (
@@ -857,6 +877,20 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               {outsideSettlement?.paidAt && <div>Recorded at: {formatInstant(outsideSettlement.paidAt.toISOString())}</div>}
               {outsideSettlement?.recordedByAdminUserId && <div>Recorded by: owner admin</div>}
               {outsideSettlement && <div>Customer notifications: Suppressed</div>}
+              {outsideSettlement && outsideDocuments && (
+                <>
+                  <div>
+                    Invoice:{" "}
+                    {outsideDocuments.invoice
+                      ? `${outsideDocuments.invoice.invoiceNumber} (${outsideDocuments.invoice.paymentStatus})`
+                      : "Not issued"}
+                  </div>
+                  <div>
+                    Receipt:{" "}
+                    {outsideDocuments.receipt ? outsideDocuments.receipt.receiptNumber : "Not issued"}
+                  </div>
+                </>
+              )}
               {outsideSettlement?.outsidePaymentPrivateNote && isOwnerEquivalent(admin.role) && (
                 <div>Private note: {outsideSettlement.outsidePaymentPrivateNote}</div>
               )}
@@ -880,6 +914,15 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               needsCompletionConfirmation={outsideEligibility.needsCompletionConfirmation}
             />
           )}
+
+          {canRecordOutsidePaymentCapability &&
+            outsideEligibility &&
+            !outsideEligibility.eligible &&
+            !outsideSettlement && (
+              <p className="mt-3 text-xs text-muted">
+                Outside payment unavailable: {describeOutsidePaymentIneligibility(outsideEligibility.reason)}
+              </p>
+            )}
 
           {canRecordCashZelle && cashZellePreview && (
             <div className="mt-3">

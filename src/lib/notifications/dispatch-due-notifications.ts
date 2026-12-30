@@ -112,12 +112,26 @@ export async function dispatchDueNotifications(
         notification.serviceVisitId ? repo.findServiceVisitById(notification.serviceVisitId) : Promise.resolve(null),
       ]);
 
-      // CP-24 — recheck settlement / review suppression before sending. The
-      // outside-payment RPC cancels pending rows, but a worker may have
-      // already claimed one; never send payment/completion/review mail after
-      // an outside settlement or when review requests are suppressed.
+      // CP-24 — recheck settlement / review suppression before sending,
+      // including rows this worker already claimed. The outside-payment RPC
+      // cancels pending/sending reminder_24h, completion, review, final-total,
+      // payment_*, and pricing_approval_required rows, but a worker may hold a
+      // pre-cancel claim in memory; never send after an outside settlement.
+      //
+      // Unavoidable race: if an external email/SMS provider already accepted
+      // the message before this recheck (or before the RPC cancelled the row),
+      // we cannot retract that provider-side acceptance — only local ledger
+      // state and subsequent dispatches are suppressed.
       if (notification.serviceVisitId && visit) {
+        const freshNotification = await repo.findServiceVisitNotificationById(notification.id);
+        if (!freshNotification || freshNotification.state === "cancelled") {
+          // RPC (or another path) cancelled after our claim — do not send.
+          result.failedTerminal += 1;
+          continue;
+        }
+
         const suppressible = new Set([
+          "reminder_24h",
           "completed",
           "final_total_ready",
           "review_request",
