@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
-import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
+import { getOrCreateCheckoutSessionUrl } from "./test-support/checkout-attempt-adapter";
 import { createFakeBookingRepository } from "./test-support/fake-booking-repository";
 import type { NewBookingOrderRow } from "./types";
 
@@ -154,7 +154,7 @@ describe("getOrCreateCheckoutSessionUrl", () => {
       assertStillBookable,
     });
 
-    expect(assertStillBookable).toHaveBeenCalledTimes(1);
+    expect(assertStillBookable).toHaveBeenCalledTimes(2); // before and after reserving
     expect(createSession).toHaveBeenCalledTimes(1);
   });
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { customerReviewMessage, hasUnresolvedReview } from "@/lib/booking/payment-review";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { canCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { isPayAfterServiceBooking } from "@/lib/booking/cancellation-policy";
@@ -41,7 +42,23 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
   let heading: string;
   let body: string;
 
-  if (isNormal) {
+  const awaitingSettlement = bookingOrder.status !== "pending_confirmation" && bookingOrder.status !== "payment_completed" && bookingOrder.status !== "confirmed";
+  const attempts = awaitingSettlement ? await repo.listPaymentAttemptsForBookingOrder(bookingOrder.id) : [];
+  const held = attempts.find(hasUnresolvedReview);
+  const released = attempts.some((attempt) => attempt.status === "created" || attempt.status === "processing" || attempt.status === "completed")
+    ? undefined
+    : attempts.findLast((attempt) => attempt.review?.resolvedAt && attempt.status === "canceled");
+
+  if (held) {
+    heading = held.mode === "payment" ? "Payment under review" : "Booking under review";
+    body = customerReviewMessage(held.mode);
+  } else if (released) {
+    heading = released.mode === "payment" ? "Your payment was refunded" : "This checkout was closed";
+    body =
+      released.mode === "payment"
+        ? "We reviewed this booking and refunded your payment in full. This booking was not completed. You can start a new booking."
+        : "We reviewed this booking and closed this checkout. Your card has not been charged. You can start a new booking.";
+  } else if (isNormal) {
     if (bookingOrder.status === "pending_confirmation" && isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot)) {
       heading = "We've received your booking request!";
       body = `No payment is required today. We'll confirm your appointment and send your final total after your cleaning. CleanPerfecto will confirm availability for your requested ${NORMAL_FREQUENCY_LABELS[bookingOrder.frequency]} cleaning.`;
@@ -67,7 +84,7 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
       // settle (see process-stripe-webhook-event.ts). The package only
       // becomes active once the webhook verifies a successful payment —
       // an unconfirmed ACH submission is never called "purchased".
-      const activeAttempt = await repo.findActivePaymentAttempt(bookingOrder.id);
+      const activeAttempt = attempts.findLast((attempt) => attempt.status === "created" || attempt.status === "processing");
       if (activeAttempt?.paymentMethodType === "us_bank_account") {
         const total = bookingOrder.prepaidPackageTotal !== null ? formatMoney(bookingOrder.prepaidPackageTotal) : null;
         const perCleaning = bookingOrder.effectivePricePerVisit !== null ? formatMoney(bookingOrder.effectivePricePerVisit) : null;

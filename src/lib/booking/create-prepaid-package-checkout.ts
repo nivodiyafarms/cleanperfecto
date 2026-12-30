@@ -12,17 +12,21 @@ import { ConsentVersionChangedError, InvalidConsentStateError } from "@/lib/cons
 import { createSupabaseSchedulingRepository } from "@/lib/scheduling/supabase-scheduling-repository";
 import { applyAchIncentive } from "./ach-incentive";
 import { CANCELLATION_POLICY_VERSION, PREPAID_PAYMENT_AUTHORIZATION_COPY, formatCancellationPolicySnapshot } from "./cancellation-policy";
-import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
+import { assertNoPaymentReview, getOrCreateCheckoutSessionUrl, resumeCheckoutForRequest } from "./create-checkout-attempt";
+import { CheckoutReviewRequiredError } from "./payment-review";
 import { getQuoteForBooking } from "./get-quote-for-booking";
 import { PREPAID_FREQUENCY_LABELS } from "./labels";
 import { resolvePrepaidBookingCheckoutPricing } from "./resolve-booking-checkout-pricing";
 import {
-  decemberOfferCheckoutExpiresAtUnix,
-  resolveQuoteOfferAsOf,
+  CheckoutAlreadySettlingError,
+  CheckoutExpiredRefreshError,
+  CheckoutSessionConflictError,
+  firstCleaningOfferCheckoutExpiresAtUnix,
+  checkoutOfferRefusalMessage,
+  shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
 import { attachReferralFromCheckout, linkReferralAfterBooking } from "@/lib/referrals/resolve-booking-referral";
-import { createPrepaidAchCheckoutSession, createPrepaidCardCheckoutSession } from "./stripe/checkout-sessions";
 import { getStripeClient } from "./stripe/client";
 import { resolveStripeCustomerId } from "./stripe/customers";
 import { createSupabaseBookingRepository } from "./supabase-booking-repository";
@@ -56,12 +60,26 @@ export type CreatePrepaidPackageCheckoutResult =
 /**
  * Server action for the 6+ Cleaning Prepaid Package path: always a revised
  * estimate vs the one-visit quote (requires acceptance), freezes a booking
- * order, and redirects to Stripe Checkout in `payment` mode. December promo
- * sessions use expires_at = creation + 30 minutes.
+ * order, and redirects to Stripe Checkout in `payment` mode. First-cleaning
+ * promo sessions (December 20%, New Year 15%) use expires_at = create-time
+ * + 31 minutes (see FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS). Prepaid
+ * package discounts are unchanged — only Checkout Session lifetime is gated.
  */
-export async function createPrepaidPackageCheckout(
-  raw: PrepaidBookingSelectionInput
-): Promise<CreatePrepaidPackageCheckoutResult> {
+export async function createPrepaidPackageCheckout(raw: PrepaidBookingSelectionInput): Promise<CreatePrepaidPackageCheckoutResult> {
+  const result = await startCheckout(raw);
+  if (result.stage === "offer_refresh_required") {
+    // A retry of the same submission may finish a session authorized before the cutoff.
+    const resumableUrl = await resumeCheckoutForRequest(createSupabaseBookingRepository(), getStripeClient, {
+      clientRequestId: raw.clientRequestId,
+      quoteId: raw.quoteId,
+      mode: "payment", paymentMethodType: raw.paymentMethod,
+    }).catch(() => null);
+    if (resumableUrl) redirect(resumableUrl);
+  }
+  return result;
+}
+
+async function startCheckout(raw: PrepaidBookingSelectionInput): Promise<CreatePrepaidPackageCheckoutResult> {
   const errors = validatePrepaidBookingSelection(raw);
   if (errors.length > 0) {
     return { ok: false, stage: "validation", errors };
@@ -78,10 +96,12 @@ export async function createPrepaidPackageCheckout(
   try {
     // A prepaid package purchase is a real payment-mode Checkout Session —
     // checked before any state mutation below.
+    await assertNoPaymentReview(repo, quote.quoteId);
     assertCanCreateStripeCharge();
 
     // Prepaid is always a revised estimate vs the one-visit quote snapshot.
-    // December window still gates new promo sessions; expires_at is +30 min.
+    // First-cleaning offer windows still gate new promo sessions; promo
+    // sessions get expires_at = creation + 31 minutes.
     const bookedAt = new Date();
 
     const eligibility = await checkFirstCleaningEligibility(
@@ -197,6 +217,7 @@ export async function createPrepaidPackageCheckout(
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(true),
       referralCodeId: referral.referralCodeId,
       referralId: referral.referralId,
+      attribution: quote.attribution ?? null,
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 
@@ -225,10 +246,12 @@ export async function createPrepaidPackageCheckout(
     const isAch = raw.paymentMethod === "us_bank_account";
     const achIncentive = isAch ? applyAchIncentive(cardSubtotal) : null;
     const chargedSubtotal = achIncentive ? achIncentive.achSubtotal : cardSubtotal;
-    const decemberExpiresAt =
-      offerResolved.lockedOfferPercent === 20
-        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
-        : null;
+    // Conservative promo-quote expiry for prepaid Checkout only — package
+    // discount math (prepaid_package / ACH incentive) is unchanged.
+    const requirePromoCheckoutTtl = shouldApplyFirstCleaningOfferCheckoutExpiry(
+      offerResolved.lockedOfferPercent,
+      offerResolved.offerType
+    );
 
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
@@ -240,46 +263,33 @@ export async function createPrepaidPackageCheckout(
       paymentMethodType: raw.paymentMethod,
       packageSubtotalBeforeAchIncentive: achIncentive ? cardSubtotal : null,
       achSavingsAmount: achIncentive ? achIncentive.achSavingsAmount : null,
-      createSession: (idempotencyKey) =>
-        isAch
-          ? createPrepaidAchCheckoutSession(stripe, {
-              stripeCustomerId,
-              bookingOrderId: bookingOrder.id,
-              packageSubtotal: chargedSubtotal,
-              productName,
-              successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-              cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
-              idempotencyKey,
-              expiresAtUnix: decemberExpiresAt,
-            })
-          : createPrepaidCardCheckoutSession(stripe, {
-              stripeCustomerId,
-              bookingOrderId: bookingOrder.id,
-              packageSubtotal: chargedSubtotal,
-              productName,
-              successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-              cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
-              idempotencyKey,
-              expiresAtUnix: decemberExpiresAt,
-            }),
-      // Only blocks NEW session creation after cutoff; reuse of an open
+      requirePromoCheckoutTtl,
+      resolveExpiresAtUnix: (now) =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(now) : null,
+      productName,
+      successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
+      cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
+      // Rechecked immediately before NEW session create; reuse of an open
       // pre-cutoff session is allowed until its original expires_at.
-      assertStillBookable: () => {
-        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+      assertStillBookable: (now) => {
+        const refusal = checkoutOfferRefusalMessage(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
           quoteCreatedAt: quote.createdAt,
-          bookingNow: new Date(),
+          bookingNow: now,
         });
-        if (!again.ok) {
-          throw new OfferRefreshRequiredError(again.message);
+        if (refusal) {
+          throw new OfferRefreshRequiredError(refusal);
         }
       },
     });
 
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
   } catch (error) {
-    if (error instanceof OfferRefreshRequiredError) {
+    if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
+    if (error instanceof CheckoutReviewRequiredError || error instanceof CheckoutSessionConflictError || error instanceof CheckoutAlreadySettlingError) {
+      return { ok: false, stage: "failed", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };

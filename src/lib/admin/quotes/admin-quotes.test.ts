@@ -53,6 +53,7 @@ const db = vi.hoisted(() => ({
   calls: [] as { table: string; op: string; args: unknown[] }[],
 }));
 
+vi.mock("@/lib/admin/queries/payment-reviews", () => ({ listAdminPaymentReviews: async () => [] }));
 vi.mock("@/lib/supabase/admin", () => {
   function builder(table: string) {
     const state: { filters: ((row: Record<string, unknown>) => boolean)[]; from?: number; to?: number } = { filters: [] };
@@ -225,6 +226,20 @@ describe("admin quotes pages render", () => {
     expect(html).toContain("Original quoted extras");
     expect(html).toContain("None");
     expect(html).toContain("No booking started from this quote.");
+  });
+
+  it("historical rows show Marketing Source as Not tracked", async () => {
+    const { default: Detail } = await import("@/app/admin/(protected)/quotes/[quoteId]/page");
+    const html = renderToStaticMarkup(await Detail({ params: Promise.resolve({ quoteId: db.quotes[6].id as string }) }));
+    expect(html).toContain("Marketing Source");
+    expect(html).toContain("Not tracked");
+  });
+
+  it("list page shows a channel badge (Not tracked for historical rows)", async () => {
+    const { default: Page } = await import("@/app/admin/(protected)/quotes/page");
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain("Not tracked");
+    expect(html).toContain("Channel");
   });
 });
 

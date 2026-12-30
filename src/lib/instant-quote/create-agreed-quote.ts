@@ -301,6 +301,9 @@ export async function createAgreedQuote(
     calculationInput,
     calculationResult,
     referralCode: input.referralCode ?? null,
+    // Admin-created quotes must never inherit the administrator's browsing
+    // attribution cookie — marketing source stays null ("Not tracked").
+    attribution: null,
   });
 
   const agreedQuoteMeta: AgreedQuoteSnapshotMeta = {

@@ -14,17 +14,21 @@ import { CANCELLATION_POLICY_VERSION, PAY_AFTER_SERVICE_AUTHORIZATION_COPY, SAVE
 import { fulfillNormalBooking } from "./fulfill-normal-booking";
 import { createSupabaseAgreedQuoteInvitationRepository } from "@/lib/instant-quote/supabase-agreed-quote-invitation-repository";
 import { createSupabaseConsentRepository as createConsentRepoForFulfillment } from "@/lib/consent/consent-repository";
-import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
+import { assertNoPaymentReview, getOrCreateCheckoutSessionUrl, resumeCheckoutForRequest } from "./create-checkout-attempt";
+import { CheckoutReviewRequiredError } from "./payment-review";
 import { getQuoteForBooking } from "./get-quote-for-booking";
 import {
   resolveNormalBookingCheckoutPricing,
 } from "./resolve-booking-checkout-pricing";
 import {
-  decemberOfferCheckoutExpiresAtUnix,
-  resolveQuoteOfferAsOf,
+  CheckoutAlreadySettlingError,
+  CheckoutExpiredRefreshError,
+  CheckoutSessionConflictError,
+  firstCleaningOfferCheckoutExpiresAtUnix,
+  checkoutOfferRefusalMessage,
+  shouldApplyFirstCleaningOfferCheckoutExpiry,
 } from "./resolve-quote-offer-as-of";
 import { getSiteUrl } from "./site-url";
-import { createSetupCheckoutSession } from "./stripe/checkout-sessions";
 import { getStripeClient } from "./stripe/client";
 import { resolveStripeCustomerId } from "./stripe/customers";
 import { createSupabaseBookingRepository } from "./supabase-booking-repository";
@@ -67,9 +71,21 @@ export type CreateNormalBookingCheckoutResult =
  * estimate when scope/eligibility changes — then freezes a booking order and
  * redirects to Stripe Checkout in `setup` mode (payment method only).
  */
-export async function createNormalBookingCheckout(
-  raw: NormalBookingSelectionInput
-): Promise<CreateNormalBookingCheckoutResult> {
+export async function createNormalBookingCheckout(raw: NormalBookingSelectionInput): Promise<CreateNormalBookingCheckoutResult> {
+  const result = await startCheckout(raw);
+  if (result.stage === "offer_refresh_required" && raw.paymentPath !== "pay_after_service") {
+    // A retry of the same submission may finish a session authorized before the cutoff.
+    const resumableUrl = await resumeCheckoutForRequest(createSupabaseBookingRepository(), getStripeClient, {
+      clientRequestId: raw.clientRequestId,
+      quoteId: raw.quoteId,
+      mode: "setup",
+    }).catch(() => null);
+    if (resumableUrl) redirect(resumableUrl);
+  }
+  return result;
+}
+
+async function startCheckout(raw: NormalBookingSelectionInput): Promise<CreateNormalBookingCheckoutResult> {
   // Phase 1: the card-less "Book now. Pay after your cleaning." path is the
   // website's primary booking path. It never touches Stripe.
   const payAfterService = raw.paymentPath === "pay_after_service";
@@ -97,6 +113,9 @@ export async function createNormalBookingCheckout(
 
   let sessionUrl: string;
   try {
+    // Before pricing, so a refreshed page or a closed offer still shows the review message.
+    await assertNoPaymentReview(repo, quote.quoteId);
+
     // The original card-save path creates a setup-mode Checkout Session (no
     // charge) — checked before any state mutation below so a disabled
     // PAYMENT_MODE never leaves a half-created booking order behind. The
@@ -226,6 +245,7 @@ export async function createNormalBookingCheckout(
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(false),
       referralCodeId: referral.referralCodeId,
       referralId: referral.referralId,
+      attribution: quote.attribution ?? null,
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 
@@ -278,10 +298,16 @@ export async function createNormalBookingCheckout(
     );
 
     const siteUrl = getSiteUrl();
-    const decemberExpiresAt =
-      offerResolved.lockedOfferPercent === 20
-        ? decemberOfferCheckoutExpiresAtUnix(bookedAt)
-        : null;
+    // First-cleaning promo sessions (December 20%, New Year 15%): Stripe
+    // expires_at = create-time + 31 minutes (see
+    // FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS). Historical launch/standard
+    // quotes and non-promo bookings keep Stripe's default session lifetime.
+    // Agreed-quote, optional add-card, and Final Total flows are separate
+    // and never receive this promo expiry.
+    const requirePromoCheckoutTtl = shouldApplyFirstCleaningOfferCheckoutExpiry(
+      offerResolved.lockedOfferPercent,
+      offerResolved.offerType
+    );
     sessionUrl = await getOrCreateCheckoutSessionUrl({
       repo,
       stripe,
@@ -289,25 +315,23 @@ export async function createNormalBookingCheckout(
       mode: "setup",
       stripeCustomerId,
       amount: null,
-      createSession: (idempotencyKey) =>
-        createSetupCheckoutSession(stripe, {
-          stripeCustomerId,
-          bookingOrderId: bookingOrder.id,
-          successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
-          cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
-          idempotencyKey,
-          expiresAtUnix: decemberExpiresAt,
-        }),
-      // Re-check December deadline before reusing an open session that may
-      // have been created before midnight and is being resumed after.
-      assertStillBookable: () => {
-        const again = resolveQuoteOfferAsOf(quote.baseInput, {
+      requirePromoCheckoutTtl,
+      // Expires_at is computed inside getOrCreate immediately before Stripe
+      // create (after eligibility recheck) — never from the earlier bookedAt.
+      resolveExpiresAtUnix: (now) =>
+        requirePromoCheckoutTtl ? firstCleaningOfferCheckoutExpiresAtUnix(now) : null,
+      successUrl: `${siteUrl}/booking/${bookingOrder.id}`,
+      cancelUrl: `${siteUrl}/quote/${quote.quoteId}/booking`,
+      // Rechecked immediately before NEW session create; reuse of a still-
+      // open pre-cutoff session is allowed until its original expires_at.
+      assertStillBookable: (now) => {
+        const refusal = checkoutOfferRefusalMessage(quote.baseInput, {
           snapshotResult: quote.pricingSnapshotResult,
           quoteCreatedAt: quote.createdAt,
-          bookingNow: new Date(),
+          bookingNow: now,
         });
-        if (!again.ok) {
-          throw new OfferRefreshRequiredError(again.message);
+        if (refusal) {
+          throw new OfferRefreshRequiredError(refusal);
         }
       },
     });
@@ -318,8 +342,11 @@ export async function createNormalBookingCheckout(
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
     }
   } catch (error) {
-    if (error instanceof OfferRefreshRequiredError) {
+    if (error instanceof CheckoutExpiredRefreshError || error instanceof OfferRefreshRequiredError) {
       return { ok: false, stage: "offer_refresh_required", message: error.message };
+    }
+    if (error instanceof CheckoutReviewRequiredError || error instanceof CheckoutSessionConflictError || error instanceof CheckoutAlreadySettlingError) {
+      return { ok: false, stage: "failed", message: error.message };
     }
     if (error instanceof RuntimeConfigurationError) {
       return { ok: false, stage: "failed", message: PAYMENT_TEMPORARILY_UNAVAILABLE_MESSAGE };

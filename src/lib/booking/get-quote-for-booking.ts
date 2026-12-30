@@ -46,6 +46,7 @@ export async function getQuoteForBooking(quoteId: string, repo: BookingRepositor
       serviceCity: row.serviceCity,
       serviceState: row.serviceState,
       referralCode: row.referralCode ?? null,
+      attribution: row.attribution ?? null,
     },
   };
 }

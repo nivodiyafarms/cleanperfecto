@@ -194,11 +194,11 @@ describe("Gap 1 — unchanged quotes keep saved dollars", () => {
   });
 });
 
-describe("Gap 2 — December expires_at is creation + 30 minutes", () => {
-  it("sets expires_at to creation+30min before cutoff", () => {
+describe("Gap 2 — December expires_at is creation + 31 minutes (technical TTL)", () => {
+  it("sets expires_at to creation+31min before cutoff", () => {
     const created = new Date("2026-12-31T23:50:00-06:00");
     const expires = decemberOfferCheckoutExpiresAtUnix(created);
-    expect(expires).toBe(Math.floor(created.getTime() / 1000) + 30 * 60);
+    expect(expires).toBe(Math.floor(created.getTime() / 1000) + 31 * 60);
   });
 
   it("returns null after cutoff — no new promo session", () => {

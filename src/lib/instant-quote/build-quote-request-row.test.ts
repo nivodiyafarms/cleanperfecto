@@ -73,6 +73,7 @@ describe("buildQuoteRequestRow", () => {
       entry_channel: "website",
       lead_source: "google",
       lead_source_detail: "search ad",
+      attribution: null,
       cleaning_type: "standard",
       frequency: "one_time",
       is_prepaid_package: false,

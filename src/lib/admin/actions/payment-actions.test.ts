@@ -337,7 +337,7 @@ async function seedActivePrepaidPackage(remainingVisitCount = 4) {
     packageSubtotalBeforeAchIncentive: null,
     achSavingsAmount: null,
   });
-  await bookingFake.repo.updatePaymentAttemptBySessionId(attempt.stripeCheckoutSessionId, { status: "completed", stripePaymentIntentId: "pi_pkg_1" });
+  await bookingFake.repo.updatePaymentAttemptBySessionId(attempt.stripeCheckoutSessionId!, { status: "completed", stripePaymentIntentId: "pi_pkg_1" });
 }
 
 describe("refundPrepaidPackageAction", () => {

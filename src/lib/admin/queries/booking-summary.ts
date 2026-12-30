@@ -1,5 +1,7 @@
 import "server-only";
 
+import { isAttributionRecord } from "@/lib/attribution/labels";
+import type { AttributionRecord } from "@/lib/attribution/types";
 import type { BookingOrderRow } from "@/lib/booking/types";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -122,6 +124,8 @@ export interface BookingSummaryData {
   leadSource: string | null;
   /** Optional lead_source_detail */
   leadSourceDetail: string | null;
+  /** First-touch marketing attribution from booking_orders (preferred) or quote_requests */
+  attribution: AttributionRecord | null;
 
   /** Cleaning type label (e.g. "Move-Out Cleaning — Complete (…)") */
   cleaningTypeLabel: string;
@@ -378,6 +382,7 @@ export async function resolveBookingSummaryForVisit(
   let leadSource: string | null = null;
   let leadSourceDetail: string | null = null;
   let quoteZip: string | null = null;
+  let quoteAttribution: AttributionRecord | null = null;
 
   // Fetch booking order if available
   if (input.bookingOrderId != null) {
@@ -390,7 +395,7 @@ export async function resolveBookingSummaryForVisit(
     const { data: quote, error: quoteError } = await supabase
       .from("quote_requests")
       .select(
-        "id,message,lead_source,lead_source_detail,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,zip"
+        "id,message,lead_source,lead_source_detail,pricing_snapshot,display_range_lower,display_range_upper,calculated_total,zip,attribution"
       )
       .eq("id", quoteId)
       .maybeSingle();
@@ -405,8 +410,14 @@ export async function resolveBookingSummaryForVisit(
       leadSourceDetail = (quote.lead_source_detail as string | null) ?? null;
       quoteSnapshot = quote.pricing_snapshot as PricingSnapshotRow | null;
       quoteZip = quote.zip as string | null;
+      quoteAttribution = isAttributionRecord(quote.attribution) ? quote.attribution : null;
     }
   }
+
+  const attribution =
+    (bookingOrder?.attribution && isAttributionRecord(bookingOrder.attribution)
+      ? bookingOrder.attribution
+      : null) ?? quoteAttribution;
 
   // Use booking snapshot as primary source (what was actually booked)
   const bookingSnapshot = bookingOrder?.pricingSnapshot ?? null;
@@ -476,6 +487,7 @@ export async function resolveBookingSummaryForVisit(
     customerMessage,
     leadSource,
     leadSourceDetail,
+    attribution,
 
     cleaningTypeLabel: formatCleaningServiceLabel({
       cleaningType,

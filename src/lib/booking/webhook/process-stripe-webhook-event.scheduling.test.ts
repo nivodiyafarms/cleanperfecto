@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import { createFakeSchedulingRepository } from "@/lib/scheduling/test-support/fake-scheduling-repository";
-import { createFakeBookingRepository } from "../test-support/fake-booking-repository";
+import { createFakeBookingRepository } from "../test-support/webhook-fixture-repository";
 import type { NewBookingOrderRow } from "../types";
 import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 
@@ -12,7 +12,7 @@ import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 
 function fakeStripe(): Stripe {
   return {
-    setupIntents: { retrieve: vi.fn(async () => ({ status: "succeeded" })) },
+    setupIntents: { retrieve: vi.fn(async (id: string) => ({ id, status: "succeeded", customer: "cus_1" })) },
     paymentIntents: { retrieve: vi.fn(async () => ({ status: "succeeded" })) },
   } as unknown as Stripe;
 }
@@ -51,7 +51,36 @@ function normalBookingOrderInput(overrides: Partial<NewBookingOrderRow> = {}): N
 }
 
 function setupSessionEvent(session: Partial<Stripe.Checkout.Session> & { id: string }): Stripe.Event {
-  return { id: `evt_${session.id}`, type: "checkout.session.completed", data: { object: session as Stripe.Checkout.Session } } as unknown as Stripe.Event;
+  const created = session.created ?? Math.floor(Date.now() / 1000) - 60;
+  return {
+    id: `evt_${session.id}`,
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        customer: "cus_1",
+        created,
+        expires_at: created + 31 * 60,
+        ...session,
+      } as Stripe.Checkout.Session,
+    },
+  } as unknown as Stripe.Event;
+}
+
+async function seedSetupAttempt(
+  repo: ReturnType<typeof createFakeBookingRepository>["repo"],
+  bookingOrderId: string,
+  sessionId: string
+) {
+  await repo.insertPaymentAttempt({
+    bookingOrderId,
+    mode: "setup",
+    stripeCheckoutSessionId: sessionId,
+    stripeCustomerId: "cus_1",
+    amount: null,
+    paymentMethodType: null,
+    packageSubtotalBeforeAchIncentive: null,
+    achSavingsAmount: null,
+  });
 }
 
 describe("processStripeWebhookEvent — scheduling integration (setup mode)", () => {
@@ -59,6 +88,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput());
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_1");
 
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
@@ -79,6 +109,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput());
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_2");
 
     const { repo: schedulingRepo } = createFakeSchedulingRepository();
 
@@ -96,6 +127,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput());
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_3");
 
     await processStripeWebhookEvent(
       fakeStripe(),
@@ -110,6 +142,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput());
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_4");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
     const event = setupSessionEvent({ id: "cs_setup_4", mode: "setup", setup_intent: "seti_4", metadata: { booking_order_id: bookingOrder.id } });
@@ -132,6 +165,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder({ ...normalBookingOrderInput(), bookingType: "prepaid_package", visitCount: 6, frequency: "weekly", requestedDate: null, requestedStartTime: null, paymentAuthorizationAcceptedAt: null });
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_5");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
     await processStripeWebhookEvent(
@@ -148,6 +182,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput({ frequency: "weekly" }));
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_6");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
     await processStripeWebhookEvent(
@@ -171,6 +206,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput({ frequency: "one_time" }));
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_7");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
     await processStripeWebhookEvent(
@@ -187,6 +223,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput({ frequency: "biweekly" }));
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_8");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
 
     const event = setupSessionEvent({ id: "cs_setup_8", mode: "setup", setup_intent: "seti_8", metadata: { booking_order_id: bookingOrder.id } });
@@ -201,6 +238,7 @@ describe("processStripeWebhookEvent — scheduling integration (setup mode)", ()
     const { repo } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(normalBookingOrderInput());
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment_method");
+    await seedSetupAttempt(repo, bookingOrder.id, "cs_setup_9");
     const { repo: schedulingRepo, state: schedulingState } = createFakeSchedulingRepository();
     const stripe = fakeStripe();
     const createPaymentIntentSpy = vi.fn();

@@ -8,7 +8,15 @@ import { type PaymentMode, resolvePaymentMode } from "@/lib/config/runtime-env";
 import { fulfillNormalBooking } from "../fulfill-normal-booking";
 import { sendPrepaidPackageSuccessEmails } from "../email/send-prepaid-package-success-emails";
 import type { BookingRepository } from "../repository";
-import type { PrepaidFrequency } from "../types";
+import {
+  validatePrepaidCheckoutSettlement,
+  type SettlementValidationResult,
+  validateSetupCheckoutSettlement,
+} from "../checkout-settlement-validation";
+import { hasUnresolvedReview, PAYMENT_REVIEW_FULFILL_EVENT, paymentReviewFulfillEvent, type PaymentReviewReasonCode } from "../payment-review";
+import { verifyPaymentReviewResolution } from "../verify-payment-review-resolution";
+import { resolveAuthorizedCheckoutOffer } from "../resolve-quote-offer-as-of";
+import type { BookingOrderRow, PaymentAttemptRow, PaymentAttemptStatusPatch, PrepaidFrequency } from "../types";
 import { reconcileVisitPayment, reconcileVisitPaymentRefund } from "@/lib/payments/reconcile-visit-payment";
 import type { VisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { issueDocumentsForPackagePurchase } from "@/lib/invoicing/issue-documents-for-package-purchase";
@@ -25,6 +33,83 @@ function bookingOrderIdFromSession(session: Stripe.Checkout.Session): string | n
 function intentIdOf(value: string | { id: string } | null): string | null {
   if (!value) return null;
   return typeof value === "string" ? value : value.id;
+}
+
+function dollars(cents: number | null | undefined): number | null {
+  return typeof cents === "number" && Number.isFinite(cents) ? roundToCents(cents / 100) : null;
+}
+
+/** Finds the attempt, linking a reserved attempt whose session id was never saved. */
+async function findAttemptForSession(repo: BookingRepository, session: Stripe.Checkout.Session): Promise<PaymentAttemptRow | null> {
+  const attempt = await repo.findPaymentAttemptBySessionId(session.id);
+  if (attempt) return attempt;
+  const key = session.metadata?.checkout_attempt_key;
+  if (!key) return null;
+  const reserved = await repo.findPaymentAttemptByIdempotencyKey(key);
+  if (!reserved) return null;
+  const attached = await repo.attachCheckoutSession(reserved.id, session.id);
+  return attached.stripeCheckoutSessionId === session.id ? attached : null;
+}
+
+/** A settlement on a released attempt must not compete with another live attempt for the booking. */
+async function checkDuplicateSettlement(
+  repo: BookingRepository,
+  attempt: PaymentAttemptRow,
+  validation: SettlementValidationResult
+): Promise<SettlementValidationResult> {
+  if (!validation.ok || attempt.status === "created" || attempt.status === "processing" || attempt.status === "completed") return validation;
+  const others = await repo.listPaymentAttemptsForBookingOrder(attempt.bookingOrderId);
+  const rival = others.find((o) => o.id !== attempt.id && (hasUnresolvedReview(o) || o.status === "created" || o.status === "processing" || o.status === "completed"));
+  return rival ? { ok: false, code: "duplicate_settlement", reason: `another live attempt ${rival.id} exists for this booking` } : validation;
+}
+
+/**
+ * Durably holds a mismatched settlement without fulfilling or refunding it.
+ * The attempt stays 'processing', so no second checkout can be opened and an
+ * agreed-quote invitation cannot be cancelled. A failed write throws and the
+ * webhook is retried. An already-completed attempt is never downgraded.
+ */
+async function holdMismatchedSettlement(
+  repo: BookingRepository,
+  attempt: PaymentAttemptRow,
+  session: Stripe.Checkout.Session,
+  settledAt: string,
+  failure: { code: PaymentReviewReasonCode; reason: string },
+  intent: Stripe.PaymentIntent | Stripe.SetupIntent | null
+): Promise<void> {
+  console.error(
+    `[booking] ${attempt.mode} settlement validation FAILED for booking_order ${attempt.bookingOrderId} (session ${session.id}): ${failure.code}: ${failure.reason} — held for review, not fulfilled`
+  );
+  if (attempt.status === "completed") return;
+  const isPayment = session.mode === "payment";
+  const payment = isPayment ? (intent as Stripe.PaymentIntent | null) : null;
+  const setupIntentId = intentIdOf(session.setup_intent);
+  const paymentIntentId = intentIdOf(session.payment_intent);
+  await repo.holdPaymentAttemptForReview(
+    attempt.id,
+    {
+      requiredAt: new Date().toISOString(),
+      reasonCode: failure.code,
+      receivedAmount: isPayment ? (dollars(payment?.amount_received) ?? dollars(session.amount_total)) : null,
+      receivedSubtotal: isPayment ? dollars(session.amount_subtotal) : null,
+      receivedTax: isPayment ? dollars(session.total_details?.amount_tax) : null,
+      receivedCurrency: isPayment ? (payment?.currency ?? session.currency ?? null) : null,
+      receivedAt: settledAt,
+      receivedStripeCustomerId: intentIdOf(intent?.customer ?? null) ?? intentIdOf(session.customer),
+    },
+    {
+      ...(setupIntentId ? { stripeSetupIntentId: setupIntentId } : {}),
+      ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
+    }
+  );
+}
+
+/** Marks the attempt completed; false when a concurrent delivery held it for review. */
+async function completeAttempt(repo: BookingRepository, sessionId: string, patch: Omit<PaymentAttemptStatusPatch, "status">): Promise<boolean> {
+  await repo.updatePaymentAttemptBySessionId(sessionId, { status: "completed", ...patch });
+  const current = await repo.findPaymentAttemptBySessionId(sessionId);
+  if (!current) throw new Error(`[booking] payment_attempt for session ${sessionId} disappeared`);
+  return !current.review && current.status === "completed";
 }
 
 /**
@@ -115,6 +200,7 @@ async function handleSetupSessionCompleted(
   repo: BookingRepository,
   session: Stripe.Checkout.Session,
   bookingOrderId: string,
+  settledAt: string,
   schedulingRepo?: SchedulingRepository,
   consentRepo?: ConsentRepository,
   agreedQuoteInvitationRepo?: AgreedQuoteInvitationRepository
@@ -126,22 +212,47 @@ async function handleSetupSessionCompleted(
   if (setupIntent.status !== "succeeded") {
     // Not yet — leave the attempt as-is; a later event (or Stripe retry of
     // this same event, per the claim-webhook-event crash-recovery design)
-    // will re-check.
+    // will re-check. Transient — do not mark failed.
     return;
   }
 
-  await repo.updatePaymentAttemptBySessionId(session.id, {
-    status: "completed",
-    stripeSetupIntentId: setupIntentId,
-  });
+  const paymentAttempt = await findAttemptForSession(repo, session);
+  const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
+  if (!paymentAttempt || !bookingOrder) {
+    // Missing local rows is unexpected; throw so the webhook stays retryable.
+    throw new Error(
+      `[booking] setup settlement missing payment_attempt or booking_order for session ${session.id} / booking ${bookingOrderId}`
+    );
+  }
+
+  // Reviewed attempts are never settled by a Stripe event.
+  if (paymentAttempt.review) return;
+
+  const customer = await repo.getCustomerForStripe(bookingOrder.customerId);
+  const offer = resolveAuthorizedCheckoutOffer(bookingOrder.pricingSnapshot?.input);
+  const validation = await checkDuplicateSettlement(repo, paymentAttempt, validateSetupCheckoutSettlement({
+    bookingOrderId,
+    bookingStripeCustomerId: customer?.stripeCustomerId ?? null,
+    session,
+    paymentAttempt,
+    sessionSetupIntentId: setupIntentId,
+    setupIntentId: setupIntent.id,
+    setupIntentCustomer: setupIntent.customer,
+    lockedOfferPercent: offer?.percent ?? null,
+    offerType: offer?.offerType ?? null,
+  }));
+
+  if (!validation.ok) {
+    await holdMismatchedSettlement(repo, paymentAttempt, session, settledAt, validation, setupIntent);
+    return;
+  }
+
+  if (!(await completeAttempt(repo, session.id, { stripeSetupIntentId: setupIntentId }))) return;
 
   // Payments V1: capture the resulting PaymentMethod regardless of whether
   // schedulingRepo is wired — best-effort, never blocks the existing
   // booking-confirmation flow below.
-  const bookingOrderForPaymentMethod = await repo.findBookingOrderById(bookingOrderId);
-  if (bookingOrderForPaymentMethod) {
-    await capturePaymentMethodFromSetupIntent(stripe, repo, bookingOrderForPaymentMethod.customerId, setupIntent).catch(() => {});
-  }
+  await capturePaymentMethodFromSetupIntent(stripe, repo, bookingOrder.customerId, setupIntent).catch(() => {});
 
   // Visit creation, the awaiting_payment_method -> pending_confirmation
   // transition, agreed-quote completion, confirmation emails and the
@@ -169,6 +280,7 @@ async function finalizeVerifiedPayment(
   repo: BookingRepository,
   session: Stripe.Checkout.Session,
   bookingOrderId: string,
+  settledAt: string,
   schedulingRepo?: SchedulingRepository,
   consentRepo?: ConsentRepository,
   paymentGateway?: VisitPaymentGateway,
@@ -176,50 +288,102 @@ async function finalizeVerifiedPayment(
 ): Promise<void> {
   const paymentIntentId = intentIdOf(session.payment_intent);
   let paymentMethod: Stripe.PaymentMethod | null = null;
+  let paymentIntent: Stripe.PaymentIntent | null = null;
   if (paymentIntentId) {
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["payment_method"] });
+    paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["payment_method"] });
     if (paymentIntent.status !== "succeeded") {
       return;
     }
     paymentMethod = (paymentIntent.payment_method as Stripe.PaymentMethod | null) ?? null;
   }
 
-  await repo.updatePaymentAttemptBySessionId(session.id, {
-    status: "completed",
-    ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
-  });
-
   const bookingOrder = await repo.findBookingOrderById(bookingOrderId);
+  const paymentAttempt = await findAttemptForSession(repo, session);
+  if (!bookingOrder || !paymentAttempt) {
+    // Missing local rows — retryable (transient read/replication), not a
+    // silent fulfill.
+    throw new Error(
+      `[booking] prepaid settlement missing payment_attempt or booking_order for session ${session.id} / booking ${bookingOrderId}`
+    );
+  }
+
+  // A held payment is fulfilled only through its resolution job.
+  if (paymentAttempt.review) return;
   if (
-    !bookingOrder ||
     bookingOrder.bookingType !== "prepaid_package" ||
     bookingOrder.prepaidPackageTotal === null ||
     bookingOrder.effectivePricePerVisit === null ||
     !PREPAID_FREQUENCIES.has(bookingOrder.frequency as PrepaidFrequency)
   ) {
+    await holdMismatchedSettlement(repo, paymentAttempt, session, settledAt, { code: "invalid_booking", reason: "booking order is not a valid prepaid package" }, paymentIntent);
     return;
   }
 
-  // Authoritative Stripe-reported amounts — never trusted from our own
-  // pricing-engine snapshot, never recomputed from current tax rates.
-  // amount_total/amount_subtotal/total_details are populated by Stripe on
-  // every Checkout Session by default (no expand needed). packageTotalPaid
-  // itself is left sourced from the pricing engine's snapshot exactly as
-  // before (that IS the exact pre-tax number Stripe was told to charge as
-  // the line item, and refund-prepaid-package.ts's principal-refund math
-  // already depends on this specific value) — only cross-checked here, so
-  // a genuine mismatch is visible without ever silently overriding it.
-  const principal = bookingOrder.prepaidPackageTotal;
-  const taxAmount = session.total_details?.amount_tax !== undefined && session.total_details?.amount_tax !== null ? roundToCents(session.total_details.amount_tax / 100) : null;
-  const totalAmountPaid = session.amount_total !== undefined && session.amount_total !== null ? roundToCents(session.amount_total / 100) : null;
-  if (taxAmount !== null && totalAmountPaid !== null) {
-    const expectedTotal = roundToCents(principal + taxAmount);
-    if (Math.abs(expectedTotal - totalAmountPaid) > 0.01) {
-      console.error(
-        `[booking] prepaid package total mismatch for booking_order ${bookingOrderId}: package_total_paid (${principal}) + tax_amount (${taxAmount}) = ${expectedTotal}, but Stripe reported amount_total ${totalAmountPaid}`
-      );
-    }
+  // A $500 charge against a $600 authorization must never activate a $600
+  // package. The offer window is checked against session.created.
+  const offer = resolveAuthorizedCheckoutOffer(bookingOrder.pricingSnapshot?.input);
+  const customer = await repo.getCustomerForStripe(bookingOrder.customerId);
+  const validation = await checkDuplicateSettlement(repo, paymentAttempt, validatePrepaidCheckoutSettlement({
+    bookingOrderId,
+    bookingStripeCustomerId: customer?.stripeCustomerId ?? null,
+    packageTotal: bookingOrder.prepaidPackageTotal,
+    session: {
+      id: session.id,
+      metadata: session.metadata,
+      customer: session.customer,
+      currency: session.currency,
+      amount_subtotal: session.amount_subtotal ?? null,
+      amount_total: session.amount_total ?? null,
+      total_details: session.total_details ?? null,
+      created: session.created,
+    },
+    paymentAttempt,
+    paymentIntent: paymentIntent && {
+      id: paymentIntentId!,
+      amountReceived: paymentIntent.amount_received,
+      currency: paymentIntent.currency,
+      customer: paymentIntent.customer,
+    },
+    lockedOfferPercent: offer?.percent ?? null,
+    offerType: offer?.offerType ?? null,
+  }));
+
+  if (!validation.ok) {
+    await holdMismatchedSettlement(repo, paymentAttempt, session, settledAt, validation, paymentIntent);
+    return;
   }
+
+  if (!(await completeAttempt(repo, session.id, paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}))) return;
+
+  await activatePaidPackage(
+    { repo, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo },
+    bookingOrder,
+    { principal: bookingOrder.prepaidPackageTotal, effectivePricePerVisit: bookingOrder.effectivePricePerVisit, paymentIntentId, paymentMethod },
+    session.total_details?.amount_tax !== undefined && session.total_details?.amount_tax !== null ? roundToCents(session.total_details.amount_tax / 100) : null,
+    session.amount_total !== undefined && session.amount_total !== null ? roundToCents(session.amount_total / 100) : null,
+    false
+  );
+}
+
+export interface FulfillmentDeps {
+  repo: BookingRepository;
+  schedulingRepo?: SchedulingRepository;
+  consentRepo?: ConsentRepository;
+  paymentGateway?: VisitPaymentGateway;
+  agreedQuoteInvitationRepo?: AgreedQuoteInvitationRepository;
+}
+
+async function activatePaidPackage(
+  { repo, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo }: FulfillmentDeps,
+  bookingOrder: BookingOrderRow,
+  { principal, effectivePricePerVisit, paymentIntentId, paymentMethod }: { principal: number; effectivePricePerVisit: number; paymentIntentId: string | null; paymentMethod: Stripe.PaymentMethod | null },
+  taxAmount: number | null,
+  totalAmountPaid: number | null,
+  afterReview: boolean
+): Promise<void> {
+  const bookingOrderId = bookingOrder.id;
+  // packageTotalPaid stays the pricing-engine prepaidPackageTotal (unchanged
+  // prepaid pricing). Tax and total are the validated Stripe amounts.
 
   let stripeTaxTransactionId: string | null = null;
   if (paymentGateway && paymentIntentId) {
@@ -240,7 +404,7 @@ async function finalizeVerifiedPayment(
     bookingOrderId: bookingOrder.id,
     frequency: bookingOrder.frequency as PrepaidFrequency,
     packageTotalPaid: principal,
-    effectivePricePerVisit: bookingOrder.effectivePricePerVisit,
+    effectivePricePerVisit,
     taxAmount,
     totalAmountPaid,
     stripeTaxTransactionId,
@@ -258,7 +422,8 @@ async function finalizeVerifiedPayment(
     await agreedQuoteInvitationRepo.markAgreedQuoteInvitationCompletedByBookingOrderId(bookingOrderId, new Date());
   }
 
-  if (inserted && changed) {
+  // After review, a retry that finds the package from an interrupted run still sends these once.
+  if ((inserted || afterReview) && changed) {
     await sendPrepaidPackageSuccessEmails(repo, bookingOrderId).catch(() => {});
 
     // Best-effort — issuing the invoice/receipt paperwork must never be
@@ -285,11 +450,49 @@ async function finalizeVerifiedPayment(
   }
 }
 
+/**
+ * Runs the job queued with a payment_verified resolution. Throws on any
+ * problem so the job stays retryable. Safe to repeat.
+ */
+async function fulfillResolvedPaymentReview(stripe: Stripe, deps: FulfillmentDeps, event: Stripe.Event, paymentMode: PaymentMode): Promise<void> {
+  const sessionId = (event.data.object as unknown as { id: string }).id;
+  const attempt = await deps.repo.findPaymentAttemptBySessionId(sessionId);
+  const resolution = attempt && (await deps.repo.findPaymentReviewResolution(attempt.id));
+  const order = attempt && (await deps.repo.findBookingOrderById(attempt.bookingOrderId));
+  if (!attempt || !order || resolution?.resolutionType !== "payment_verified" || attempt.status !== "completed" || event.id !== paymentReviewFulfillEvent(resolution.id, sessionId).id) {
+    throw new Error(`[booking] no verified payment review resolution for ${event.id}`);
+  }
+  // Already fulfilled by an earlier run; only finish the idempotent steps.
+  let paymentMethod: Stripe.PaymentMethod | null = null;
+  if (order.status === "awaiting_payment") {
+    const { resolution: live, paymentIntent } = await verifyPaymentReviewResolution({ stripe, repo: deps.repo, paymentMode }, attempt, order, {
+      resolutionType: "payment_verified",
+      reason: resolution.reason,
+      adminUserId: resolution.resolvedByAdminUserId,
+    });
+    if (live.stripePaymentIntentId !== resolution.stripePaymentIntentId || live.verifiedAmount !== resolution.verifiedAmount || live.verifiedTax !== resolution.verifiedTax) {
+      throw new Error(`[booking] Stripe no longer matches payment review resolution ${resolution.id}`);
+    }
+    paymentMethod = (paymentIntent?.payment_method as Stripe.PaymentMethod | null) ?? null;
+  } else if (order.status === "cancelled") {
+    throw new Error(`[booking] booking_order ${order.id} was cancelled before payment review fulfillment`);
+  }
+  await activatePaidPackage(
+    deps,
+    order,
+    { principal: order.prepaidPackageTotal!, effectivePricePerVisit: order.effectivePricePerVisit!, paymentIntentId: resolution.stripePaymentIntentId, paymentMethod },
+    resolution.verifiedTax,
+    resolution.verifiedAmount,
+    true
+  );
+}
+
 async function handlePaymentSessionCompleted(
   stripe: Stripe,
   repo: BookingRepository,
   session: Stripe.Checkout.Session,
   bookingOrderId: string,
+  settledAt: string,
   schedulingRepo?: SchedulingRepository,
   consentRepo?: ConsentRepository,
   paymentGateway?: VisitPaymentGateway,
@@ -298,10 +501,12 @@ async function handlePaymentSessionCompleted(
   if (session.payment_status !== "paid") {
     // Delayed/async payment method still settling — do not activate yet.
     // checkout.session.async_payment_succeeded / _failed resolves this.
+    // Stripe may deliver this after the resolving event; never regress it.
+    await findAttemptForSession(repo, session);
     await repo.updatePaymentAttemptBySessionId(session.id, { status: "processing" });
     return;
   }
-  await finalizeVerifiedPayment(stripe, repo, session, bookingOrderId, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
+  await finalizeVerifiedPayment(stripe, repo, session, bookingOrderId, settledAt, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
 }
 
 /**
@@ -323,6 +528,11 @@ export async function processStripeWebhookEvent(
   paymentMode: PaymentMode = resolvePaymentMode(),
   agreedQuoteInvitationRepo?: AgreedQuoteInvitationRepository
 ): Promise<void> {
+  if ((event.type as string) === PAYMENT_REVIEW_FULFILL_EVENT) {
+    await fulfillResolvedPaymentReview(stripe, { repo, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo }, event, paymentMode);
+    return;
+  }
+
   // Checked once, before any dispatch — see webhook-fulfillment-guard.ts.
   // A denied decision is a safe no-op: the caller (route.ts) already
   // recorded this verified event in the audit ledger (full payload,
@@ -344,6 +554,8 @@ export async function processStripeWebhookEvent(
     return;
   }
 
+  const settledAt = (typeof event.created === "number" ? new Date(event.created * 1000) : new Date()).toISOString();
+
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object;
@@ -357,9 +569,9 @@ export async function processStripeWebhookEvent(
       if (!bookingOrderId) return;
 
       if (session.mode === "setup") {
-        await handleSetupSessionCompleted(stripe, repo, session, bookingOrderId, schedulingRepo, consentRepo, agreedQuoteInvitationRepo);
+        await handleSetupSessionCompleted(stripe, repo, session, bookingOrderId, settledAt, schedulingRepo, consentRepo, agreedQuoteInvitationRepo);
       } else if (session.mode === "payment") {
-        await handlePaymentSessionCompleted(stripe, repo, session, bookingOrderId, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
+        await handlePaymentSessionCompleted(stripe, repo, session, bookingOrderId, settledAt, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
       }
       return;
     }
@@ -368,18 +580,20 @@ export async function processStripeWebhookEvent(
       const session = event.data.object;
       const bookingOrderId = bookingOrderIdFromSession(session);
       if (!bookingOrderId || session.payment_status !== "paid") return;
-      await finalizeVerifiedPayment(stripe, repo, session, bookingOrderId, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
+      await finalizeVerifiedPayment(stripe, repo, session, bookingOrderId, settledAt, schedulingRepo, consentRepo, paymentGateway, agreedQuoteInvitationRepo);
       return;
     }
 
     case "checkout.session.async_payment_failed": {
       const session = event.data.object;
+      await findAttemptForSession(repo, session);
       await repo.updatePaymentAttemptBySessionId(session.id, { status: "failed" });
       return;
     }
 
     case "checkout.session.expired": {
       const session = event.data.object;
+      await findAttemptForSession(repo, session);
       await repo.updatePaymentAttemptBySessionId(session.id, { status: "expired" });
       return;
     }

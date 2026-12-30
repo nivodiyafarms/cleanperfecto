@@ -16,9 +16,9 @@ export interface CreateSetupCheckoutSessionParams {
   bookingOrderId: string;
   successUrl: string;
   cancelUrl: string;
-  /** Fresh per attempt — protects only this one create-call from a network-level double-fire, never a stand-in for cross-attempt dedup (that's the booking_orders.client_request_id + "is there still an open attempt" checks). */
+  /** Stable per reserved checkout attempt (see create-checkout-attempt.ts). Stored in metadata so a retry or webhook can find the reservation. */
   idempotencyKey: string;
-  /** Optional Unix timestamp — caps session life (e.g. December offer end). */
+  /** Optional Unix timestamp — caps session life (e.g. first-cleaning offer +31 minutes technical TTL). */
   expiresAtUnix?: number | null;
 }
 
@@ -31,23 +31,24 @@ export interface CreateSetupCheckoutSessionParams {
  * would later reject it with "PaymentMethod ... is not allowed for this
  * PaymentIntent", exactly the real-E2E failure this restriction closes.
  */
+export function buildSetupCheckoutSessionParams(params: CreateSetupCheckoutSessionParams): Stripe.Checkout.SessionCreateParams {
+  return {
+    mode: "setup",
+    currency: "usd",
+    payment_method_types: ["card"],
+    customer: params.stripeCustomerId,
+    success_url: params.successUrl,
+    cancel_url: params.cancelUrl,
+    metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
+    ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
+  };
+}
+
 export async function createSetupCheckoutSession(
   stripe: Stripe,
   params: CreateSetupCheckoutSessionParams
 ): Promise<Stripe.Checkout.Session> {
-  return stripe.checkout.sessions.create(
-    {
-      mode: "setup",
-      currency: "usd",
-      payment_method_types: ["card"],
-      customer: params.stripeCustomerId,
-      success_url: params.successUrl,
-      cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
-      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
-    },
-    { idempotencyKey: params.idempotencyKey }
-  );
+  return stripe.checkout.sessions.create(buildSetupCheckoutSessionParams(params), { idempotencyKey: params.idempotencyKey });
 }
 
 export interface CreatePrepaidCheckoutSessionParams {
@@ -59,7 +60,7 @@ export interface CreatePrepaidCheckoutSessionParams {
   successUrl: string;
   cancelUrl: string;
   idempotencyKey: string;
-  /** Optional Unix timestamp — caps session life (e.g. December offer +30 minutes). */
+  /** Optional Unix timestamp — caps session life (e.g. first-cleaning offer +31 minutes technical TTL). */
   expiresAtUnix?: number | null;
 }
 
@@ -82,37 +83,38 @@ export interface CreatePrepaidCheckoutSessionParams {
  * able to silently settle via a cheaper payment method than the one the
  * customer actually chose and that this exact amount was calculated for.
  */
+export function buildPrepaidCardCheckoutSessionParams(params: CreatePrepaidCheckoutSessionParams): Stripe.Checkout.SessionCreateParams {
+  return {
+    mode: "payment",
+    payment_method_types: ["card"],
+    customer: params.stripeCustomerId,
+    automatic_tax: { enabled: true },
+    line_items: [
+      {
+        price_data: {
+          currency: "usd",
+          unit_amount: toStripeCents(params.packageSubtotal),
+          product_data: {
+            name: params.productName,
+            tax_code: RESIDENTIAL_CLEANING_TAX_CODE,
+          },
+        },
+        quantity: 1,
+      },
+    ],
+    payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
+    success_url: params.successUrl,
+    cancel_url: params.cancelUrl,
+    metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
+    ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
+  };
+}
+
 export async function createPrepaidCardCheckoutSession(
   stripe: Stripe,
   params: CreatePrepaidCheckoutSessionParams
 ): Promise<Stripe.Checkout.Session> {
-  return stripe.checkout.sessions.create(
-    {
-      mode: "payment",
-      payment_method_types: ["card"],
-      customer: params.stripeCustomerId,
-      automatic_tax: { enabled: true },
-      line_items: [
-        {
-          price_data: {
-            currency: "usd",
-            unit_amount: toStripeCents(params.packageSubtotal),
-            product_data: {
-              name: params.productName,
-              tax_code: RESIDENTIAL_CLEANING_TAX_CODE,
-            },
-          },
-          quantity: 1,
-        },
-      ],
-      payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
-      success_url: params.successUrl,
-      cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
-      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
-    },
-    { idempotencyKey: params.idempotencyKey }
-  );
+  return stripe.checkout.sessions.create(buildPrepaidCardCheckoutSessionParams(params), { idempotencyKey: params.idempotencyKey });
 }
 
 /**
@@ -127,35 +129,36 @@ export async function createPrepaidCardCheckoutSession(
  * Stripe's default (Financial Connections with microdeposit fallback)
  * applies, per current Stripe Checkout ACH documentation.
  */
+export function buildPrepaidAchCheckoutSessionParams(params: CreatePrepaidCheckoutSessionParams): Stripe.Checkout.SessionCreateParams {
+  return {
+    mode: "payment",
+    payment_method_types: ["us_bank_account"],
+    customer: params.stripeCustomerId,
+    automatic_tax: { enabled: true },
+    line_items: [
+      {
+        price_data: {
+          currency: "usd",
+          unit_amount: toStripeCents(params.packageSubtotal),
+          product_data: {
+            name: params.productName,
+            tax_code: RESIDENTIAL_CLEANING_TAX_CODE,
+          },
+        },
+        quantity: 1,
+      },
+    ],
+    payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
+    success_url: params.successUrl,
+    cancel_url: params.cancelUrl,
+    metadata: { booking_order_id: params.bookingOrderId, checkout_attempt_key: params.idempotencyKey },
+    ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
+  };
+}
+
 export async function createPrepaidAchCheckoutSession(
   stripe: Stripe,
   params: CreatePrepaidCheckoutSessionParams
 ): Promise<Stripe.Checkout.Session> {
-  return stripe.checkout.sessions.create(
-    {
-      mode: "payment",
-      payment_method_types: ["us_bank_account"],
-      customer: params.stripeCustomerId,
-      automatic_tax: { enabled: true },
-      line_items: [
-        {
-          price_data: {
-            currency: "usd",
-            unit_amount: toStripeCents(params.packageSubtotal),
-            product_data: {
-              name: params.productName,
-              tax_code: RESIDENTIAL_CLEANING_TAX_CODE,
-            },
-          },
-          quantity: 1,
-        },
-      ],
-      payment_intent_data: { metadata: { booking_order_id: params.bookingOrderId } },
-      success_url: params.successUrl,
-      cancel_url: params.cancelUrl,
-      metadata: { booking_order_id: params.bookingOrderId },
-      ...(params.expiresAtUnix ? { expires_at: params.expiresAtUnix } : {}),
-    },
-    { idempotencyKey: params.idempotencyKey }
-  );
+  return stripe.checkout.sessions.create(buildPrepaidAchCheckoutSessionParams(params), { idempotencyKey: params.idempotencyKey });
 }

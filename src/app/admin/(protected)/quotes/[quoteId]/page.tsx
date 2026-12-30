@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import MarketingSourceSection from "@/components/admin/MarketingSourceSection";
 import { getAdminQuoteDetail, type AdminQuoteBooking, type PricingSnapshotRow } from "@/lib/admin/queries/quotes";
 import { BOOKED_BOOKING_STATUSES, type AdminQuoteStatus } from "@/lib/admin/quotes/quote-status";
 import { formatInstant, formatMoney } from "@/lib/admin/format";
+import { listAdminPaymentReviews } from "@/lib/admin/queries/payment-reviews";
+import { PaymentReviewBadge, PaymentReviewDetails } from "@/components/admin/PaymentReviewNotice";
 import { extrasLinesFromSnapshot, formatExtraLine, type ExtraLine } from "@/lib/quote/extras-lines";
-import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
 import {
   formatAdminCompleteMoveLevelLine,
   formatCleaningServiceLabel,
@@ -70,6 +72,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
   const { quoteId } = await params;
   const quote = await getAdminQuoteDetail(quoteId);
   if (!quote) notFound();
+  const reviews = await listAdminPaymentReviews(quote.id, { includeResolved: true });
 
   const originalExtras = extrasLinesFromSnapshot(quote.pricingSnapshot);
   const booked = pickBookedBooking(quote.bookings);
@@ -125,7 +128,6 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
     ["Frequency", getFrequencyLabel(quote.frequency)],
     ["Estimate type", quote.estimateType ?? "Legacy quote (no instant estimate)"],
     ["Source", quote.entryChannel ?? "website"],
-    ["How they heard about us", formatLeadSourceDisplay(quote.leadSource, quote.leadSourceDetail)],
     ["Referral code", quote.referralCode ?? "None"],
     ["Message", quote.message ?? "Not provided"],
     ["Quoted", formatInstant(quote.createdAt)],
@@ -139,6 +141,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <h1 className="break-words text-xl font-semibold text-foreground">{quote.name}</h1>
         <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${statusClass(quote.status)}`}>{quote.status}</span>
+        {reviews.some((r) => !r.resolution) && <PaymentReviewBadge />}
         {isAgreedQuote && (
           <span className="rounded-full border border-purple-300 bg-purple-50 px-2 py-0.5 text-xs font-medium text-purple-800">
             Agreed Quote
@@ -146,6 +149,7 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
         )}
       </div>
       <p className="mt-1 break-all text-xs text-muted">Quote ID: {quote.id}</p>
+      <PaymentReviewDetails reviews={reviews} />
 
       {/* Pricing Details Section - prominently displayed */}
       <section className="mt-6 rounded-2xl border border-border bg-surface p-4 sm:p-5">
@@ -274,6 +278,12 @@ export default async function AdminQuoteDetailPage({ params }: { params: Promise
           ))}
         </dl>
       </section>
+
+      <MarketingSourceSection
+        attribution={quote.attribution}
+        leadSource={quote.leadSource}
+        leadSourceDetail={quote.leadSourceDetail}
+      />
 
       {!changed && (
         <section className="mt-4 rounded-2xl border border-border bg-surface p-4 sm:p-5">
