@@ -18,15 +18,6 @@ export const PAYMENT_REVIEW_REASONS = {
 
 export type PaymentReviewReasonCode = keyof typeof PAYMENT_REVIEW_REASONS;
 
-/** Must match payment_attempt_review_resolutions_type_check. */
-export const PAYMENT_REVIEW_RESOLUTION_TYPES = {
-  payment_verified: "Payment verified — complete and fulfill once",
-  payment_refunded: "Verified successful full refund — release hold, do not fulfill",
-  setup_discarded: "Setup-only discarded — no funds received; permit retry",
-} as const;
-
-export type PaymentReviewResolutionType = keyof typeof PAYMENT_REVIEW_RESOLUTION_TYPES;
-
 export interface PaymentReview {
   requiredAt: string;
   reasonCode: PaymentReviewReasonCode;
@@ -37,19 +28,51 @@ export interface PaymentReview {
   receivedCurrency: string | null;
   receivedAt: string;
   receivedStripeCustomerId: string | null;
+  /** Present only after a terminal resolution. The evidence above is kept. */
+  resolvedAt?: string;
 }
 
+/** Must match the resolution ledger's shape check in the payment safety migration. */
+export const PAYMENT_REVIEW_RESOLUTIONS = {
+  payment_verified: "Payment verified for fulfillment",
+  payment_refunded: "Payment refunded in full",
+  setup_discarded: "Card setup discarded",
+} as const;
+
+export type PaymentReviewResolutionType = keyof typeof PAYMENT_REVIEW_RESOLUTIONS;
+
+export function isPaymentReviewResolutionType(value: unknown): value is PaymentReviewResolutionType {
+  return typeof value === "string" && Object.hasOwn(PAYMENT_REVIEW_RESOLUTIONS, value);
+}
+
+/** One terminal ledger row. Amounts and status are read from Stripe by the server. */
 export interface PaymentReviewResolution {
-  id: string;
+  paymentAttemptId: string;
   resolutionType: PaymentReviewResolutionType;
   reason: string;
   resolvedByAdminUserId: string;
-  resolvedAt: string;
   stripePaymentIntentId: string | null;
   stripeRefundId: string | null;
   stripeSetupIntentId: string | null;
+  stripeStatus: "succeeded" | null;
   verifiedAmount: number | null;
+  verifiedSubtotal: number | null;
+  verifiedTax: number | null;
   verifiedCurrency: string | null;
+}
+
+export type RecordedPaymentReviewResolution = PaymentReviewResolution & { id: string; resolvedAt: string };
+
+/** True while a review still blocks checkout for its quote. */
+export function hasUnresolvedReview(attempt: { review?: PaymentReview | null }): boolean {
+  return Boolean(attempt.review && !attempt.review.resolvedAt);
+}
+
+/** Internal job that resolve_payment_attempt_review queues in stripe_webhook_events. */
+export const PAYMENT_REVIEW_FULFILL_EVENT = "cleanperfecto.payment_review.fulfill";
+
+export function paymentReviewFulfillEvent(resolutionId: string, sessionId: string) {
+  return { id: `payment_review_resolution:${resolutionId}`, type: PAYMENT_REVIEW_FULFILL_EVENT, data: { object: { id: sessionId } } };
 }
 
 export const PAYMENT_REVIEW_CUSTOMER_MESSAGE =
@@ -60,14 +83,6 @@ export const SETUP_REVIEW_CUSTOMER_MESSAGE =
 
 export function customerReviewMessage(mode: PaymentAttemptMode): string {
   return mode === "payment" ? PAYMENT_REVIEW_CUSTOMER_MESSAGE : SETUP_REVIEW_CUSTOMER_MESSAGE;
-}
-
-/** True while review evidence exists and no terminal resolution has been recorded. */
-export function isUnresolvedPaymentReview(attempt: {
-  review?: PaymentReview | null;
-  reviewResolution?: PaymentReviewResolution | null;
-}): boolean {
-  return Boolean(attempt.review && !attempt.reviewResolution);
 }
 
 export class CheckoutReviewRequiredError extends Error {

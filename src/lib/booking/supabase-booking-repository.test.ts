@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Same mocking convention as src/lib/scheduling/supabase-scheduling-repository.test.ts:
 // mock the admin client factory, never a real Supabase connection.
 const fromMock = vi.fn();
+const rpcMock = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
-  createSupabaseAdminClient: vi.fn(() => ({ from: fromMock, rpc: vi.fn() })),
+  createSupabaseAdminClient: vi.fn(() => ({ from: fromMock, rpc: rpcMock })),
 }));
 vi.mock("@/lib/instant-quote/supabase-repository", () => ({
   createSupabaseInstantQuoteRepository: vi.fn(() => ({})),
@@ -86,7 +87,7 @@ describe("createSupabaseBookingRepository payment safety", () => {
   };
   function builder(result: QueryResult) {
     const b = makeBuilder(result);
-    for (const m of ["insert", "update", "is", "neq", "in"]) b[m] = vi.fn(() => b);
+    for (const m of ["insert", "update", "is", "neq", "in", "not", "order", "limit"]) b[m] = vi.fn(() => b);
     b.single = vi.fn(() => Promise.resolve(result));
     b.then = (resolve: (v: QueryResult) => void) => resolve(result);
     fromMock.mockReturnValue(b);
@@ -108,6 +109,29 @@ describe("createSupabaseBookingRepository payment safety", () => {
     expect(await repo.reservePaymentAttempt(input)).toEqual({ reserved: false, reason: "review_required" });
     builder({ data: null, error: { message: "timeout" } });
     await expect(repo.reservePaymentAttempt(input)).rejects.toThrow("timeout");
+  });
+
+  it("lists only unresolved reviews and calls the resolution function", async () => {
+    const repo = createSupabaseBookingRepository();
+    const b = builder({ data: [], error: null });
+    await repo.listPaymentReviewsForQuote("q1");
+    expect(b.is).toHaveBeenCalledWith("review_resolved_at", null);
+    rpcMock.mockResolvedValueOnce({ data: "r1", error: null });
+    expect(await repo.resolvePaymentAttemptReview({
+      paymentAttemptId: "a1", resolutionType: "payment_refunded", reason: "why", resolvedByAdminUserId: "u1", stripePaymentIntentId: "pi_1", stripeRefundId: "re_1",
+      stripeSetupIntentId: null, stripeStatus: "succeeded", verifiedAmount: 500, verifiedSubtotal: null, verifiedTax: null, verifiedCurrency: "usd",
+    })).toBe("r1");
+    expect(rpcMock).toHaveBeenCalledWith("resolve_payment_attempt_review", expect.objectContaining({ p_payment_attempt_id: "a1", p_stripe_refund_id: "re_1", p_verified_amount: 500 }));
+    builder({ data: { id: "r1", payment_attempt_id: "a1", resolution_type: "payment_refunded", stripe_status: "succeeded", verified_amount: "500.00" }, error: null });
+    expect(await repo.findPaymentReviewResolution("a1")).toMatchObject({ id: "r1", verifiedAmount: 500, verifiedTax: null, stripeStatus: "succeeded" });
+  });
+
+  it("finds the verified PaymentIntent in the ledger for later package refunds", async () => {
+    builder({ data: { ...row, status: "completed", review_required_at: "t1", review_resolved_at: "t2", stripe_payment_intent_id: null }, error: null });
+    const attempt = fromMock();
+    builder({ data: { stripe_payment_intent_id: "pi_ledger" }, error: null });
+    fromMock.mockReturnValueOnce(attempt);
+    expect(await createSupabaseBookingRepository().findCompletedPaymentAttemptForBookingOrder("b1")).toMatchObject({ stripePaymentIntentId: "pi_ledger", review: { resolvedAt: "t2" } });
   });
 
   it("reads review evidence and never overwrites a held attempt", async () => {

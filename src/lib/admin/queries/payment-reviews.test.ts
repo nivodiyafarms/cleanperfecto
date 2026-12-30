@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const h = vi.hoisted(() => ({ role: "owner_admin" as string | null, filters: [] as unknown[][], queried: 0 }));
+const h = vi.hoisted(() => ({ role: "owner_admin" as string | null, filters: [] as unknown[][], queried: 0, resolved: false }));
 
 vi.mock("@/lib/admin/require-admin", () => ({
   requireAdmin: async () => {
@@ -17,11 +17,14 @@ vi.mock("@/lib/supabase/admin", () => ({
       review_reason_code: "amount_mismatch", received_amount: "540.00", received_tax: "40.00", received_currency: "usd",
       received_at: "2026-12-20T18:00:00Z", stripe_payment_intent_id: "pi_123", stripe_checkout_session_id: "cs_1",
       booking_orders: { quote_request_id: "q1", status: "awaiting_payment" },
+      payment_attempt_review_resolutions: h.resolved ? { resolution_type: "payment_refunded", reason: "Customer asked", resolved_at: "2026-12-21T18:00:00Z", stripe_refund_id: "re_9" } : null,
     };
     const q: Record<string, unknown> = {};
     for (const m of ["select", "not", "order", "limit", "in"]) q[m] = () => q;
     q.eq = (...args: unknown[]) => { h.filters.push(args); return q; };
-    q.then = (resolve: (v: unknown) => void) => resolve({ data: [row], error: null });
+    let openOnly = false;
+    q.is = (...args: unknown[]) => { h.filters.push(args); openOnly = true; return q; };
+    q.then = (resolve: (v: unknown) => void) => resolve({ data: openOnly && h.resolved ? [] : [row], error: null });
     return { from: () => q };
   },
 }));
@@ -35,7 +38,7 @@ import AdminQuotesPage from "@/app/admin/(protected)/quotes/page";
 import AdminQuoteDetailPage from "@/app/admin/(protected)/quotes/[quoteId]/page";
 import { listAdminPaymentReviews } from "./payment-reviews";
 
-beforeEach(() => { h.role = "owner_admin"; h.filters = []; h.queried = 0; });
+beforeEach(() => { h.role = "owner_admin"; h.filters = []; h.queried = 0; h.resolved = false; });
 
 describe("admin payment reviews", () => {
   it("warns on the Quotes list and marks the affected quote", async () => {
@@ -57,6 +60,16 @@ describe("admin payment reviews", () => {
       expect(html).toContain(text);
     }
     expect(h.filters).toContainEqual(["booking_orders.quote_request_id", "q1"]);
+  });
+
+  it("drops resolved reviews from the warning and filter but keeps their history", async () => {
+    h.resolved = true;
+    const list = renderToStaticMarkup(await AdminQuotesPage({ searchParams: Promise.resolve({}) }));
+    expect(list).not.toContain("Payment review required");
+    expect(h.filters).toContainEqual(["review_resolved_at", null]);
+    const detail = renderToStaticMarkup(await AdminQuoteDetailPage({ params: Promise.resolve({ quoteId: "q1" }) }));
+    expect(detail).not.toContain("Payment review required");
+    for (const text of ["Resolved payment reviews", "Payment refunded in full", "re_9", "pi_123"]) expect(detail).toContain(text);
   });
 
   it("never reads payment data without authorization", async () => {

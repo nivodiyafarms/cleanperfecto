@@ -426,6 +426,22 @@ describe.each([["normal", bookNormal, "pending_confirmation"], ["prepaid", bookP
     expect(createCalls).toHaveLength(1);
   });
 
+  it.each(["same request", "refreshed"])("allows a new checkout after the review is released (%s)", async (clientRequestId) => {
+    await book();
+    await deliver(completed("cs_1", { customer: "cus_other" }));
+    const paid = _name === "prepaid";
+    await booking.repo.resolvePaymentAttemptReview({
+      paymentAttemptId: attempts()[0].id, resolutionType: paid ? "payment_refunded" : "setup_discarded", reason: "Released", resolvedByAdminUserId: "admin-1",
+      stripePaymentIntentId: paid ? "pi_cs_1" : null, stripeRefundId: paid ? "re_1" : null, stripeSetupIntentId: null, stripeStatus: paid ? "succeeded" : null,
+      verifiedAmount: paid ? attempts()[0].amount : null, verifiedSubtotal: null, verifiedTax: null, verifiedCurrency: paid ? "usd" : null,
+    });
+    expect(await statusPage()).toContain(paid ? "Your payment was refunded" : "This checkout was closed");
+    expect(await quotePage()).not.toContain(paid ? PAYMENT_REVIEW_CUSTOMER_MESSAGE : SETUP_REVIEW_CUSTOMER_MESSAGE);
+    expect((await book(clientRequestId === "refreshed" ? { clientRequestId } : {})).url).toContain("cs_2");
+    await deliver(completed("cs_2"));
+    expect([...booking.state.bookingOrdersById.values()].some((o) => o.status === done)).toBe(true);
+  });
+
   it("does not block a later booking from another quote", async () => {
     await book();
     await deliver(completed());

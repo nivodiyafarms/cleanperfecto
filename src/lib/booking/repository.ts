@@ -1,5 +1,5 @@
 import type { CompletedServiceHistoryRepository } from "@/lib/instant-quote/eligibility-repository";
-import type { PaymentReview, PaymentReviewResolutionType } from "./payment-review";
+import type { PaymentReview, PaymentReviewResolution, RecordedPaymentReviewResolution } from "./payment-review";
 import type {
   NewPaymentAttemptReservation,
   ReservePaymentAttemptResult,
@@ -13,18 +13,6 @@ import type {
   QuoteRequestForBookingRow,
   WebhookClaim,
 } from "./types";
-
-export interface ResolvePaymentAttemptReviewInput {
-  paymentAttemptId: string;
-  resolutionType: PaymentReviewResolutionType;
-  reason: string;
-  resolvedByAdminUserId: string;
-  stripePaymentIntentId?: string | null;
-  stripeRefundId?: string | null;
-  stripeSetupIntentId?: string | null;
-  verifiedAmount?: number | null;
-  verifiedCurrency?: string | null;
-}
 
 export interface CustomerStripeInfo {
   id: string;
@@ -91,7 +79,7 @@ export interface BookingRepository extends CompletedServiceHistoryRepository {
 
   /** Every attempt for this booking, oldest first. */
   listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]>;
-  /** Unresolved review holds on any booking made from this quote (resolved history excluded). */
+  /** Attempts with an unresolved review on any booking made from this quote. */
   listPaymentReviewsForQuote(quoteRequestId: string): Promise<PaymentAttemptRow[]>;
   /** Open ('created') attempts with a recorded session on any booking made from this quote. */
   listOpenPaymentAttemptsForQuote(quoteRequestId: string): Promise<PaymentAttemptRow[]>;
@@ -104,13 +92,12 @@ export interface BookingRepository extends CompletedServiceHistoryRepository {
   cancelCheckoutReservation(attemptId: string): Promise<boolean>;
   /** Write-once hold (status stays 'processing'). Never touches a completed or already-held attempt. */
   holdPaymentAttemptForReview(attemptId: string, review: PaymentReview, evidence: Omit<PaymentAttemptStatusPatch, "status">): Promise<void>;
-  /**
-   * Owner-authorized terminal resolution via resolve_payment_attempt_review.
-   * Preserves review evidence; releases the quote-level hold. Does not fulfill or refund by itself.
-   */
-  resolvePaymentAttemptReview(input: ResolvePaymentAttemptReviewInput): Promise<{ resolutionId: string }>;
+  findPaymentAttemptById(attemptId: string): Promise<PaymentAttemptRow | null>;
+  /** Atomic, owner-only terminal resolution. A verified payment also queues its fulfillment job. Returns the resolution id. */
+  resolvePaymentAttemptReview(resolution: PaymentReviewResolution): Promise<string>;
+  findPaymentReviewResolution(attemptId: string): Promise<RecordedPaymentReviewResolution | null>;
   insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow>;
-  /** No-op on an unresolved review hold. */
+  /** No-op on an attempt that was ever held for review. */
   updatePaymentAttemptBySessionId(sessionId: string, patch: PaymentAttemptStatusPatch): Promise<void>;
   findPaymentAttemptBySessionId(sessionId: string): Promise<PaymentAttemptRow | null>;
 

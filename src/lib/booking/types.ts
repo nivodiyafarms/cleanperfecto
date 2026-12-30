@@ -253,7 +253,7 @@ export interface NewBookingOrderRow {
   attribution?: AttributionRecord | null;
 }
 
-import type { PaymentReview, PaymentReviewResolution } from "./payment-review";
+import type { PaymentReview } from "./payment-review";
 
 export interface PaymentAttemptRow {
   id: string;
@@ -273,10 +273,7 @@ export interface PaymentAttemptRow {
   createdAt?: string | null;
   /** Absent on attempts created before database reservations existed. */
   reservation?: CheckoutReservation | null;
-  /** Settlement-hold evidence. Remains set after a terminal resolution. */
   review?: PaymentReview | null;
-  /** Terminal ledger row when an owner/admin resolved the hold. */
-  reviewResolution?: PaymentReviewResolution | null;
 }
 
 /** The exact Stripe create request for one attempt, replayed unchanged on retry. */

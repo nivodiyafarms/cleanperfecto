@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
-import { CheckoutReviewRequiredError, isUnresolvedPaymentReview } from "./payment-review";
+import { CheckoutReviewRequiredError, hasUnresolvedReview } from "./payment-review";
 import type { BookingRepository } from "./repository";
 import {
   CheckoutAlreadySettlingError,
@@ -94,7 +94,7 @@ export async function assertNoPaymentReview(repo: BookingRepository, quoteReques
 }
 
 function requireMatchingAttempt(params: GetOrCreateCheckoutSessionUrlParams, attempt: PaymentAttemptRow): void {
-  if (isUnresolvedPaymentReview(attempt)) throw new CheckoutReviewRequiredError(attempt.mode);
+  if (hasUnresolvedReview(attempt)) throw new CheckoutReviewRequiredError(attempt.mode);
   if (attempt.status === "processing" || attempt.status === "completed") throw new CheckoutAlreadySettlingError();
   if (attempt.status !== "created") throw new CheckoutSessionConflictError(IN_PROGRESS_MESSAGE);
   if (attempt.mode !== params.mode || attempt.stripeCustomerId !== params.stripeCustomerId) {
@@ -119,7 +119,7 @@ function requireMatchingSessionUrl(
   session: Stripe.Checkout.Session,
   attempt: PaymentAttemptRow
 ): string {
-  if (isUnresolvedPaymentReview(attempt)) throw new CheckoutReviewRequiredError(attempt.mode);
+  if (hasUnresolvedReview(attempt)) throw new CheckoutReviewRequiredError(attempt.mode);
   if (attempt.status === "processing" || attempt.status === "completed" || session.status === "complete" || session.payment_status === "paid") {
     throw new CheckoutAlreadySettlingError();
   }
@@ -267,7 +267,7 @@ async function reuseOrRelease(params: GetOrCreateCheckoutSessionUrlParams, attem
 
 /** Reuses a live matching session, blocks on a settling one, or returns null when every attempt is over. */
 async function findReusableSessionUrl(params: GetOrCreateCheckoutSessionUrlParams, attempts: PaymentAttemptRow[]): Promise<string | null> {
-  const held = attempts.find((a) => isUnresolvedPaymentReview(a));
+  const held = attempts.find(hasUnresolvedReview);
   if (held) throw new CheckoutReviewRequiredError(held.mode);
   if (attempts.some((a) => a.status === "completed" || a.status === "processing")) {
     throw new CheckoutAlreadySettlingError();
@@ -400,7 +400,7 @@ export async function resumeCheckoutForRequest(
   const order = await repo.findBookingOrderByClientRequestId(request.clientRequestId);
   if (!order || order.quoteRequestId !== request.quoteId) return null;
   const attempts = await repo.listPaymentAttemptsForBookingOrder(order.id);
-  if (attempts.some((a) => isUnresolvedPaymentReview(a) || a.status === "processing" || a.status === "completed")) return null;
+  if (attempts.some((a) => hasUnresolvedReview(a) || a.status === "processing" || a.status === "completed")) return null;
   const open = attempts.find((a) => a.status === "created");
   if (!open || open.mode !== request.mode) return null;
   if (request.paymentMethodType && open.paymentMethodType !== request.paymentMethodType) return null;

@@ -5,102 +5,160 @@ Preflight: `docs/payment-safety-precheck.sql`
 
 Prepared for review only. Do not apply without separate approval.
 
-## Order
+## Deployment order
 
-1. PR #40's `20261229230000` is applied first (Preview already has it; production must apply #40 before this file). This file sorts immediately afterward and touches no shared objects with #40.
-2. Run the preflight. Every `blocking` row must be `ok`.
-3. Confirm the deploy checkout contains both `20261229230000` and this file, in that order.
-4. Apply this exact file to Preview in a single transaction, then deploy this code. The code requires the new columns, ledger, and resolve RPC.
-5. Do not apply this migration before #40 on either environment.
+1. PR #40's `20261229230000` must already be applied. This file sorts immediately after it.
+2. Run the preflight. Every `blocking` row must be `ok`. It expects 105 applied migrations with `20261229230000` as the latest.
+3. Confirm the checkout contains both files and that `20261230000000` is the only pending migration. Compare its SHA-256 with the approved checksum.
+4. Apply the file in a single transaction and record version `20261230000000`. The MCP `apply_migration` tool assigns its own timestamp version, so use a method that keeps this version. Afterwards there must be 106 versions.
+5. Deploy this code immediately afterwards.
+6. On Preview, verify card setup, prepaid card, ACH, mismatch handling and each resolution type in Stripe test mode.
+
+Production stays on hold until #40 is applied there and Suyash approves the final tested build.
 
 ## Schema changes
 
-### On `payment_attempts`
+On `payment_attempts`:
 
 - Reservation: `checkout_idempotency_key` (unique) and `checkout_request_params` (jsonb, includes `expires_at`).
 - `stripe_checkout_session_id` becomes nullable, only for a reserved attempt in `created` or `canceled`.
-- Review evidence (write-once): `review_required_at`, `review_reason_code` (12 fixed codes), `received_amount`, `received_subtotal`, `received_tax`, `received_currency`, `received_at`, `received_stripe_customer_id`.
-- A held attempt starts as `status = 'processing'`. After a terminal resolution it may become `completed` (`payment_verified`) or `canceled` (`payment_refunded` / `setup_discarded`).
-- Partial unique index `payment_attempts_one_live_per_booking_idx` over reserved non-review attempts in `created` / `processing` / `completed`.
-- Trigger `payment_attempts_guard`: serializes per quote; blocks new reservations while any booking from the same quote has an **unresolved** review; makes reservation and review evidence write-once; allows status transitions only when a matching resolution row exists.
+- Review evidence: `review_required_at`, `review_reason_code` (12 fixed codes), `received_amount`, `received_subtotal`, `received_tax`, `received_currency`, `received_at`, `received_stripe_customer_id`.
+- `review_resolved_at`. A review is unresolved while `review_required_at` is set and `review_resolved_at` is null. An unresolved attempt is `processing`; a resolved one is `completed` or `canceled`.
+- `payment_attempts_one_live_per_booking_idx` allows one live reserved attempt per booking. `payment_attempts_review_required_idx` covers unresolved reviews.
+- `payment_attempts_guard` serializes per quote, rejects a new attempt while the booking has a live or completed attempt (legacy rows included) or while any booking from the quote has an unresolved review, and freezes reservation and review data.
+- `payment_attempts_keep_review_evidence` blocks deletion of any reviewed attempt.
 
-### Resolution ledger `payment_attempt_review_resolutions`
+Resolution objects:
 
-Append-only table (RLS enabled; no `anon` / `authenticated` / `public` write access; `service_role` insert+select only; UPDATE/DELETE forbidden by trigger).
+- `payment_attempt_review_resolutions`: append-only ledger, one row per attempt. It stores type, reason, the resolving `admin_users` id and role, timestamp, Stripe PaymentIntent, refund or SetupIntent id, Stripe status, verified amounts and currency. RLS is on with no policies. `service_role` can only read it.
+- `resolve_payment_attempt_review`: the only writer. `security definer` with an empty `search_path`, executable only by `service_role`. It requires an active `owner_admin` (or legacy `admin`) and writes the ledger row, the status change and any fulfillment job in one transaction.
 
-| Column | Purpose |
-|---|---|
-| `payment_attempt_id` | Held attempt (unique — one terminal resolution) |
-| `resolution_type` | `payment_verified` \| `payment_refunded` \| `setup_discarded` |
-| `reason` | Operator notes (required) |
-| `resolved_by_admin_user_id` | Resolving owner/admin identity |
-| `resolved_at` | Timestamp |
-| `stripe_payment_intent_id` / `stripe_refund_id` / `stripe_setup_intent_id` | Verified Stripe references |
-| `verified_amount` / `verified_currency` | Verified amounts (required for payment resolutions) |
+### Repeatability
 
-Atomic RPC: `public.resolve_payment_attempt_review(...)` (execute granted only to `service_role`).
+`SET LOCAL lock_timeout = '5s'` and a fixed `search_path` apply only inside the transaction. Missing objects are created. Existing columns are compared on type, precision, scale, nullability and default. Constraints, indexes, triggers and functions are compared exactly. Any mismatch aborts the whole migration and nothing is overwritten.
 
-The migration sets `SET LOCAL lock_timeout = '5s'`, validates existing column types/precision/nullability, creates missing objects, and **refuses** incompatible existing function/constraint/index/trigger definitions rather than silently overwriting them.
+No existing rows, grants, policies or RLS on existing tables change. There is no backfill.
 
-No existing payment rows, grants, policies or RLS on `payment_attempts` change. No historical backfill. Stale `created` attempts are not modified by this migration.
+## Duplicate bookings from refreshed pages
 
-## Unresolved vs resolved
+Each page load generates a new `client_request_id`, so a refresh creates a new `booking_orders` row.
 
-- **Unresolved** = `review_required_at IS NOT NULL` and no ledger row. Blocks checkouts for every booking from the same quote (actions, booking page, guard).
-- **Resolved** = ledger row present. Original review evidence stays on `payment_attempts`. The quote-level block is released. Admin Quotes badges/filters use unresolved only; quote detail can show resolved history.
+- Unresolved reviews block every booking made from the same quote, in the actions, on the booking page and in the database.
+- After an offer closes, the quote's booking page offers to continue an open, previously authorized session.
+- Open, processing or completed attempts on a *different* booking from the same quote are not blocked. Production already has quotes with several bookings, and blocking them would need a product decision.
+- A newly created quote is a separate purchase.
 
-## Controlled owner-authorized resolution procedure
+## Resolving a held payment (owner only)
 
-No admin resolution UI in this PR. Use the service-role RPC after Stripe Dashboard verification. Work in one audited change ticket.
+There is no admin resolution interface. An owner calls one endpoint from a signed-in admin browser tab. The endpoint takes the owner's identity from the session and reads all Stripe evidence itself. It never creates charges or refunds.
 
-Shared prerequisites:
+Do not call `resolve_payment_attempt_review` directly in SQL, because that skips the live Stripe check. Never disable triggers or edit or delete review evidence.
 
-1. Owner verifies the Stripe PaymentIntent / SetupIntent / Checkout Session / Refund in the Dashboard.
-2. Confirm the local attempt has `review_required_at` set and `status = 'processing'`.
-3. Call `resolve_payment_attempt_review` with the resolving admin user id and notes. Never disable triggers or delete review evidence.
-4. Do **not** release a hold because a refund was merely initiated. Stripe refunds can remain `pending`. Require a **succeeded** full refund whose settled amount matches `received_amount`.
+### Allowed outcomes
 
-| Case | Stripe verification | RPC | After RPC |
-|---|---|---|---|
-| Legitimate payment incorrectly flagged | PI `succeeded`; amount/currency/customer match the booking | `payment_verified` + PI id + verified amount/currency | Status → `completed`. Run the normal fulfillment path **exactly once** (idempotent retry OK if interrupted). Keep review columns. |
-| Customer full refund | Refund `succeeded` for the **full** `received_amount` | `payment_refunded` + PI id + refund id + verified amount/currency equal to received | Status → `canceled`. Do **not** fulfill. Quote hold released. |
-| Setup-only, no money | No PaymentIntent / no funds received | `setup_discarded` | Status → `canceled`. Customer may start another booking. |
-| Underpay / partial refund / pending refund / unresolved discrepancy | — | **Do not resolve** | Remains under review until a separately approved resolution path exists. |
+| Type | Requirements | Result |
+|---|---|---|
+| `payment_verified` | Prepaid booking in `awaiting_payment` with no package. PaymentIntent `succeeded`, no refund or dispute, no other live or paid attempt on the booking. Identity, customer, currency, authorization, subtotal, tax and received amount all pass the normal checks. | Attempt `completed`. The package is activated once through the normal fulfillment code. |
+| `payment_refunded` | Exactly one refund on the PaymentIntent (ignoring failed or canceled ones), with status `succeeded`, for the full amount received in the same currency. | Attempt `canceled`. Nothing is fulfilled and the hold is released. |
+| `setup_discarded` | Setup mode locally and in Stripe, with no PaymentIntent and no funds recorded. | Attempt `canceled`. The customer can book again. |
 
-Unauthorized callers (missing admin id / wrong grants) fail. Concurrent resolutions cannot both succeed (unique index + row lock).
+The only check an owner can waive is `offer_window_mismatch`. Other reasons can be verified only if the original problem no longer exists, for example a rival attempt that has since expired.
 
-## Stale `created` attempts (read-only findings)
+Underpayments, overpayments, currency or customer mismatches, disputes, pending refunds and partial refunds stay under review. The only approved way out for a payment that cannot be verified is a full refund. Any other outcome needs a separately approved change.
 
-Preflight reported four `created` attempts older than 24 hours in each environment. **None were cancelled, expired, updated or deleted during this work.**
+### Procedure
 
-### Could they block legitimate retries?
+1. Open the quote in `/admin/quotes` and copy the **Review ID**. Inspect the Stripe reference in the Stripe Dashboard.
+2. For a refund, issue one full refund manually in the Stripe Dashboard and wait until its status is `succeeded`. Initiating a refund is not enough. Refunds, especially ACH, can stay `pending`. Copy the refund id.
+3. In the same signed-in admin tab, run this in the browser console:
 
-Yes, after this migration is applied, on a **per-booking** basis:
+```js
+await fetch("/admin/payment-reviews/resolve", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    paymentAttemptId: "<Review ID>",
+    resolutionType: "payment_refunded", // or "payment_verified" or "setup_discarded"
+    stripeRefundId: "re_...",           // payment_refunded only
+    reason: "What was checked and why this outcome was approved",
+  }),
+}).then(async (r) => console.log(r.status, await r.text()));
+```
 
-- The guard rejects a new reservation when the same booking already has any `created`, `processing` or `completed` attempt, including these legacy rows.
-- They do **not** block other bookings from the same quote unless an unresolved review is held.
-- Application reuse still asks Stripe about the session. An expired Stripe session is marked `expired` locally and frees the slot; a still-open session can be resumed if it matches.
-- **Never infer** successful payment, cancellation, or expiration from age alone.
+4. Interpret the response:
+   - `200`: resolved. For `payment_verified`, the booking is fulfilled.
+   - `202`: the resolution is saved and fulfillment is pending. Repeat the same request. If a worker crashed, wait five minutes for its lease to expire.
+   - `409`: refused. The message explains why and the hold remains.
+   - `403`: not an owner, or the request did not come from the site.
+   - `500`: check the quote page, then repeat the same request. Repeating never creates a second resolution.
+5. Confirm the quote page shows the review under **Resolved payment reviews**. After a refund or discard, tell the customer they can book again.
 
-### Safe reconciliation (manual, after approval)
+### Fulfillment and recovery
 
-1. Retrieve the Stripe Checkout Session by `stripe_checkout_session_id`.
-2. If Stripe reports `expired` / `canceled` and no PI was paid / no SetupIntent succeeded, an approved operator may update only that attempt to `status = 'expired'` or `'canceled'`. Do not clear other columns.
-3. If Stripe reports `open`, leave the row (or expire the Stripe session first, then update local status).
-4. If Stripe reports paid/succeeded with no local fulfillment, treat as payment review — do not open another checkout.
-5. Record session id, Stripe status, local attempt id, booking id and operator in the change ticket.
+A `payment_verified` resolution queues a job `payment_review_resolution:<id>` in `stripe_webhook_events` in the same transaction. The job rechecks Stripe before activating the package. The webhook claim lease, the unique package per booking and the conditional status change keep fulfillment to one. Ordinary Stripe events for a reviewed attempt are ignored permanently.
 
-## Deployment and application rollback risks
+The retry cron `/api/cron/retry-stuck-webhook-events` also picks up unfinished jobs. Preview has no cron, so repeat the request there.
 
-- Rolling back the application leaves the schema in place. Old code treats held attempts as processing and does not understand the ledger.
-- Old code inserts after creating the Stripe session. The guard rejects that insert when the booking already has a live attempt, including a stale `created` row whose expiry webhook was missed.
-- An unattached reservation left by the new code blocks old code for that booking until it is canceled.
-- Dropping columns or the ledger destroys review/resolution evidence.
-- Restoring `stripe_checkout_session_id NOT NULL` requires resolving rows without a session id first.
-- Production must apply #40 first (104 → 105), then this file after approval (105 → 106). Preview today: 105 with #40 applied; this file is the only pending migration.
+```sql
+-- Read-only: verified reviews whose fulfillment has not finished.
+select stripe_event_id, processing_status, failure_reason, received_at
+from public.stripe_webhook_events
+where event_type = 'cleanperfecto.payment_review.fulfill' and processing_status <> 'processed';
+```
+
+## Stale `created` attempts
+
+This migration and this work leave existing stale attempts unchanged. Age alone never means paid, canceled or expired. When a customer retries the same booking, the application asks Stripe about the session and marks it expired only if Stripe reports it expired. A reservation with no recorded session is canceled only after a Stripe search finds no session for it and the replay window has passed.
+
+### Preview (`pitvmtsenkcuapixrilg`)
+
+| Age | Mode | Booking status | Other live on same booking | Other live on same quote |
+|---|---|---|---|---|
+| ~96d | setup | awaiting_payment_method | 0 | 0 |
+| ~94d | setup | awaiting_payment_method | 0 | 0 |
+| ~74d | setup | awaiting_payment_method | 0 | 0 |
+| ~9d | payment (ACH) | awaiting_payment | 0 | 0 |
+
+### Production (`numabqpfnigejtdwpxng`)
+
+| Age | Mode | Booking status | Other live on same booking | Other live on same quote |
+|---|---|---|---|---|
+| ~132d | payment | awaiting_payment | 0 | 1 |
+| ~132d | setup | awaiting_payment_method | 0 | 2 |
+| ~132d | payment (ACH) | awaiting_payment | 0 | 2 |
+| ~132d | payment (card) | awaiting_payment | 0 | 2 |
+
+These ages are from the earlier read-only check. A stale row blocks a new reservation only on the same booking, and only until a retry reconciles it with Stripe. Any manual cleanup needs separate approval and Stripe confirmation for each session.
+
+## Deployment risks
+
+- The new code needs the new columns and ledger. Deploying it first breaks checkout and the admin quote pages. Until the migration is on Preview, the Vercel preview of this branch has that problem.
+- Between migration and deploy, old code creates a Stripe session before inserting the attempt. The guard can reject that insert when the booking already has a live attempt, leaving an unused session that expires in Stripe.
+- The migration briefly takes exclusive locks on `payment_attempts` and lighter locks on `admin_users`. It gives up after five seconds and rolls back if blocked.
+- Reviewed attempts and admins who resolved one can no longer be deleted. Deactivate such admins instead.
+
+## Application rollback risks
+
+Rolling back the application leaves the schema in place.
+
+- Old code treats unresolved attempts as `processing` and has no way to resolve them.
+- Old code does not check reviews across bookings from the same quote. The guard still rejects the insert, after a Stripe session was created.
+- An unattached reservation left by the new code blocks old code on that booking.
+- If old code's retry cron picks up a queued fulfillment job, it marks the job processed without fulfilling it. Finish every job before rolling back. If one was consumed, the booking stays `awaiting_payment` with a `completed` attempt and needs an approved repair.
+- Dropping the schema destroys evidence. Prefer fixing forward.
+
+## Limitations
+
+- The database trusts the Stripe evidence supplied by the server. Anyone holding the service role key could call the resolver with invented evidence.
+- A resolution is final. If a payment is refunded or disputed after verification but before fulfillment, the job keeps failing and needs an approved repair.
+- A refund that fails in Stripe after being reported `succeeded` does not reopen the review. Several partial refunds that add up to the full amount are not accepted.
+- A discarded setup leaves the card attached in Stripe. It is not saved as the customer's default.
+- After a refund or discard the old booking stays in its awaiting status. No customer email is sent.
+- If a crash happens right after the booking status changes, the confirmation email, documents and consent request can be missed. The package itself exists.
+- The admin review list shows at most 200 rows.
 
 ## Needs approval
 
-- Applying this migration to Preview only (expected: 106 versions), then Stripe test-mode verification.
-- Production remains on hold until #40 is applied there first and Suyash approves the final tested build.
-- Reconciling the stale `created` attempts listed above (separate approval per environment).
+- Applying the migration to Preview, then separately to production.
+- The 31-minute technical expiry.
+- Payment review details, including resolution notes, are visible to owner and operations admins.

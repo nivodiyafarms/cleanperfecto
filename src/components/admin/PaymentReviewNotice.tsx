@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { AdminPaymentReview } from "@/lib/admin/queries/payment-reviews";
 import { formatInstant, formatMoney } from "@/lib/admin/format";
-import { PAYMENT_REVIEW_REASONS } from "@/lib/booking/payment-review";
+import { PAYMENT_REVIEW_REASONS, PAYMENT_REVIEW_RESOLUTIONS } from "@/lib/booking/payment-review";
 
 export const PAYMENT_REVIEW_LABEL = "Payment review required";
 
@@ -63,43 +63,51 @@ export function PaymentReviewFilterList({ reviews }: { reviews: AdminPaymentRevi
   );
 }
 
-export function PaymentReviewDetails({ reviews }: { reviews: AdminPaymentReview[] }) {
-  if (reviews.length === 0) return null;
-  const unresolved = reviews.filter((r) => r.resolutionType === null);
-  const resolved = reviews.filter((r) => r.resolutionType !== null);
+function ReviewRows({ review: r, tone }: { review: AdminPaymentReview; tone: string }) {
+  const paid = r.mode === "payment";
+  const rows: [string, string][] = [
+    ["Reason", reason(r)],
+    ["Expected amount", paid ? `${money(r.expectedAmount, r.expectedCurrency)} before tax` : "No charge (card setup)"],
+    ["Received amount", paid ? `${money(r.receivedAmount, r.receivedCurrency)}${r.receivedTax ? ` (includes ${money(r.receivedTax, r.receivedCurrency)} tax)` : ""}` : "None"],
+    [paid ? "Payment date" : "Setup date", formatInstant(r.receivedAt)],
+    ["Stripe reference", r.stripeReference],
+    ["Booking", `${r.bookingOrderId} (${r.bookingStatus})`],
+    ["Review ID", r.id],
+  ];
+  if (r.resolution) {
+    rows.push(["Resolution", PAYMENT_REVIEW_RESOLUTIONS[r.resolution.type] ?? r.resolution.type], ["Resolved", formatInstant(r.resolution.resolvedAt)], ["Resolution note", r.resolution.reason]);
+    if (r.resolution.refundId) rows.push(["Refund reference", r.resolution.refundId]);
+  }
   return (
-    <section aria-labelledby="payment-review-heading" className="mt-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-sm">
-      <h2 id="payment-review-heading" className="text-base font-semibold text-red-900">{PAYMENT_REVIEW_LABEL}</h2>
-      {unresolved.length > 0 ? (
-        <p className="mt-1 text-red-900">
-          This checkout was held. It was not fulfilled or refunded automatically, and new checkouts for this quote remain blocked until an owner-authorized resolution is recorded.
-        </p>
-      ) : (
-        <p className="mt-1 text-red-900">Earlier checkout holds on this quote were resolved. Original review evidence is preserved.</p>
+    <dl className={`mt-3 grid gap-x-4 gap-y-1 border-t pt-3 sm:grid-cols-[10rem_1fr] ${tone}`}>
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="font-medium">{label}</dt>
+          <dd className="mb-1 break-all text-foreground sm:mb-0">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function PaymentReviewDetails({ reviews }: { reviews: AdminPaymentReview[] }) {
+  const open = reviews.filter((r) => !r.resolution);
+  const resolved = reviews.filter((r) => r.resolution);
+  return (
+    <>
+      {open.length > 0 && (
+        <section aria-labelledby="payment-review-heading" className="mt-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-sm">
+          <h2 id="payment-review-heading" className="text-base font-semibold text-red-900">{PAYMENT_REVIEW_LABEL}</h2>
+          <p className="mt-1 text-red-900">This checkout was held. It was not fulfilled or refunded automatically, and new checkouts for this quote are blocked.</p>
+          {open.map((r) => <ReviewRows key={r.id} review={r} tone="border-red-200 text-red-900" />)}
+        </section>
       )}
-      {[...unresolved, ...resolved].map((r) => {
-        const paid = r.mode === "payment";
-        const rows: [string, string][] = [
-          ["Status", r.resolutionType ? `Resolved (${r.resolutionType})` : "Unresolved — blocking checkouts"],
-          ["Reason", reason(r)],
-          ["Expected amount", paid ? `${money(r.expectedAmount, r.expectedCurrency)} before tax` : "No charge (card setup)"],
-          ["Received amount", paid ? `${money(r.receivedAmount, r.receivedCurrency)}${r.receivedTax ? ` (includes ${money(r.receivedTax, r.receivedCurrency)} tax)` : ""}` : "None"],
-          [paid ? "Payment date" : "Setup date", formatInstant(r.receivedAt)],
-          ["Stripe reference", r.stripeReference],
-          ["Booking", `${r.bookingOrderId} (${r.bookingStatus})`],
-        ];
-        if (r.resolvedAt) rows.push(["Resolved at", formatInstant(r.resolvedAt)]);
-        return (
-          <dl key={r.id} className="mt-3 grid gap-x-4 gap-y-1 border-t border-red-200 pt-3 sm:grid-cols-[10rem_1fr]">
-            {rows.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="font-medium text-red-900">{label}</dt>
-                <dd className="mb-1 break-all text-foreground sm:mb-0">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        );
-      })}
-    </section>
+      {resolved.length > 0 && (
+        <section aria-labelledby="resolved-review-heading" className="mt-4 rounded-2xl border border-border bg-surface p-4 text-sm">
+          <h2 id="resolved-review-heading" className="text-base font-semibold text-foreground">Resolved payment reviews</h2>
+          {resolved.map((r) => <ReviewRows key={r.id} review={r} tone="border-border text-muted" />)}
+        </section>
+      )}
+    </>
   );
 }

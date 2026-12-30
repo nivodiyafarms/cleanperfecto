@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { customerReviewMessage, isUnresolvedPaymentReview } from "@/lib/booking/payment-review";
+import { customerReviewMessage, hasUnresolvedReview } from "@/lib/booking/payment-review";
 import { createSupabaseBookingRepository } from "@/lib/booking/supabase-booking-repository";
 import { canCreateStripeSetup } from "@/lib/config/payment-capabilities";
 import { isPayAfterServiceBooking } from "@/lib/booking/cancellation-policy";
@@ -44,11 +44,20 @@ export default async function BookingStatusPage({ params }: BookingStatusPagePro
 
   const awaitingSettlement = bookingOrder.status !== "pending_confirmation" && bookingOrder.status !== "payment_completed" && bookingOrder.status !== "confirmed";
   const attempts = awaitingSettlement ? await repo.listPaymentAttemptsForBookingOrder(bookingOrder.id) : [];
-  const held = attempts.find((attempt) => isUnresolvedPaymentReview(attempt));
+  const held = attempts.find(hasUnresolvedReview);
+  const released = attempts.some((attempt) => attempt.status === "created" || attempt.status === "processing" || attempt.status === "completed")
+    ? undefined
+    : attempts.findLast((attempt) => attempt.review?.resolvedAt && attempt.status === "canceled");
 
   if (held) {
     heading = held.mode === "payment" ? "Payment under review" : "Booking under review";
     body = customerReviewMessage(held.mode);
+  } else if (released) {
+    heading = released.mode === "payment" ? "Your payment was refunded" : "This checkout was closed";
+    body =
+      released.mode === "payment"
+        ? "We reviewed this booking and refunded your payment in full. This booking was not completed. You can start a new booking."
+        : "We reviewed this booking and closed this checkout. Your card has not been charged. You can start a new booking.";
   } else if (isNormal) {
     if (bookingOrder.status === "pending_confirmation" && isPayAfterServiceBooking(bookingOrder.paymentAuthorizationTextSnapshot)) {
       heading = "We've received your booking request!";
