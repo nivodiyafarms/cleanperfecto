@@ -473,28 +473,47 @@ export function resolveRecurringFrequencyDisplay(
 
 /**
  * Recurring plan financial summary for the visit's approved scope version.
- * Never substitutes the original promotional first-visit amount for later visits.
+ *
+ * First-visit promotional pricing applies ONLY to the directly booked visit
+ * (`isScheduleLinked === false` — no `recurring_schedule_id`). Schedule-linked
+ * visits always use the active approved scope price (or stay unavailable when
+ * no scope exists) — never the promotional booking total — even when
+ * `visit_number` is null or 1.
+ *
+ * A schedule-linked `visit_number === 1` can exist: `claim_and_schedule_recurring_visit_plan`
+ * copies `recurring_visit_plans.visit_number` onto the new service_visit, and
+ * `planRecurringVisitDates` seeds slot #1 as planned. That calendar identity is
+ * not the promotional first booking (bootstrap links plan #1 to the direct
+ * visit which keeps `recurring_schedule_id` null). Treat schedule-linked #1 as
+ * a regular-scope visit.
  */
 export function resolveRecurringPlanSummary(input: {
   frequency: string | null;
   visitNumber: number | null;
+  /**
+   * True when the service_visit carries a non-empty recurring_schedule_id.
+   * False for the directly booked first visit (create-requested-visit-from-booking).
+   */
+  isScheduleLinked: boolean;
   /** Customer booking price on the originating booking (first visit). */
   firstVisitPrice: number | null;
   firstVisitDiscount: number | null;
   /** Active recurring_scope_versions.approved_base_amount for subsequent visits. */
   regularVisitPrice: number | null;
   thisVisitExtras: number;
-  /** Authoritative total for THIS visit when known (visit pricing or booking). */
+  /** Authoritative total for THIS visit when known (service_visit_pricing wins). */
   currentVisitTotal: number | null;
   collection: VisitCollectionFacts;
 }): RecurringPlanSummaryDisplay {
-  const isFirstVisit = input.visitNumber == null || input.visitNumber <= 1;
+  // Only the directly booked visit (no schedule link) is the promotional first visit.
+  const isFirstVisit = !input.isScheduleLinked;
   const extras = Math.max(0, roundToCents(input.thisVisitExtras));
 
   let currentVisitTotal = input.currentVisitTotal;
   if (currentVisitTotal == null) {
-    // Subsequent visits must use the approved regular scope price — never
-    // the first-visit promotional booking total.
+    // Schedule-linked visits must use the approved regular scope price — never
+    // the first-visit promotional booking total. Missing scope → leave null
+    // (Price unavailable / Not finalized), never invent the promo amount.
     const base = isFirstVisit ? input.firstVisitPrice : input.regularVisitPrice;
     currentVisitTotal = base != null ? roundToCents(base + extras) : null;
   }

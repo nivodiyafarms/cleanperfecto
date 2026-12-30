@@ -268,39 +268,122 @@ describe("resolvePrepaidPackageSummary", () => {
 });
 
 describe("resolveRecurringPlanSummary + cadence", () => {
-  it("distinguishes first-visit promotional price from regular visit price", () => {
+  it("direct first visit (no schedule link) uses promotional firstVisitPrice", () => {
     const first = resolveRecurringPlanSummary({
       frequency: "biweekly",
-      visitNumber: 1,
+      visitNumber: null,
+      isScheduleLinked: false,
       firstVisitPrice: 200,
       firstVisitDiscount: 50,
       regularVisitPrice: 250,
       thisVisitExtras: 0,
-      currentVisitTotal: 200,
-      collection: collection("awaiting_payment", 200),
+      currentVisitTotal: null,
+      collection: { pricing: null, payment: null },
     });
     expect(first.frequencyLabel).toBe("Biweekly");
     expect(first.scheduleLabel).toBe("Every 14 days");
     expect(first.isFirstVisit).toBe(true);
     expect(first.currentVisitTotal).toBe(200);
-    expect(first.amountToCollect.amount).toBe(200);
+    expect(first.amountToCollect.kind).toBe("not_finalized");
+    expect(first.amountToCollect.amount).toBeNull();
+  });
 
+  it("schedule-linked with null visit_number uses approved scope price, never promo", () => {
+    const summary = resolveRecurringPlanSummary({
+      frequency: "biweekly",
+      visitNumber: null,
+      isScheduleLinked: true,
+      firstVisitPrice: 120,
+      firstVisitDiscount: 30,
+      regularVisitPrice: 170,
+      thisVisitExtras: 0,
+      currentVisitTotal: null,
+      collection: { pricing: null, payment: null },
+    });
+    expect(summary.isFirstVisit).toBe(false);
+    expect(summary.currentVisitTotal).toBe(170);
+    expect(summary.amountToCollect.kind).toBe("not_finalized");
+    expect(summary.amountToCollect.amount).toBeNull();
+  });
+
+  it("schedule-linked with null visit_number and no scope → price unavailable (never promo)", () => {
+    const summary = resolveRecurringPlanSummary({
+      frequency: "biweekly",
+      visitNumber: null,
+      isScheduleLinked: true,
+      firstVisitPrice: 120,
+      firstVisitDiscount: 30,
+      regularVisitPrice: null,
+      thisVisitExtras: 0,
+      currentVisitTotal: null,
+      collection: { pricing: null, payment: null },
+    });
+    expect(summary.isFirstVisit).toBe(false);
+    expect(summary.currentVisitTotal).toBeNull();
+    expect(summary.amountToCollect.kind).toBe("unavailable");
+    expect(summary.amountToCollect.amount).toBeNull();
+    expect(summary.amountToCollect.label).toBe("Price unavailable");
+  });
+
+  it("schedule-linked visit_number 1 uses approved scope, not first-visit promo", () => {
+    // claim_and_schedule copies plan.visit_number=1 onto a schedule-linked visit.
+    const summary = resolveRecurringPlanSummary({
+      frequency: "weekly",
+      visitNumber: 1,
+      isScheduleLinked: true,
+      firstVisitPrice: 99,
+      firstVisitDiscount: 25,
+      regularVisitPrice: 150,
+      thisVisitExtras: 0,
+      currentVisitTotal: null,
+      collection: { pricing: null, payment: null },
+    });
+    expect(summary.isFirstVisit).toBe(false);
+    expect(summary.currentVisitTotal).toBe(150);
+  });
+
+  it("schedule-linked visit_number 2+ uses approved scope + extras", () => {
     const later = resolveRecurringPlanSummary({
       frequency: "biweekly",
       visitNumber: 3,
+      isScheduleLinked: true,
       firstVisitPrice: 200,
       firstVisitDiscount: 50,
       regularVisitPrice: 250,
       thisVisitExtras: 30,
       currentVisitTotal: null,
-      collection: collection("awaiting_payment", 280),
+      collection: { pricing: null, payment: null },
     });
     expect(later.isFirstVisit).toBe(false);
     expect(later.regularVisitPrice).toBe(250);
     expect(later.thisVisitExtras).toBe(30);
-    // Never substitutes first-visit promo for subsequent visits
     expect(later.currentVisitTotal).toBe(280);
-    expect(later.amountToCollect.amount).toBe(280);
+    expect(later.amountToCollect.kind).toBe("not_finalized");
+  });
+
+  it("existing service_visit_pricing total wins over booking and scope fallbacks", () => {
+    const summary = resolveRecurringPlanSummary({
+      frequency: "biweekly",
+      visitNumber: null,
+      isScheduleLinked: true,
+      firstVisitPrice: 120,
+      firstVisitDiscount: null,
+      regularVisitPrice: 170,
+      thisVisitExtras: 10,
+      currentVisitTotal: 185,
+      collection: {
+        pricing: {
+          priceStatus: "confirmed",
+          amountDueFromCustomer: 185,
+          paymentStatus: "awaiting_payment",
+        },
+        payment: null,
+      },
+    });
+    expect(summary.currentVisitTotal).toBe(185);
+    // Confirmed pricing without saved tax → before_tax, not the promo/scope fallback.
+    expect(summary.amountToCollect.kind).toBe("before_tax");
+    expect(summary.amountToCollect.amount).toBe(185);
   });
 
   it("generated biweekly visit displays Biweekly when cadence fills missing frequency", () => {
@@ -311,6 +394,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
     const summary = resolveRecurringPlanSummary({
       frequency: resolveRecurringFrequencyDisplay(null, "biweekly"),
       visitNumber: 2,
+      isScheduleLinked: true,
       firstVisitPrice: 120,
       firstVisitDiscount: null,
       regularVisitPrice: 120,
@@ -331,6 +415,7 @@ describe("resolveRecurringPlanSummary + cadence", () => {
     const summary = resolveRecurringPlanSummary({
       frequency: "biweekly",
       visitNumber: 2,
+      isScheduleLinked: true,
       firstVisitPrice: 120,
       firstVisitDiscount: null,
       regularVisitPrice: 120,
