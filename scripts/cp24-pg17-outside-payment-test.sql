@@ -35,6 +35,7 @@ create table public.service_visits (
   booking_order_id uuid references public.booking_orders(id),
   prepaid_package_id uuid,
   recurring_schedule_id uuid,
+  visit_number smallint,
   frequency text,
   status text not null check (status in ('requested','scheduled','work_finished','completed','cancelled')),
   work_finished_at timestamptz,
@@ -101,7 +102,20 @@ create table public.referral_redemptions (
   id uuid primary key default gen_random_uuid(),
   service_visit_id uuid not null references public.service_visits(id),
   referral_credit_id uuid not null,
-  status text not null check (status in ('reserved','consumed','released'))
+  status text not null check (status in ('reserved','consumed','restored','voided'))
+);
+
+-- Stubs required by complete_service_visit when prepaid_package_id is set.
+create table public.prepaid_packages (
+  id uuid primary key default gen_random_uuid(),
+  remaining_visit_count int not null default 0
+);
+
+create table public.package_visit_usages (
+  prepaid_package_id uuid not null references public.prepaid_packages(id),
+  service_visit_id uuid not null unique references public.service_visits(id),
+  visit_number smallint,
+  primary key (prepaid_package_id, service_visit_id)
 );
 
 create table public.service_visit_notifications (
@@ -301,14 +315,9 @@ begin
   end if;
   select count(*) into v_pending from service_visit_notifications
     where service_visit_id = '55555555-5555-5555-5555-555555555555'
-      and notification_type in ('final_total_ready','reminder_24h')
+      and notification_type in ('final_total_ready','reminder_24h','appointment_confirmed')
       and state = 'pending';
-  if v_pending <> 0 then raise exception 'payment notifications not cancelled'; end if;
-  select count(*) into v_pending from service_visit_notifications
-    where service_visit_id = '55555555-5555-5555-5555-555555555555'
-      and notification_type = 'appointment_confirmed'
-      and state = 'pending';
-  if v_pending <> 1 then raise exception 'appointment_confirmed should remain pending'; end if;
+  if v_pending <> 0 then raise exception 'suppressible notifications not cancelled'; end if;
   select count(*) into v_audit from financial_audit_log where action_type = 'outside_payment_recorded';
   if v_audit <> 1 then raise exception 'expected 1 audit row, got %', v_audit; end if;
 end $$;
@@ -398,7 +407,7 @@ begin
   end;
 end $$;
 
--- Referral credit rejected
+-- Referral credit amount rejected
 insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
 values ('99999999-9999-9999-9999-999999999999', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
 update public.service_visits set work_finished_at = now() where id = '99999999-9999-9999-9999-999999999999';
@@ -429,6 +438,60 @@ begin
     if sqlerrm not like '%outside_payment_referral_credit_present%' then raise; end if;
   end;
 end $$;
+
+-- Reserved referral redemption (credit amount 0 / no payment) rejected
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'scheduled');
+insert into public.referral_redemptions(service_visit_id, referral_credit_id, status)
+values ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b0', 'reserved');
+
+do $$
+begin
+  begin
+    perform public.record_outside_visit_payment_with_audit(
+      'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0',
+      '11111111-1111-1111-1111-111111111111',
+      'zelle', 435, 37, 0, 472, '2026-10-15',
+      null, null, null, true, 'outside-payment:reserved-referral'
+    );
+    raise exception 'reserved referral redemption should have been rejected';
+  exception when others then
+    if sqlerrm not like '%outside_payment_referral_credit_present%' then raise; end if;
+  end;
+end $$;
+
+-- Consumed referral redemption rejected
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'scheduled');
+insert into public.referral_redemptions(service_visit_id, referral_credit_id, status)
+values ('a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1', 'b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1', 'consumed');
+
+do $$
+begin
+  begin
+    perform public.record_outside_visit_payment_with_audit(
+      'a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1',
+      '11111111-1111-1111-1111-111111111111',
+      'zelle', 435, 37, 0, 472, '2026-10-15',
+      null, null, null, true, 'outside-payment:consumed-referral'
+    );
+    raise exception 'consumed referral redemption should have been rejected';
+  exception when others then
+    if sqlerrm not like '%outside_payment_referral_credit_present%' then raise; end if;
+  end;
+end $$;
+
+-- Restored redemption is allowed (no unresolved referral)
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'scheduled');
+insert into public.referral_redemptions(service_visit_id, referral_credit_id, status)
+values ('a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2', 'b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2', 'restored');
+select public.record_outside_visit_payment_with_audit(
+  'a2a2a2a2-a2a2-a2a2-a2a2-a2a2a2a2a2a2',
+  '11111111-1111-1111-1111-111111111111',
+  'zelle', 435, 37, 0, 472, '2026-10-15',
+  null, null, null, true, 'outside-payment:restored-referral'
+);
 
 -- Failed payment + tip confirmed messaging
 insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
@@ -548,6 +611,109 @@ end $$;
 drop trigger financial_audit_log_force_fail_trg on public.financial_audit_log;
 drop function public.financial_audit_log_force_fail();
 
+-- ---------------------------------------------------------------------------
+-- CP-24 round-2: completion race + notification insert suppress
+-- ---------------------------------------------------------------------------
+
+-- Outside settles first; complete_service_visit must return false and leave
+-- pricing paid (no awaiting_payment downgrade).
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
+update public.service_visits set work_finished_at = now() where id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0';
+insert into public.service_visit_pricing (
+  service_visit_id, pricing_version, base_amount, total_amount, amount_due_from_customer,
+  price_status, payment_status, previously_approved_amount, confirmed_at, confirmed_by
+) values (
+  'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', 'v1', 435, 435, 435,
+  'confirmed', 'awaiting_completion', 435, now(), 'admin:1'
+);
+select public.record_outside_visit_payment_with_audit(
+  'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0',
+  '11111111-1111-1111-1111-111111111111',
+  'zelle', 435, 37, 0, 472, '2026-10-15',
+  null, null, null, true, 'outside-payment:c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0:v1'
+);
+
+do $$
+declare
+  v_changed boolean;
+  v_pricing public.service_visit_pricing%rowtype;
+  v_pay public.service_visit_payments%rowtype;
+begin
+  select public.complete_service_visit('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0') into v_changed;
+  if v_changed is distinct from false then
+    raise exception 'complete after outside settlement must return false, got %', v_changed;
+  end if;
+  select * into v_pricing from service_visit_pricing where service_visit_id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0';
+  select * into v_pay from service_visit_payments where service_visit_id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0';
+  if v_pricing.payment_status <> 'paid' then
+    raise exception 'pricing must stay paid after outside+complete no-op, got %', v_pricing.payment_status;
+  end if;
+  if v_pay.status <> 'paid' or v_pay.tax_source <> 'manual' then
+    raise exception 'payment must remain paid/manual';
+  end if;
+end $$;
+
+-- Insert suppress trigger: completed / review_request / appointment_confirmed
+-- must not insert after outside settlement; consent_required still inserts.
+do $$
+declare
+  v_count int;
+begin
+  insert into public.service_visit_notifications(service_visit_id, customer_id, notification_type, state, idempotency_key)
+  values
+    ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', '33333333-3333-3333-3333-333333333333', 'completed', 'pending', 'suppress-completed'),
+    ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', '33333333-3333-3333-3333-333333333333', 'review_request', 'pending', 'suppress-review'),
+    ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', '33333333-3333-3333-3333-333333333333', 'appointment_confirmed', 'pending', 'suppress-confirmed'),
+    ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', '33333333-3333-3333-3333-333333333333', 'consent_required', 'pending', 'allow-consent');
+
+  select count(*) into v_count from service_visit_notifications
+    where idempotency_key in ('suppress-completed','suppress-review','suppress-confirmed');
+  if v_count <> 0 then
+    raise exception 'suppressible inserts after outside settlement should be dropped, got %', v_count;
+  end if;
+  select count(*) into v_count from service_visit_notifications where idempotency_key = 'allow-consent';
+  if v_count <> 1 then
+    raise exception 'consent_required must still insert after outside settlement';
+  end if;
+end $$;
+
+-- Normal online completion (no outside settlement): awaiting_completion -> awaiting_payment
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
+update public.service_visits set work_finished_at = now() where id = 'c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0';
+insert into public.service_visit_pricing (
+  service_visit_id, pricing_version, base_amount, total_amount, amount_due_from_customer,
+  price_status, payment_status, previously_approved_amount, confirmed_at, confirmed_by
+) values (
+  'c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0', 'v1', 435, 435, 435,
+  'confirmed', 'awaiting_completion', 435, now(), 'admin:1'
+);
+
+do $$
+declare
+  v_changed boolean;
+  v_pricing public.service_visit_pricing%rowtype;
+  v_visit public.service_visits%rowtype;
+begin
+  select public.complete_service_visit('c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0') into v_changed;
+  if v_changed is not true then
+    raise exception 'normal completion must return true';
+  end if;
+  select * into v_visit from service_visits where id = 'c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0';
+  select * into v_pricing from service_visit_pricing where service_visit_id = 'c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0';
+  if v_visit.status <> 'completed' then raise exception 'visit not completed'; end if;
+  if v_pricing.payment_status <> 'awaiting_payment' then
+    raise exception 'normal completion should advance awaiting_completion -> awaiting_payment, got %', v_pricing.payment_status;
+  end if;
+  -- Idempotent second call
+  select public.complete_service_visit('c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0') into v_changed;
+  if v_changed is not false then raise exception 'second completion must return false'; end if;
+  if (select payment_status from service_visit_pricing where service_visit_id = 'c1c0c1c0-c1c0-c1c0-c1c0-c1c0c1c0c1c0') <> 'awaiting_payment' then
+    raise exception 'idempotent completion must not change awaiting_payment';
+  end if;
+end $$;
+
 -- Seed for concurrent races (driven by the shell wrapper)
 insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
 values ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
@@ -569,5 +735,21 @@ values ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-3333333
 
 insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
 values ('f4f4f4f4-f4f4-f4f4-f4f4-f4f4f4f4f4f4', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'scheduled');
+
+-- Concurrent completion vs outside settlement seed (awaiting_completion)
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
+update public.service_visits set work_finished_at = now() where id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2';
+insert into public.service_visit_pricing (
+  service_visit_id, pricing_version, base_amount, total_amount, amount_due_from_customer,
+  price_status, payment_status, previously_approved_amount, confirmed_at, confirmed_by
+) values (
+  'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', 'v1', 435, 435, 435,
+  'confirmed', 'awaiting_completion', 435, now(), 'admin:1'
+);
+insert into public.service_visit_notifications(service_visit_id, customer_id, notification_type, state, idempotency_key)
+values
+  ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', 'reminder_24h', 'pending', 'c2-reminder'),
+  ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', 'appointment_confirmed', 'pending', 'c2-confirmed');
 
 select 'CP-24 PG17 sequential harness passed' as result;

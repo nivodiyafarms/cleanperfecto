@@ -219,6 +219,8 @@ export function createFakeSchedulingRepository(
   const recurringScopeVersionsById = new Map<string, RecurringScopeVersionRow>();
   const servicePricingByVisitId = new Map<string, ServiceVisitPricingRow>();
   const paymentsByVisitId = new Map<string, ServiceVisitPaymentRow>();
+  /** Visit ids with a reserved/consumed referral_redemptions row (CP-24 eligibility). */
+  const unresolvedReferralRedemptionsByVisitId = new Set<string>();
   const taxReversalReconciliationsById = new Map<string, TaxReversalReconciliationRow>();
   const stripeDisputesByStripeDisputeId = new Map<string, StripeDisputeRow>();
   const invoicesById = new Map<string, InvoiceRow>();
@@ -406,10 +408,23 @@ export function createFakeSchedulingRepository(
 
     async completeServiceVisitRpc(serviceVisitId) {
       const visit = serviceVisitsById.get(serviceVisitId);
+      const payment = paymentsByVisitId.get(serviceVisitId) ?? null;
+      const pricing = servicePricingByVisitId.get(serviceVisitId) ?? null;
+      // Mirrors CP-24 complete_service_visit: outside settlement wins => no-op.
+      if (
+        (payment?.status === "paid" && payment.taxSource === "manual") ||
+        (pricing?.paymentStatus === "paid" && payment?.taxSource === "manual")
+      ) {
+        return false;
+      }
       if (!visit || (visit.status !== "scheduled" && visit.status !== "work_finished")) {
-        return; // idempotent no-op, mirrors complete_service_visit()
+        return false;
       }
       serviceVisitsById.set(serviceVisitId, { ...visit, status: "completed", completedAt: new Date() });
+
+      if (pricing?.paymentStatus === "awaiting_completion") {
+        servicePricingByVisitId.set(serviceVisitId, { ...pricing, paymentStatus: "awaiting_payment" });
+      }
 
       if (visit.prepaidPackageId && !packageVisitUsages.has(serviceVisitId)) {
         packageVisitUsages.add(serviceVisitId);
@@ -418,6 +433,7 @@ export function createFakeSchedulingRepository(
           prepaidPackagesById.set(pkg.id, { ...pkg, remainingVisitCount: pkg.remainingVisitCount - 1 });
         }
       }
+      return true;
     },
 
     async cancelServiceVisit(serviceVisitId) {
@@ -526,6 +542,25 @@ export function createFakeSchedulingRepository(
     async insertServiceVisitNotification(row: NewServiceVisitNotificationRow) {
       if (notifications.has(row.idempotencyKey)) {
         return { inserted: false };
+      }
+      // Mirrors CP-24 suppress_visit_notification_after_outside_settlement.
+      const suppressibleAfterOutside = new Set([
+        "reminder_24h",
+        "appointment_confirmed",
+        "rescheduled",
+        "completed",
+        "final_total_ready",
+        "review_request",
+        "payment_succeeded",
+        "payment_failed",
+        "payment_action_required",
+        "pricing_approval_required",
+      ]);
+      if (row.serviceVisitId && suppressibleAfterOutside.has(row.notificationType)) {
+        const payment = paymentsByVisitId.get(row.serviceVisitId);
+        if (payment?.status === "paid" && payment.taxSource === "manual") {
+          return { inserted: false };
+        }
       }
       notifications.set(row.idempotencyKey, {
         id: randomUUID(),
@@ -1336,6 +1371,9 @@ export function createFakeSchedulingRepository(
     async findServiceVisitPaymentByVisitId(serviceVisitId) {
       return paymentsByVisitId.get(serviceVisitId) ?? null;
     },
+    async hasUnresolvedReferralRedemptionForVisit(serviceVisitId) {
+      return unresolvedReferralRedemptionsByVisitId.has(serviceVisitId);
+    },
     async findServiceVisitPaymentById(id) {
       for (const record of paymentsByVisitId.values()) if (record.id === id) return record;
       return null;
@@ -1707,6 +1745,11 @@ export function createFakeSchedulingRepository(
           if (existingPayment.status !== "created") {
             throw new InvalidVisitStateError("This visit is not eligible for an outside payment.");
           }
+          if ((existingPayment.referralCreditAmount ?? 0) !== 0) {
+            throw new InvalidVisitStateError(
+              "This visit has an applied or unresolved referral credit — outside payment is not available."
+            );
+          }
           if (
             existingPayment.taxAmount != null &&
             roundToCents(existingPayment.taxAmount) !== roundToCents(input.taxAmount) &&
@@ -1714,6 +1757,12 @@ export function createFakeSchedulingRepository(
           ) {
             throw new InvalidVisitStateError("Enter a reason when the tax collected differs from the previously saved tax calculation.");
           }
+        }
+
+        if (unresolvedReferralRedemptionsByVisitId.has(input.serviceVisitId)) {
+          throw new InvalidVisitStateError(
+            "This visit has an applied or unresolved referral credit — outside payment is not available."
+          );
         }
 
         if ((visit.status === "scheduled" || visit.status === "work_finished") && !input.confirmCompleted) {
@@ -1808,6 +1857,8 @@ export function createFakeSchedulingRepository(
             (n.state === "pending" || n.state === "sending") &&
             [
               "reminder_24h",
+              "appointment_confirmed",
+              "rescheduled",
               "completed",
               "final_total_ready",
               "review_request",
@@ -2190,6 +2241,7 @@ export function createFakeSchedulingRepository(
     repo,
     state: {
       paymentsByVisitId,
+      unresolvedReferralRedemptionsByVisitId,
       cleaners,
       availabilityRules,
       exceptions,

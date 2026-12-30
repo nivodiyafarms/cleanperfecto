@@ -168,6 +168,99 @@ begin
 end \$\$;
 "
 
+echo "==> Concurrent completion vs outside settlement (two connections)"
+# Reproduce the reviewer race: outside settles while completion holds/contends
+# the same visit_payment_claim lock. Exactly one durable settlement path wins;
+# pricing must never regress to awaiting_payment after a paid outside settle.
+cat > "${TMPDIR}/complete_first.sql" <<'SQL'
+BEGIN;
+select public.complete_service_visit('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2') as changed;
+select pg_sleep(1.5);
+COMMIT;
+SQL
+
+cat > "${TMPDIR}/outside_vs_complete.sql" <<'SQL'
+BEGIN;
+select public.record_outside_visit_payment_with_audit(
+  'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2',
+  '11111111-1111-1111-1111-111111111111',
+  'zelle', 435, 37, 0, 472, '2026-10-15',
+  null, null, null, true, 'outside-payment:c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2:v1'
+);
+COMMIT;
+SQL
+
+chmod a+r "${TMPDIR}/complete_first.sql" "${TMPDIR}/outside_vs_complete.sql"
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d "${DB_NAME}" -f "${TMPDIR}/complete_first.sql" >"${TMPDIR}/complete_first.out" 2>&1 &
+PID_COMP=$!
+sleep 0.2
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d "${DB_NAME}" -f "${TMPDIR}/outside_vs_complete.sql" >"${TMPDIR}/outside_vs_complete.out" 2>&1 &
+PID_OUTC=$!
+set +e
+wait "${PID_COMP}"; EXIT_COMP=$?
+wait "${PID_OUTC}"; EXIT_OUTC=$?
+set -e
+if [[ "${EXIT_COMP}" -ne 0 ]]; then
+  echo "ERROR: completion race failed (complete=${EXIT_COMP})" >&2
+  cat "${TMPDIR}/complete_first.out" >&2 || true
+  cat "${TMPDIR}/outside_vs_complete.out" >&2 || true
+  exit 1
+fi
+# Outside may succeed (completion won first, then outside settles) or the
+# completion may have been the only transition — either way payment/pricing
+# must end consistent.
+
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d "${DB_NAME}" -c "
+do \$\$
+declare
+  v_visit public.service_visits%rowtype;
+  v_pricing public.service_visit_pricing%rowtype;
+  v_pay public.service_visit_payments%rowtype;
+  v_pending int;
+  v_audit int;
+begin
+  select * into v_visit from service_visits where id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2';
+  select * into v_pricing from service_visit_pricing where service_visit_id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2';
+  select * into v_pay from service_visit_payments where service_visit_id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2';
+  select count(*) into v_audit from financial_audit_log
+    where service_visit_id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2'
+      and action_type = 'outside_payment_recorded';
+  select count(*) into v_pending from service_visit_notifications
+    where service_visit_id = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2'
+      and state = 'pending'
+      and notification_type in ('reminder_24h','appointment_confirmed','completed','review_request');
+
+  if v_visit.status <> 'completed' then
+    raise exception 'completion race: visit must be completed, got %', v_visit.status;
+  end if;
+
+  if v_pay.id is not null and v_pay.status = 'paid' and v_pay.tax_source = 'manual' then
+    -- Outside won (or completed first then outside settled): pricing paid, no pending suppressibles, 1 audit.
+    if v_pricing.payment_status <> 'paid' then
+      raise exception 'completion race outside-won: pricing must be paid, got %', v_pricing.payment_status;
+    end if;
+    if v_audit <> 1 then
+      raise exception 'completion race outside-won: expected 1 audit, got %', v_audit;
+    end if;
+    if v_pending <> 0 then
+      raise exception 'completion race outside-won: suppressible notifications still pending=%', v_pending;
+    end if;
+    -- Prove insert suppress still holds after the race.
+    insert into public.service_visit_notifications(service_visit_id, customer_id, notification_type, state, idempotency_key)
+    values ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', 'completed', 'pending', 'c2-post-race-completed');
+    if exists (select 1 from service_visit_notifications where idempotency_key = 'c2-post-race-completed') then
+      raise exception 'completion race: post-settlement completed insert must be suppressed';
+    end if;
+  elsif v_pay.id is null and v_pricing.payment_status = 'awaiting_payment' and v_audit = 0 then
+    -- Completion alone won (outside refused / rolled back) — awaiting_payment is correct.
+    null;
+  else
+    raise exception 'completion race unexpected outcome visit=% pricing=% pay_status=% tax=% audit=%',
+      v_visit.status, v_pricing.payment_status, v_pay.status, v_pay.tax_source, v_audit;
+  end if;
+end \$\$;
+"
+
 echo "==> Migration lock_timeout fails closed under conflicting lock"
 # SET LOCAL requires a transaction (Supabase applies each migration inside one).
 # Drive the same file inside an explicit BEGIN/COMMIT here so lock_timeout is effective.

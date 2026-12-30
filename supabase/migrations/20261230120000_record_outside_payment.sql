@@ -153,7 +153,7 @@ create function public.record_outside_visit_payment_with_audit(
 returns public.service_visit_payments
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   v_actor_role text;
@@ -559,14 +559,18 @@ begin
   set payment_status = 'paid'
   where service_visit_id = p_service_visit_id;
 
-  -- Cancel unsent visit-specific payment requests / reminders / completion /
-  -- review notifications so the dispatcher never sends them after settlement.
+  -- Cancel unsent visit-specific appointment / reminder / completion /
+  -- review / payment notifications so the dispatcher never sends them after
+  -- settlement. Consent/legal communications (consent_required,
+  -- consent_reminder) and cancelled notices are intentionally preserved.
   update public.service_visit_notifications
   set state = 'cancelled'
   where service_visit_id = p_service_visit_id
     and state in ('pending', 'sending')
     and notification_type in (
       'reminder_24h',
+      'appointment_confirmed',
+      'rescheduled',
       'completed',
       'final_total_ready',
       'review_request',
@@ -629,3 +633,164 @@ begin
     execute 'grant execute on function public.record_outside_visit_payment_with_audit(uuid, uuid, text, numeric, numeric, numeric, numeric, date, text, text, text, boolean, text) to service_role';
   end if;
 end $$;
+
+-- ---------------------------------------------------------------------------
+-- CP-24 completion race fix: replace complete_service_visit so it shares the
+-- visit_payment_claim advisory lock with outside settlement / online claim,
+-- returns whether THIS call transitioned the visit, advances pricing only
+-- from awaiting_completion -> awaiting_payment (never downgrades paid), and
+-- no-ops when an outside settlement already won.
+--
+-- Signature change void -> boolean is additive for callers that ignore the
+-- result; TypeScript now consumes the boolean for side-effect gating.
+-- ---------------------------------------------------------------------------
+drop function if exists public.complete_service_visit(uuid);
+
+create function public.complete_service_visit(p_service_visit_id uuid)
+returns boolean
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_updated_count integer;
+  v_prepaid_package_id uuid;
+  v_visit_number smallint;
+  v_payment_status text;
+  v_tax_source text;
+  v_pricing_payment_status text;
+begin
+  -- Same transaction lock as record_outside_visit_payment_with_audit /
+  -- claim_visit_payment_attempt. Released automatically at commit/rollback.
+  perform pg_advisory_xact_lock(
+    hashtextextended('visit_payment_claim:' || p_service_visit_id::text, 0)
+  );
+
+  select p.status, p.tax_source
+    into v_payment_status, v_tax_source
+  from public.service_visit_payments p
+  where p.service_visit_id = p_service_visit_id
+  for update;
+
+  select pr.payment_status
+    into v_pricing_payment_status
+  from public.service_visit_pricing pr
+  where pr.service_visit_id = p_service_visit_id
+  for update;
+
+  -- Already externally settled: idempotent no-op — do not re-complete,
+  -- do not touch pricing, do not consume package credit.
+  if (v_payment_status = 'paid' and v_tax_source = 'manual')
+     or (v_pricing_payment_status = 'paid' and v_tax_source = 'manual') then
+    return false;
+  end if;
+
+  update public.service_visits
+  set status = 'completed',
+      completed_at = now()
+  where id = p_service_visit_id
+    and status in ('scheduled', 'work_finished');
+
+  get diagnostics v_updated_count = row_count;
+  if v_updated_count = 0 then
+    return false;
+  end if;
+
+  -- Only advance unpaid completion-gated pricing. Never downgrade settled,
+  -- refunded, processing, or no_payment_due states.
+  update public.service_visit_pricing
+  set payment_status = 'awaiting_payment'
+  where service_visit_id = p_service_visit_id
+    and payment_status = 'awaiting_completion';
+
+  select prepaid_package_id, visit_number
+    into v_prepaid_package_id, v_visit_number
+  from public.service_visits
+  where id = p_service_visit_id;
+
+  if v_prepaid_package_id is not null then
+    insert into public.package_visit_usages (prepaid_package_id, service_visit_id, visit_number)
+    values (v_prepaid_package_id, p_service_visit_id, v_visit_number)
+    on conflict (service_visit_id) do nothing;
+
+    if found then
+      update public.prepaid_packages
+      set remaining_visit_count = remaining_visit_count - 1
+      where id = v_prepaid_package_id
+        and remaining_visit_count > 0;
+    end if;
+  end if;
+
+  return true;
+end;
+$$;
+
+comment on function public.complete_service_visit(uuid) is
+  'CP-24-hardened idempotent completion under visit_payment_claim. Returns true only when THIS call transitioned scheduled/work_finished -> completed. No-ops (false) when already completed/cancelled/requested or when an outside (manual-tax) settlement already paid the visit. Advances pricing only awaiting_completion -> awaiting_payment. At most one package_visit_usages row / remaining_visit_count decrement per visit.';
+
+do $$
+begin
+  execute 'revoke all on function public.complete_service_visit(uuid) from public';
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on function public.complete_service_visit(uuid) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on function public.complete_service_visit(uuid) from authenticated';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    execute 'grant execute on function public.complete_service_visit(uuid) to service_role';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Prevent new suppressible notifications from being inserted after an outside
+-- settlement has already paid the visit. Consent/legal types are not blocked.
+-- ---------------------------------------------------------------------------
+create or replace function public.suppress_visit_notification_after_outside_settlement()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  if NEW.service_visit_id is null then
+    return NEW;
+  end if;
+
+  if NEW.notification_type not in (
+    'reminder_24h',
+    'appointment_confirmed',
+    'rescheduled',
+    'completed',
+    'final_total_ready',
+    'review_request',
+    'payment_succeeded',
+    'payment_failed',
+    'payment_action_required',
+    'pricing_approval_required'
+  ) then
+    return NEW;
+  end if;
+
+  if exists (
+    select 1
+    from public.service_visit_payments p
+    where p.service_visit_id = NEW.service_visit_id
+      and p.status = 'paid'
+      and p.tax_source = 'manual'
+  ) then
+    return null;
+  end if;
+
+  return NEW;
+end;
+$$;
+
+comment on function public.suppress_visit_notification_after_outside_settlement() is
+  'CP-24: BEFORE INSERT guard — skips suppressible visit notifications when an outside (manual-tax) settlement already paid the visit. Consent/legal notification types are never suppressed here.';
+
+drop trigger if exists service_visit_notifications_suppress_after_outside_settlement
+  on public.service_visit_notifications;
+
+create trigger service_visit_notifications_suppress_after_outside_settlement
+before insert on public.service_visit_notifications
+for each row
+execute function public.suppress_visit_notification_after_outside_settlement();

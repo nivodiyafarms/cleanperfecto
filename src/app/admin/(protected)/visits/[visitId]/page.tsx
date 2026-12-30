@@ -235,6 +235,8 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   const canManageDiscounts = hasCapability(admin.role, "financial_correction");
   const canRecordOutsidePaymentCapability = hasCapability(admin.role, "record_outside_payment") && isOwnerEquivalent(admin.role);
   const fullVisitForOutside = canRecordOutsidePaymentCapability ? await schedulingRepo.findServiceVisitById(visitId) : null;
+  const hasUnresolvedReferralRedemption =
+    fullVisitForOutside != null ? await schedulingRepo.hasUnresolvedReferralRedemptionForVisit(visitId) : false;
   const outsideEligibility =
     fullVisitForOutside != null
       ? evaluateOutsidePaymentEligibility({
@@ -250,6 +252,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
                 status: bookingOrder.status,
               }
             : null,
+          hasUnresolvedReferralRedemption,
         })
       : null;
   const showOutsidePaymentForm = Boolean(outsideEligibility?.eligible && outsideEligibility.serviceAmount != null);

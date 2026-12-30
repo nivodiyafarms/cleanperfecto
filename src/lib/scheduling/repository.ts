@@ -91,8 +91,13 @@ export interface SchedulingRepository {
     turnaroundBufferMinutes: number;
     cleanerIds: string[];
   }): Promise<void>;
-  /** Atomic completion + package-credit consumption via the complete_service_visit() Postgres function. Accepts a visit currently 'scheduled' or 'work_finished'. */
-  completeServiceVisitRpc(serviceVisitId: string): Promise<void>;
+  /**
+   * Atomic completion + package-credit consumption via complete_service_visit().
+   * Returns true only when THIS call transitioned scheduled/work_finished ->
+   * completed. Returns false for idempotent no-ops and when an outside
+   * settlement already paid the visit (CP-24 visit_payment_claim guard).
+   */
+  completeServiceVisitRpc(serviceVisitId: string): Promise<boolean>;
   /** Idempotent scheduled -> work_finished transition via the mark_service_visit_work_finished() Postgres function. */
   markServiceVisitWorkFinishedRpc(serviceVisitId: string): Promise<void>;
   cancelServiceVisit(serviceVisitId: string): Promise<boolean>;
@@ -428,6 +433,12 @@ export interface SchedulingRepository {
   findServiceVisitPaymentByVisitId(serviceVisitId: string): Promise<ServiceVisitPaymentRow | null>;
   findServiceVisitPaymentById(id: string): Promise<ServiceVisitPaymentRow | null>;
   findServiceVisitPaymentByStripePaymentIntentId(stripePaymentIntentId: string): Promise<ServiceVisitPaymentRow | null>;
+  /**
+   * CP-24: true when a reserved or consumed referral_redemptions row exists
+   * for this visit — form/server eligibility must match the outside-payment
+   * RPC, which refuses silently mutating those credits.
+   */
+  hasUnresolvedReferralRedemptionForVisit(serviceVisitId: string): Promise<boolean>;
   /** Insert-or-fetch-existing via the unique service_visit_id — same idempotent-insert convention as insertSentRequest/insertServiceVisitNotification. `inserted` tells the caller whether this call created the row. */
   insertServiceVisitPaymentAttempt(row: NewServiceVisitPaymentRow): Promise<{ inserted: boolean; record: ServiceVisitPaymentRow }>;
   /** Pre-freeze only — rejected by the DB trigger (and refused here first) once tipConfirmedAt is already set. Freely re-callable as the customer changes their tip selection. */

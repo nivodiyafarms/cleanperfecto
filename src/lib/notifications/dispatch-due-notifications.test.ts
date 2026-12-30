@@ -383,6 +383,46 @@ describe("dispatchDueNotifications", () => {
     expect([...state.notifications.values()][0].failureReason).toBe("suppressed_after_outside_payment");
   });
 
+  it("suppresses appointment_confirmed after outside settlement (final recheck after auth-link prep)", async () => {
+    const { repo, state } = createFakeSchedulingRepository();
+    const visit = await seedVisit(repo);
+    // Pre-seed a pending row that bypasses enqueue's settlement check
+    // (simulates a claim held before outside settlement cancelled peers).
+    state.notifications.set("pre-settlement-confirmed", {
+      id: "notif-confirmed",
+      serviceVisitId: visit.id,
+      customerId: "customer-1",
+      notificationType: "appointment_confirmed",
+      channel: "email",
+      scheduledSendAt: new Date("2026-08-24T00:00:00Z"),
+      idempotencyKey: "pre-settlement-confirmed",
+      state: "pending",
+      sentAt: null,
+      claimedAt: null,
+      providerMessageId: null,
+      failureReason: null,
+      retryCount: 0,
+    });
+    await schedulingSeedOutsidePayment(state, visit.id);
+
+    const { repo: preferencesRepo } = createFakeCustomerNotificationPreferencesRepository();
+    const { sender: email, state: emailState } = createFakeEmailSender();
+    const { sender: sms } = createFakeSmsSender();
+
+    const result = await dispatchDueNotifications(
+      repo,
+      preferencesRepo,
+      { email, sms },
+      contactLookup,
+      new Date("2026-08-24T01:00:00Z")
+    );
+
+    expect(result.claimed).toBe(1);
+    expect(result.failedTerminal).toBe(1);
+    expect(result.sent).toBe(0);
+    expect(emailState.sentEmails).toHaveLength(0);
+  });
+
   it("an sms-channel row is never sent without sms_opt_in — marked failed immediately, no real send attempted", async () => {
     const { repo, state } = createFakeSchedulingRepository();
     const visit = await seedVisit(repo);

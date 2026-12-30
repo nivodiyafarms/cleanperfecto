@@ -35,6 +35,12 @@ export interface OutsidePaymentEligibilityInput {
     status?: string | null;
   } | null;
   stripeIntentStatus?: SettlementSnapshot["stripeIntentStatus"];
+  /**
+   * CP-24: true when a reserved or consumed referral_redemptions row exists
+   * for this visit. Matches the DB RPC refusal on unresolved redemptions even
+   * when payment.referralCreditAmount is 0 / payment row is missing.
+   */
+  hasUnresolvedReferralRedemption?: boolean;
 }
 
 export interface OutsidePaymentEligibility {
@@ -137,6 +143,9 @@ export function evaluateOutsidePaymentEligibility(input: OutsidePaymentEligibili
   }
 
   if (payment && (payment.referralCreditAmount ?? 0) !== 0) {
+    return ineligible("referral_credit");
+  }
+  if (input.hasUnresolvedReferralRedemption) {
     return ineligible("referral_credit");
   }
 

@@ -6,6 +6,7 @@ import type { NotificationRecipientContact } from "./customer-contact-lookup";
 import type { CustomerNotificationPreferencesRepository } from "./customer-notification-preferences-repository";
 import type { NotificationEmailSender } from "./email-sender";
 import type { NotificationSmsSender } from "./sms-sender";
+import { OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES } from "./enqueue-notification";
 
 export type ContactLookup = (customerId: string) => Promise<NotificationRecipientContact | null>;
 
@@ -112,54 +113,6 @@ export async function dispatchDueNotifications(
         notification.serviceVisitId ? repo.findServiceVisitById(notification.serviceVisitId) : Promise.resolve(null),
       ]);
 
-      // CP-24 — recheck settlement / review suppression before sending,
-      // including rows this worker already claimed. The outside-payment RPC
-      // cancels pending/sending reminder_24h, completion, review, final-total,
-      // payment_*, and pricing_approval_required rows, but a worker may hold a
-      // pre-cancel claim in memory; never send after an outside settlement.
-      //
-      // Unavoidable race: if an external email/SMS provider already accepted
-      // the message before this recheck (or before the RPC cancelled the row),
-      // we cannot retract that provider-side acceptance — only local ledger
-      // state and subsequent dispatches are suppressed.
-      if (notification.serviceVisitId && visit) {
-        const freshNotification = await repo.findServiceVisitNotificationById(notification.id);
-        if (!freshNotification || freshNotification.state === "cancelled") {
-          // RPC (or another path) cancelled after our claim — do not send.
-          result.failedTerminal += 1;
-          continue;
-        }
-
-        const suppressible = new Set([
-          "reminder_24h",
-          "completed",
-          "final_total_ready",
-          "review_request",
-          "payment_succeeded",
-          "payment_failed",
-          "payment_action_required",
-          "pricing_approval_required",
-        ]);
-        if (suppressible.has(notification.notificationType)) {
-          const [payment, pricing] = await Promise.all([
-            repo.findServiceVisitPaymentByVisitId(notification.serviceVisitId),
-            repo.findServiceVisitPricingByVisitId(notification.serviceVisitId),
-          ]);
-          const outsideSettled = payment?.status === "paid" && payment.taxSource === "manual";
-          const pricingPaid = pricing?.paymentStatus === "paid" && payment?.taxSource === "manual";
-          if (outsideSettled || pricingPaid) {
-            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "suppressed_after_outside_payment");
-            result.failedTerminal += 1;
-            continue;
-          }
-          if (notification.notificationType === "review_request" && visit.reviewRequestSuppressed) {
-            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "review_request_suppressed");
-            result.failedTerminal += 1;
-            continue;
-          }
-        }
-      }
-
       // final_total_ready gets a one-click authenticated link when possible
       // — see customer-auth-link.ts. A generation failure (transient
       // Supabase API issue, misconfigured NEXT_PUBLIC_SITE_URL, etc.) is
@@ -174,6 +127,42 @@ export async function dispatchDueNotifications(
           authenticatedLink = outcome.actionLink;
         } else {
           console.warn(`[notifications] customer auth link generation failed for notification ${notification.id}: ${outcome.reason}`);
+        }
+      }
+
+      // CP-24 — FINAL settlement / cancellation recheck immediately before the
+      // provider call (after login-link preparation). The outside-payment RPC
+      // cancels pending/sending suppressible rows and the INSERT trigger
+      // blocks new ones, but a worker may hold a pre-cancel claim in memory.
+      //
+      // Unavoidable race: if an external email/SMS provider already accepted
+      // the message before this recheck (or before the RPC cancelled the row),
+      // we cannot retract that provider-side acceptance — only local ledger
+      // state and subsequent dispatches are suppressed.
+      if (notification.serviceVisitId) {
+        const freshNotification = await repo.findServiceVisitNotificationById(notification.id);
+        if (!freshNotification || freshNotification.state === "cancelled") {
+          result.failedTerminal += 1;
+          continue;
+        }
+
+        if (OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES.has(notification.notificationType)) {
+          const [payment, pricing] = await Promise.all([
+            repo.findServiceVisitPaymentByVisitId(notification.serviceVisitId),
+            repo.findServiceVisitPricingByVisitId(notification.serviceVisitId),
+          ]);
+          const outsideSettled = payment?.status === "paid" && payment.taxSource === "manual";
+          const pricingPaid = pricing?.paymentStatus === "paid" && payment?.taxSource === "manual";
+          if (outsideSettled || pricingPaid) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "suppressed_after_outside_payment");
+            result.failedTerminal += 1;
+            continue;
+          }
+          if (notification.notificationType === "review_request" && visit?.reviewRequestSuppressed) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "review_request_suppressed");
+            result.failedTerminal += 1;
+            continue;
+          }
         }
       }
 

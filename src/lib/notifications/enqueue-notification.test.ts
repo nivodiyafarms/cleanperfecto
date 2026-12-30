@@ -3,6 +3,100 @@ import { createFakeSchedulingRepository } from "@/lib/scheduling/test-support/fa
 import { enqueueNotification } from "./enqueue-notification";
 
 describe("enqueueNotification", () => {
+  it("refuses suppressible types after an outside settlement (CP-24)", async () => {
+    const { repo, state } = createFakeSchedulingRepository();
+    const visit = await repo.insertServiceVisit({
+      customerId: "customer-1",
+      quoteRequestId: null,
+      bookingOrderId: "booking-1",
+      prepaidPackageId: null,
+      recurringScheduleId: null,
+      visitNumber: null,
+      cleaningType: "standard",
+      frequency: "one_time",
+      requestedStartAt: null,
+      timezone: "America/Chicago",
+      serviceAddressLine1: null,
+      serviceAddressLine2: null,
+      serviceCity: null,
+      serviceState: null,
+      serviceAddressIdentity: null,
+    });
+    state.paymentsByVisitId.set(visit.id, {
+      id: "pay-outside",
+      serviceVisitId: visit.id,
+      serviceVisitPricingId: "price-1",
+      approvedAmount: 100,
+      tipBasisAmount: 100,
+      tipSelectionType: "custom",
+      tipPercentage: null,
+      tipAmount: 0,
+      taxAmount: 0,
+      totalAmount: 100,
+      tipSelectedAt: new Date(),
+      tipConfirmedAt: new Date(),
+      taxLocationSnapshot: null,
+      currency: "usd",
+      paymentMethodType: "zelle",
+      stripeCustomerId: null,
+      stripePaymentMethodId: null,
+      cardBrand: null,
+      cardLast4: null,
+      stripePaymentIntentId: null,
+      stripeTaxCalculationId: null,
+      taxCalculationExpiresAt: null,
+      taxTransactionStatus: "not_applicable",
+      stripeTaxTransactionId: null,
+      taxTransactionFailureCode: null,
+      taxTransactionFailureMessage: null,
+      taxTransactionLastAttemptAt: null,
+      externalPaymentReference: null,
+      status: "paid",
+      idempotencyKey: "outside-payment:v1",
+      failureCode: null,
+      failureMessage: null,
+      refundedAmount: 0,
+      refundedAt: null,
+      paidAt: new Date(),
+      paymentReceivedOn: "2026-10-15",
+      taxSource: "manual",
+      taxManualReason: null,
+      recordedByAdminUserId: "admin-1",
+      outsidePaymentPrivateNote: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const completed = await enqueueNotification(repo, {
+      serviceVisitId: visit.id,
+      customerId: "customer-1",
+      notificationType: "completed",
+      channel: "email",
+      scheduledSendAt: new Date(),
+      versionKey: "v1",
+    });
+    const confirmed = await enqueueNotification(repo, {
+      serviceVisitId: visit.id,
+      customerId: "customer-1",
+      notificationType: "appointment_confirmed",
+      channel: "email",
+      scheduledSendAt: new Date(),
+      versionKey: "v1",
+    });
+    const consent = await enqueueNotification(repo, {
+      serviceVisitId: visit.id,
+      customerId: "customer-1",
+      notificationType: "consent_required",
+      channel: "email",
+      scheduledSendAt: new Date(),
+      versionKey: "v1",
+    });
+
+    expect(completed.inserted).toBe(false);
+    expect(confirmed.inserted).toBe(false);
+    expect(consent.inserted).toBe(true);
+  });
+
   it("inserts a pending row with a deterministic idempotency key", async () => {
     const { repo, state } = createFakeSchedulingRepository();
     const scheduledSendAt = new Date("2026-09-01T10:00:00Z");

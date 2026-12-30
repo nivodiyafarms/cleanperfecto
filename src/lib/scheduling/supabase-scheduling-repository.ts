@@ -592,8 +592,9 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
     },
 
     async completeServiceVisitRpc(serviceVisitId) {
-      const { error } = await supabase.rpc("complete_service_visit", { p_service_visit_id: serviceVisitId });
+      const { data, error } = await supabase.rpc("complete_service_visit", { p_service_visit_id: serviceVisitId });
       if (error) throw new Error(`[scheduling] complete_service_visit failed: ${error.message}`);
+      return Boolean(data);
     },
 
     async markServiceVisitWorkFinishedRpc(serviceVisitId) {
@@ -1437,6 +1438,17 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
       const { data, error } = await supabase.from("service_visit_payments").select().eq("service_visit_id", serviceVisitId).maybeSingle();
       if (error) throw new Error(`[scheduling] service_visit_payments lookup failed: ${error.message}`);
       return data ? toServiceVisitPaymentRow(data) : null;
+    },
+
+    async hasUnresolvedReferralRedemptionForVisit(serviceVisitId) {
+      const { data, error } = await supabase
+        .from("referral_redemptions")
+        .select("id")
+        .eq("service_visit_id", serviceVisitId)
+        .in("status", ["reserved", "consumed"])
+        .limit(1);
+      if (error) throw new Error(`[scheduling] referral_redemptions lookup failed: ${error.message}`);
+      return (data ?? []).length > 0;
     },
 
     async findServiceVisitPaymentById(id) {

@@ -204,6 +204,35 @@ describe("evaluateOutsidePaymentEligibility", () => {
         visit: visit(),
         pricing: pricing(),
         payment: null,
+        booking,
+        hasUnresolvedReferralRedemption: true,
+      }).reason
+    ).toBe("referral_credit");
+
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit(),
+        pricing: pricing(),
+        payment: {
+          status: "created",
+          stripePaymentIntentId: null,
+          tipConfirmedAt: null,
+          taxSource: null,
+          paymentMethodType: null,
+          referralCreditAmount: 0,
+        } as ServiceVisitPaymentRow,
+        booking,
+        hasUnresolvedReferralRedemption: true,
+      }).reason
+    ).toBe("referral_credit");
+
+    expect(
+      evaluateOutsidePaymentEligibility({
+        isOwner: true,
+        visit: visit(),
+        pricing: pricing(),
+        payment: null,
         booking: { ...booking, status: "cancelled" },
       }).reason
     ).toBe("booking_cancelled");

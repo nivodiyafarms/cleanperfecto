@@ -422,5 +422,84 @@ describe("completeServiceVisit", () => {
       await completeServiceVisit(repo, visitId); // idempotent no-op retry
       expect((await repo.findServiceVisitPricingByVisitId(visitId))?.paymentStatus).toBe("paid");
     });
+
+    it("CP-24: outside settlement already paid — completeServiceVisit is a no-op (no pricing downgrade, no notifications)", async () => {
+      const { repo, state, visitId } = await seedScheduledPackageVisit("pkg-1");
+      await repo.upsertServiceVisitPricing({
+        serviceVisitId: visitId,
+        pricingVersion: "v1",
+        pricingSnapshot: {},
+        baseAmount: 40,
+        addOnIds: [],
+        addOnAmount: 40,
+        totalAmount: 40,
+        amountDueFromCustomer: 40,
+        priceStatus: "estimated",
+        requiresCustomerApproval: false,
+        previouslyApprovedAmount: null,
+      });
+      await repo.confirmServiceVisitPricing(visitId, "admin:1");
+      expect((await repo.findServiceVisitPricingByVisitId(visitId))?.paymentStatus).toBe("awaiting_completion");
+
+      // Owner records outside payment first (completes visit + pricing paid).
+      const pricing = await repo.findServiceVisitPricingByVisitId(visitId);
+      state.serviceVisitsById.set(visitId, {
+        ...state.serviceVisitsById.get(visitId)!,
+        status: "completed",
+        completedAt: new Date(),
+        reviewRequestSuppressed: true,
+      });
+      state.servicePricingByVisitId.set(visitId, { ...pricing!, paymentStatus: "paid" });
+      state.paymentsByVisitId.set(visitId, {
+        id: "pay-outside",
+        serviceVisitId: visitId,
+        serviceVisitPricingId: pricing!.id,
+        approvedAmount: 40,
+        tipBasisAmount: 40,
+        tipSelectionType: "custom",
+        tipPercentage: null,
+        tipAmount: 0,
+        taxAmount: 0,
+        totalAmount: 40,
+        tipSelectedAt: new Date(),
+        tipConfirmedAt: new Date(),
+        taxLocationSnapshot: null,
+        currency: "usd",
+        paymentMethodType: "zelle",
+        stripeCustomerId: null,
+        stripePaymentMethodId: null,
+        cardBrand: null,
+        cardLast4: null,
+        stripePaymentIntentId: null,
+        stripeTaxCalculationId: null,
+        taxCalculationExpiresAt: null,
+        taxTransactionStatus: "not_applicable",
+        stripeTaxTransactionId: null,
+        taxTransactionFailureCode: null,
+        taxTransactionFailureMessage: null,
+        taxTransactionLastAttemptAt: null,
+        externalPaymentReference: null,
+        status: "paid",
+        idempotencyKey: "outside-payment:v1",
+        failureCode: null,
+        failureMessage: null,
+        refundedAmount: 0,
+        refundedAt: null,
+        paidAt: new Date(),
+        paymentReceivedOn: "2026-10-15",
+        taxSource: "manual",
+        taxManualReason: null,
+        recordedByAdminUserId: "admin-1",
+        outsidePaymentPrivateNote: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const changed = await completeServiceVisit(repo, visitId);
+      expect(changed).toBe(false);
+      expect((await repo.findServiceVisitPricingByVisitId(visitId))?.paymentStatus).toBe("paid");
+      expect([...state.notifications.values()].filter((n) => n.notificationType === "completed")).toHaveLength(0);
+      expect([...state.notifications.values()].filter((n) => n.notificationType === "review_request")).toHaveLength(0);
+    });
   });
 });

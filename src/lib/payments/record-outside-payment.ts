@@ -99,9 +99,10 @@ export async function recordOutsidePayment(
     throw new InvalidVisitStateError(`service_visit ${input.serviceVisitId} not found`);
   }
 
-  const [pricing, payment] = await Promise.all([
+  const [pricing, payment, hasUnresolvedReferralRedemption] = await Promise.all([
     repo.findServiceVisitPricingByVisitId(input.serviceVisitId),
     repo.findServiceVisitPaymentByVisitId(input.serviceVisitId),
+    repo.hasUnresolvedReferralRedemptionForVisit(input.serviceVisitId),
   ]);
 
   // Idempotent double-tap: an identical outside settlement already on the
@@ -127,6 +128,7 @@ export async function recordOutsidePayment(
     pricing,
     payment,
     booking: input.booking,
+    hasUnresolvedReferralRedemption,
   });
   if (!eligibility.eligible || eligibility.serviceAmount == null) {
     throw new InvalidVisitStateError(describeOutsidePaymentIneligibility(eligibility.reason));
