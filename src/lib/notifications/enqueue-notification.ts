@@ -1,3 +1,4 @@
+import { isOutsideSettlement } from "@/lib/payments/settlement-guard";
 import type { SchedulingRepository } from "@/lib/scheduling/repository";
 import type { ServiceVisitNotificationChannel, ServiceVisitNotificationType } from "@/lib/scheduling/types";
 
@@ -24,6 +25,20 @@ export interface EnqueueNotificationInput {
   versionKey: string;
 }
 
+/** Visit notification types suppressed after an outside settlement (CP-24). Consent/legal types are never listed here. */
+export const OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES: ReadonlySet<ServiceVisitNotificationType> = new Set([
+  "reminder_24h",
+  "appointment_confirmed",
+  "rescheduled",
+  "completed",
+  "final_total_ready",
+  "review_request",
+  "payment_succeeded",
+  "payment_failed",
+  "payment_action_required",
+  "pricing_approval_required",
+]);
+
 /**
  * The one server-authoritative enqueue path every notification trigger
  * point goes through. idempotency_key =
@@ -34,8 +49,23 @@ export interface EnqueueNotificationInput {
  * unique DB constraint on service_visit_notifications.idempotency_key (see
  * its migration) makes a duplicate enqueue attempt a safe no-op, never a
  * duplicate row, regardless of which caller retries.
+ *
+ * CP-24: suppressible types are refused here when an outside settlement
+ * already paid the visit. The DB BEFORE INSERT trigger
+ * suppress_visit_notification_after_outside_settlement is the durable
+ * backstop if this check races.
  */
 export async function enqueueNotification(repo: SchedulingRepository, input: EnqueueNotificationInput): Promise<{ inserted: boolean }> {
+  if (
+    input.serviceVisitId &&
+    OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES.has(input.notificationType)
+  ) {
+    const payment = await repo.findServiceVisitPaymentByVisitId(input.serviceVisitId);
+    if (isOutsideSettlement(payment)) {
+      return { inserted: false };
+    }
+  }
+
   const idempotencyKey = `${input.customerId}:${input.serviceVisitId ?? "none"}:${input.notificationType}:${input.channel}:${input.versionKey}`;
   return repo.insertServiceVisitNotification({
     serviceVisitId: input.serviceVisitId,

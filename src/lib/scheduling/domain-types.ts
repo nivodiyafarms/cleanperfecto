@@ -663,6 +663,19 @@ export interface ServiceVisitPaymentRow {
   refundedAt: Date | null;
   paidAt: Date | null;
 
+  /**
+   * CP-24 outside payment — calendar date the owner received the money
+   * (America/Chicago). Distinct from paidAt (system recording timestamp).
+   * Null for Stripe-card and the pre-existing Cash/Zelle path.
+   */
+  paymentReceivedOn?: string | null;
+  /** CP-24: 'manual' for outside settlements; 'stripe_tax' when set by Stripe Tax paths; null on legacy rows. */
+  taxSource?: "stripe_tax" | "manual" | null;
+  taxManualReason?: string | null;
+  recordedByAdminUserId?: string | null;
+  /** Owner-only private note — never customer-facing. */
+  outsidePaymentPrivateNote?: string | null;
+
   createdAt: Date;
   updatedAt: Date;
 }

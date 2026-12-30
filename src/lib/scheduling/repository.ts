@@ -91,8 +91,13 @@ export interface SchedulingRepository {
     turnaroundBufferMinutes: number;
     cleanerIds: string[];
   }): Promise<void>;
-  /** Atomic completion + package-credit consumption via the complete_service_visit() Postgres function. Accepts a visit currently 'scheduled' or 'work_finished'. */
-  completeServiceVisitRpc(serviceVisitId: string): Promise<void>;
+  /**
+   * Atomic completion + package-credit consumption via complete_service_visit().
+   * Returns true only when THIS call transitioned scheduled/work_finished ->
+   * completed. Returns false for idempotent no-ops and when an outside
+   * settlement already paid the visit (CP-24 visit_payment_claim guard).
+   */
+  completeServiceVisitRpc(serviceVisitId: string): Promise<boolean>;
   /** Idempotent scheduled -> work_finished transition via the mark_service_visit_work_finished() Postgres function. */
   markServiceVisitWorkFinishedRpc(serviceVisitId: string): Promise<void>;
   cancelServiceVisit(serviceVisitId: string): Promise<boolean>;
@@ -206,7 +211,10 @@ export interface SchedulingRepository {
     cooldownSeconds: number;
     rateLimitWindowSeconds: number;
     rateLimitMax: number;
-  }): Promise<{ ok: true; row: ServiceVisitNotificationRow } | { ok: false; reason: "duplicate_request" | "rate_limited" }>;
+  }): Promise<
+    | { ok: true; row: ServiceVisitNotificationRow }
+    | { ok: false; reason: "duplicate_request" | "rate_limited" | "not_payable" }
+  >;
   /**
    * Atomic single-row self-claim for an immediate (non-cron) send: a plain
    * `UPDATE ... WHERE id = $1 AND state = 'pending' RETURNING *`. Needs no
@@ -428,6 +436,12 @@ export interface SchedulingRepository {
   findServiceVisitPaymentByVisitId(serviceVisitId: string): Promise<ServiceVisitPaymentRow | null>;
   findServiceVisitPaymentById(id: string): Promise<ServiceVisitPaymentRow | null>;
   findServiceVisitPaymentByStripePaymentIntentId(stripePaymentIntentId: string): Promise<ServiceVisitPaymentRow | null>;
+  /**
+   * CP-24: true when a reserved or consumed referral_redemptions row exists
+   * for this visit — form/server eligibility must match the outside-payment
+   * RPC, which refuses silently mutating those credits.
+   */
+  hasUnresolvedReferralRedemptionForVisit(serviceVisitId: string): Promise<boolean>;
   /** Insert-or-fetch-existing via the unique service_visit_id — same idempotent-insert convention as insertSentRequest/insertServiceVisitNotification. `inserted` tells the caller whether this call created the row. */
   insertServiceVisitPaymentAttempt(row: NewServiceVisitPaymentRow): Promise<{ inserted: boolean; record: ServiceVisitPaymentRow }>;
   /** Pre-freeze only — rejected by the DB trigger (and refused here first) once tipConfirmedAt is already set. Freely re-callable as the customer changes their tip selection. */
@@ -520,6 +534,29 @@ export interface SchedulingRepository {
     audit: { actorAdminUserId: string; actorRole: string },
     cas?: { expectedRevisionNumber?: number | null; expectedTotalAmount?: number | null; expectedTipAmount?: number | null }
   ): Promise<{ ok: true; record: ServiceVisitPaymentRow } | { ok: false; reason: "revision_in_progress" | "stale_pricing_version" }>;
+
+  /**
+   * CP-24 — owner-only outside payment. Single Postgres RPC
+   * (record_outside_visit_payment_with_audit): verifies owner, locks,
+   * optionally creates confirmed pricing from the frozen booking, completes
+   * the visit, suppresses notifications, records the paid payment with
+   * manual tax, and writes financial_audit_log — all or nothing.
+   */
+  recordOutsideVisitPaymentWithAudit(input: {
+    serviceVisitId: string;
+    actorAdminUserId: string;
+    paymentMethodType: "zelle" | "cash";
+    serviceAmount: number;
+    taxAmount: number;
+    tipAmount: number;
+    totalReceived: number;
+    paymentReceivedOn: string;
+    externalPaymentReference: string | null;
+    privateNote: string | null;
+    taxManualReason: string | null;
+    confirmCompleted: boolean;
+    idempotencyKey: string;
+  }): Promise<{ record: ServiceVisitPaymentRow; alreadyRecorded: boolean }>;
   /** Tax-sync-only update — never touches status/paidAt/any frozen financial fact. Used by both the stripe_card reconciliation path and the external retry-tax-sync path. */
   updateServiceVisitPaymentTaxSync(id: string, patch: ServiceVisitPaymentTaxSyncPatch): Promise<ServiceVisitPaymentRow | null>;
   /** Refund reconciliation from charge.refunded — never touches tip/tax/total, only refund + status fields. `allowedFromStatuses` is the same CAS guard as updateServiceVisitPaymentStatus, see payment-status-transitions.ts. */

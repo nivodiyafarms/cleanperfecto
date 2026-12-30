@@ -6,6 +6,7 @@ import { completeServiceVisit } from "@/lib/scheduling/complete-service-visit";
 import { selectVisitTip } from "./select-visit-tip";
 import { createVisitPaymentIntent, type CreateVisitPaymentIntentOutcome } from "./create-visit-payment-intent";
 import type { VisitPaymentGateway } from "./visit-payment-gateway";
+import { assertOnlineCollectionNotBlockedByOutsideSettlement } from "./settlement-guard";
 
 export interface ConfirmFinalTotalAndPayInput {
   serviceVisitId: string;
@@ -73,12 +74,34 @@ export async function confirmFinalTotalAndPay(
     throw new InvalidVisitStateError(`service_visit ${input.serviceVisitId} pricing is not confirmed`);
   }
 
+  // Shared settlement guard (CP-24): refuse before completion side effects
+  // so an old payment link cannot complete / enqueue after an outside
+  // settlement. DB claim/RPC locks revalidate again at write time.
+  const paymentBeforeCompletion = await repo.findServiceVisitPaymentByVisitId(input.serviceVisitId);
+  assertOnlineCollectionNotBlockedByOutsideSettlement({ pricing, payment: paymentBeforeCompletion });
+
   if (visit.status === "work_finished") {
-    // Pricing is frozen (just above) and the physical cleaning already
-    // happened — cross scheduled/work_finished -> completed right here, as
-    // part of this same customer confirmation, then fall through to the
-    // tip/payment steps below in the same call.
-    await completeServiceVisit(repo, input.serviceVisitId, `customer:${input.customerId}`);
+    // Revalidate immediately before completion — an outside settlement may
+    // have won the race since the load above.
+    const [freshVisit, freshPricing, freshPayment] = await Promise.all([
+      repo.findServiceVisitById(input.serviceVisitId),
+      repo.findServiceVisitPricingByVisitId(input.serviceVisitId),
+      repo.findServiceVisitPaymentByVisitId(input.serviceVisitId),
+    ]);
+    assertOnlineCollectionNotBlockedByOutsideSettlement({ pricing: freshPricing, payment: freshPayment });
+
+    if (freshVisit?.status === "completed") {
+      // Another path (outside payment or admin) already completed the visit —
+      // do not re-enter completeServiceVisit side effects; fall through to tip/pay
+      // which the settlement guard / claim will refuse if already paid outside.
+    } else if (freshVisit?.status === "work_finished" || freshVisit?.status === "scheduled") {
+      // Pricing is frozen and the physical cleaning already happened — cross
+      // scheduled/work_finished -> completed right here, then fall through to
+      // tip/payment in the same call.
+      await completeServiceVisit(repo, input.serviceVisitId, `customer:${input.customerId}`);
+    } else {
+      return { outcome: "approved_awaiting_completion" };
+    }
   } else if (visit.status !== "completed") {
     // The cleaning itself hasn't happened yet (pricing was confirmed ahead
     // of a recurring Pay Per Cleaning visit, via confirmVisitPricingAction)

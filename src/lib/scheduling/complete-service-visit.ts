@@ -1,5 +1,6 @@
 import { enqueueNotification } from "@/lib/notifications/enqueue-notification";
 import { enqueueReviewRequest } from "@/lib/review/enqueue-review-request";
+import { isOutsideSettlement } from "@/lib/payments/settlement-guard";
 import { replenishRecurringVisitPlans } from "./replenish-recurring-visit-plans";
 import { cancelPendingReminder } from "./schedule-visit-reminder";
 import { onVisitMayQualify } from "@/lib/referrals/production-hooks";
@@ -25,16 +26,19 @@ export interface CompleteServiceVisitOptions {
 
 /**
  * Completes a visit via the atomic complete_service_visit() Postgres
- * function (see supabase-scheduling-repository.ts / the migration) — the
- * ONLY place package credit is ever consumed, and only exactly once even
+ * function (see supabase-scheduling-repository.ts / the CP-24 migration) —
+ * the ONLY place package credit is ever consumed, and only exactly once even
  * under a retried/duplicate call. Accepts a visit currently 'scheduled'
  * (legacy direct-completion path, e.g. the prepaid package "Mark completed"
  * button) or 'work_finished' (the Finalize & Send path — see
- * finalize-and-send.ts). Logs a 'completed' event only on the call that
- * actually performed the transition (never on an idempotent no-op retry),
- * matching this codebase's existing "only fire side effects on the run
- * that performed the real transition" convention (see
- * updateBookingOrderStatus's `changed` boolean in the booking module).
+ * finalize-and-send.ts).
+ *
+ * Side effects (events, notifications, review requests, horizon replenish)
+ * run ONLY when the RPC reports that THIS call transitioned the visit
+ * (boolean true). Application before/after status comparisons are not used
+ * — they falsely report a change when an outside settlement completed the
+ * visit between the reads. Pricing awaiting_completion -> awaiting_payment
+ * is performed inside the same DB transaction under visit_payment_claim.
  */
 export async function completeServiceVisit(
   repo: SchedulingRepository,
@@ -43,79 +47,66 @@ export async function completeServiceVisit(
   options: CompleteServiceVisitOptions = {}
 ): Promise<boolean> {
   const before = await repo.findServiceVisitById(serviceVisitId);
-  await repo.completeServiceVisitRpc(serviceVisitId);
-  const after = await repo.findServiceVisitById(serviceVisitId);
-
-  const changed = (before?.status === "scheduled" || before?.status === "work_finished") && after?.status === "completed";
-  if (changed) {
-    await repo.insertServiceVisitEvent({
-      serviceVisitId,
-      eventType: "completed",
-      actor: actor ?? null,
-      previousState: { status: before?.status ?? "scheduled" },
-      newState: { status: "completed" },
-      notes: null,
-    });
-    await cancelPendingReminder(repo, serviceVisitId);
-
-    // Payments V1: completion never charges anything itself — it only
-    // advances the pricing rollup from "an amount will be owed once this
-    // completes" to "owed and eligible for the customer's Review Charges ->
-    // Tip -> Confirm & Pay flow" (or an Admin-recorded external payment).
-    // A visit with nothing base-level due (package-covered, no extras)
-    // stays 'not_applicable' here — the payment/tip flow itself is gated on
-    // completion + confirmed pricing, not on this rollup value, so a
-    // tip-only prepaid visit still works via /my/payments regardless.
-    const pricing = await repo.findServiceVisitPricingByVisitId(serviceVisitId);
-    if (pricing?.paymentStatus === "awaiting_completion") {
-      await repo.updateServiceVisitPricingPaymentStatus(serviceVisitId, "awaiting_payment");
-    }
-
-    if (!options.skipCompletedNotification) {
-      await enqueueNotification(repo, {
-        serviceVisitId,
-        customerId: before.customerId,
-        notificationType: "completed",
-        channel: "email",
-        scheduledSendAt: new Date(),
-        versionKey: "v1",
-      });
-    }
-
-    // Review automation: only after this GENUINE completion (this whole
-    // block only runs on the transition that actually completed), never
-    // for a cancelled/no-access visit (those code paths never reach here
-    // at all). enqueueReviewRequest itself checks suppression, the 180-day
-    // cooldown, and GOOGLE_REVIEW_URL configuration — never touches
-    // package credit, pricing, or payment state.
-    if (after) {
-      await enqueueReviewRequest(repo, {
-        serviceVisitId,
-        customerId: before.customerId,
-        completedAtUtc: after.completedAt ?? new Date(),
-        timezone: after.timezone,
-        reviewRequestSuppressed: after.reviewRequestSuppressed,
-      });
-    }
-
-    // Maintain the customer's rolling six-cleaning horizon (owner-approved):
-    // a completed occurrence under an active recurring relationship no
-    // longer occupies a horizon slot, so top it back up. A no-op for a
-    // genuinely one-off visit or a schedule that isn't 'active'
-    // (paused/superseded/cancelled) — see replenish-recurring-visit-plans.ts.
-    //
-    // service_visits.recurring_schedule_id is null for the FIRST (direct)
-    // visit of a normal booking by design (service_visits_one_direct_visit_
-    // per_booking_order) even though its universal calendar slot #1 is
-    // linked to it — fall back to the linked recurring_visit_plans row's
-    // own recurringScheduleId so completing that very first visit still
-    // replenishes the horizon.
-    const recurringScheduleId = after?.recurringScheduleId ?? (await repo.findRecurringVisitPlanByServiceVisitId(serviceVisitId))?.recurringScheduleId ?? null;
-    if (recurringScheduleId) {
-      await replenishRecurringVisitPlans(repo, recurringScheduleId);
-    }
-    await onVisitMayQualify(serviceVisitId);
+  const changed = await repo.completeServiceVisitRpc(serviceVisitId);
+  if (!changed) {
+    return false;
   }
 
-  return changed;
+  const after = await repo.findServiceVisitById(serviceVisitId);
+
+  await repo.insertServiceVisitEvent({
+    serviceVisitId,
+    eventType: "completed",
+    actor: actor ?? null,
+    previousState: { status: before?.status ?? "scheduled" },
+    newState: { status: "completed" },
+    notes: null,
+  });
+  await cancelPendingReminder(repo, serviceVisitId);
+
+  // Pricing awaiting_completion -> awaiting_payment is now performed inside
+  // complete_service_visit under the settlement lock. A belt-and-suspenders
+  // conditional app update remains only for the awaiting_completion case and
+  // never writes when payment is already settled outside.
+  const [pricing, paymentAfter] = await Promise.all([
+    repo.findServiceVisitPricingByVisitId(serviceVisitId),
+    repo.findServiceVisitPaymentByVisitId(serviceVisitId),
+  ]);
+  const outsideSettled = isOutsideSettlement(paymentAfter);
+  if (!outsideSettled && pricing?.paymentStatus === "awaiting_completion") {
+    await repo.updateServiceVisitPricingPaymentStatus(serviceVisitId, "awaiting_payment");
+  }
+
+  // Notification insert is also guarded by the DB BEFORE INSERT trigger
+  // (suppress_visit_notification_after_outside_settlement) and by
+  // enqueueNotification's settlement check. Skip here when already settled.
+  if (!options.skipCompletedNotification && !outsideSettled && before) {
+    await enqueueNotification(repo, {
+      serviceVisitId,
+      customerId: before.customerId,
+      notificationType: "completed",
+      channel: "email",
+      scheduledSendAt: new Date(),
+      versionKey: "v1",
+    });
+  }
+
+  if (after && !outsideSettled && before) {
+    await enqueueReviewRequest(repo, {
+      serviceVisitId,
+      customerId: before.customerId,
+      completedAtUtc: after.completedAt ?? new Date(),
+      timezone: after.timezone,
+      reviewRequestSuppressed: after.reviewRequestSuppressed,
+    });
+  }
+
+  const recurringScheduleId =
+    after?.recurringScheduleId ?? (await repo.findRecurringVisitPlanByServiceVisitId(serviceVisitId))?.recurringScheduleId ?? null;
+  if (recurringScheduleId) {
+    await replenishRecurringVisitPlans(repo, recurringScheduleId);
+  }
+  await onVisitMayQualify(serviceVisitId);
+
+  return true;
 }

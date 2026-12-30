@@ -28,13 +28,18 @@ import { resendConsentRequestAction, retrySignedConsentDocumentAction, setReview
 import { collectServiceFeeAction, recordExternalPaymentAction, refundPaymentAction, retryTaxReversalAction, retryTaxSyncAction } from "@/lib/admin/actions/payment-actions";
 import { buildBookingAuthorizationEvidence } from "@/lib/admin/booking-authorization-evidence";
 import { formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admin/format";
-import { hasCapability } from "@/lib/admin/rbac/capabilities";
+import { hasCapability, isOwnerEquivalent } from "@/lib/admin/rbac/capabilities";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { computeVisitProgressStatus, formatVisitProgressStatusLabel } from "@/lib/admin/visit-progress-status";
 import { computeVisitTaxReversalStatus } from "@/lib/admin/visit-tax-reversal-status";
 import { ADD_ON_CATALOG, QUANTIFIED_ADD_ON_CATALOG, SOFA_CLEANING_STEPPER_LABEL } from "@/lib/pricing/add-ons";
 import type { QuantifiedAddOnId } from "@/lib/pricing/types";
 import RecordCashZellePaymentForm from "@/components/admin/RecordCashZellePaymentForm";
+import RecordOutsidePaymentForm from "@/components/admin/RecordOutsidePaymentForm";
+import {
+  describeOutsidePaymentIneligibility,
+  evaluateOutsidePaymentEligibility,
+} from "@/lib/payments/outside-payment-eligibility";
 import { previewServiceAmountAndTax } from "@/lib/payments/preview-service-amount-and-tax";
 import { createStripeVisitPaymentGateway } from "@/lib/payments/visit-payment-gateway";
 import { buildVisitPaymentQrCode } from "@/lib/payments/visit-qr-code";
@@ -172,7 +177,12 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
     isRecurring: bookingSummary?.isRecurring ?? false,
   });
 
-  const visitPayment = visit.status === "completed" ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId) : null;
+  // Payment row is needed for completed Cash/Zelle AND for CP-24 outside
+  // payment eligibility on scheduled/work_finished/completed one-time visits.
+  const visitPayment =
+    visit.status === "completed" || visit.status === "scheduled" || visit.status === "work_finished"
+      ? await schedulingRepo.findServiceVisitPaymentByVisitId(visitId)
+      : null;
 
   // Feature 1 — "Record Cash/Zelle Payment Received": eligible whenever
   // pricing is confirmed and there's either no payment row yet at all, or
@@ -223,6 +233,43 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   // boundary is assertCapability("financial_correction") inside
   // addCustomDiscountAction/removeCustomDiscountAction themselves.
   const canManageDiscounts = hasCapability(admin.role, "financial_correction");
+  const canRecordOutsidePaymentCapability = hasCapability(admin.role, "record_outside_payment") && isOwnerEquivalent(admin.role);
+  const fullVisitForOutside = canRecordOutsidePaymentCapability ? await schedulingRepo.findServiceVisitById(visitId) : null;
+  const hasUnresolvedReferralRedemption =
+    fullVisitForOutside != null ? await schedulingRepo.hasUnresolvedReferralRedemptionForVisit(visitId) : false;
+  const outsideEligibility =
+    fullVisitForOutside != null
+      ? evaluateOutsidePaymentEligibility({
+          isOwner: true,
+          visit: fullVisitForOutside,
+          pricing: visitPricing,
+          payment: visitPayment,
+          booking: bookingOrder
+            ? {
+                calculatedTotal: bookingOrder.calculatedTotal,
+                bookingType: bookingOrder.bookingType,
+                frequency: bookingOrder.frequency,
+                status: bookingOrder.status,
+              }
+            : null,
+          hasUnresolvedReferralRedemption,
+        })
+      : null;
+  const showOutsidePaymentForm = Boolean(outsideEligibility?.eligible && outsideEligibility.serviceAmount != null);
+  const outsideSettlement = visitPayment?.status === "paid" && visitPayment.taxSource === "manual" ? visitPayment : null;
+  const outsideDocuments =
+    outsideSettlement != null
+      ? await (async () => {
+          const [invoices, receipts] = await Promise.all([
+            schedulingRepo.listInvoicesForCustomer(visit.customerId),
+            schedulingRepo.listReceiptsForCustomer(visit.customerId),
+          ]);
+          const invoice = invoices.find((row) => row.serviceVisitId === visitId) ?? null;
+          const receipt =
+            receipts.find((row) => row.serviceVisitPaymentId === outsideSettlement.id) ?? null;
+          return { invoice, receipt };
+        })()
+      : null;
   const taxReversalReconciliations = visitPayment
     ? await schedulingRepo.listTaxReversalReconciliationsForTarget("service_visit_payment", visitPayment.id)
     : [];
@@ -805,20 +852,50 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
         </details>
       )}
 
-      {(visitPayment || canRecordCashZelle) && (
+      {(visitPayment ||
+        canRecordCashZelle ||
+        showOutsidePaymentForm ||
+        (canRecordOutsidePaymentCapability && outsideEligibility && !outsideEligibility.eligible)) && (
         <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-sm font-semibold text-foreground">Payment</h2>
           {visitPayment && (
             <dl className="mt-2 space-y-1 text-xs text-muted">
+              <div>Status: {visit.status === "completed" ? "Completed" : visit.status}</div>
+              <div>Payment: {visitPayment.status === "paid" ? "Paid" : visitPayment.status}</div>
               <div>Approved service/extras: {formatMoney(visitPayment.approvedAmount)}</div>
-              {visitPayment.tipAmount !== null && <div>Customer tip: {formatMoney(visitPayment.tipAmount)}</div>}
+              {visitPayment.tipAmount !== null && <div>Tip: {formatMoney(visitPayment.tipAmount)}</div>}
               {visitPayment.taxAmount !== null && <div>Tax: {formatMoney(visitPayment.taxAmount)}</div>}
-              {visitPayment.totalAmount !== null && <div>Total charged: {formatMoney(visitPayment.totalAmount)}</div>}
-              <div>Payment status: {visitPayment.status}</div>
+              {visitPayment.totalAmount !== null && (
+                <div>{outsideSettlement ? "Total received" : "Total charged"}: {formatMoney(visitPayment.totalAmount)}</div>
+              )}
+              {outsideSettlement && <div>Amount to collect: {formatMoney(0)}</div>}
               {visitPayment.paymentMethodType && (
                 <div>
                   Method: {visitPayment.paymentMethodType === "stripe_card" ? `Card${visitPayment.cardBrand ? ` — ${visitPayment.cardBrand} •••• ${visitPayment.cardLast4}` : ""}` : visitPayment.paymentMethodType === "zelle" ? "Zelle" : "Cash"}
                 </div>
+              )}
+              {outsideSettlement?.paymentReceivedOn && (
+                <div>Date received (America/Chicago): {outsideSettlement.paymentReceivedOn}</div>
+              )}
+              {outsideSettlement?.paidAt && <div>Recorded at: {formatInstant(outsideSettlement.paidAt.toISOString())}</div>}
+              {outsideSettlement?.recordedByAdminUserId && <div>Recorded by: owner admin</div>}
+              {outsideSettlement && <div>Customer notifications: Suppressed</div>}
+              {outsideSettlement && outsideDocuments && (
+                <>
+                  <div>
+                    Invoice:{" "}
+                    {outsideDocuments.invoice
+                      ? `${outsideDocuments.invoice.invoiceNumber} (${outsideDocuments.invoice.paymentStatus})`
+                      : "Not issued"}
+                  </div>
+                  <div>
+                    Receipt:{" "}
+                    {outsideDocuments.receipt ? outsideDocuments.receipt.receiptNumber : "Not issued"}
+                  </div>
+                </>
+              )}
+              {outsideSettlement?.outsidePaymentPrivateNote && isOwnerEquivalent(admin.role) && (
+                <div>Private note: {outsideSettlement.outsidePaymentPrivateNote}</div>
               )}
               {visitPayment.externalPaymentReference && <div>Reference: {visitPayment.externalPaymentReference}</div>}
               {visitPayment.stripePaymentIntentId && <div>Stripe PaymentIntent: {visitPayment.stripePaymentIntentId}</div>}
@@ -830,6 +907,25 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               {visitPayment.refundedAmount > 0 && <div>Refunded: {formatMoney(visitPayment.refundedAmount)}</div>}
             </dl>
           )}
+
+          {showOutsidePaymentForm && outsideEligibility?.serviceAmount != null && (
+            <RecordOutsidePaymentForm
+              serviceVisitId={visitId}
+              customerName={visit.customerName}
+              serviceLabel={bookingSummary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType)}
+              serviceAmount={outsideEligibility.serviceAmount}
+              needsCompletionConfirmation={outsideEligibility.needsCompletionConfirmation}
+            />
+          )}
+
+          {canRecordOutsidePaymentCapability &&
+            outsideEligibility &&
+            !outsideEligibility.eligible &&
+            !outsideSettlement && (
+              <p className="mt-3 text-xs text-muted">
+                Outside payment unavailable: {describeOutsidePaymentIneligibility(outsideEligibility.reason)}
+              </p>
+            )}
 
           {canRecordCashZelle && cashZellePreview && (
             <div className="mt-3">

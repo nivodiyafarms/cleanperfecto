@@ -6,6 +6,7 @@ import type { NotificationRecipientContact } from "./customer-contact-lookup";
 import type { CustomerNotificationPreferencesRepository } from "./customer-notification-preferences-repository";
 import type { NotificationEmailSender } from "./email-sender";
 import type { NotificationSmsSender } from "./sms-sender";
+import { OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES } from "./enqueue-notification";
 
 export type ContactLookup = (customerId: string) => Promise<NotificationRecipientContact | null>;
 
@@ -126,6 +127,42 @@ export async function dispatchDueNotifications(
           authenticatedLink = outcome.actionLink;
         } else {
           console.warn(`[notifications] customer auth link generation failed for notification ${notification.id}: ${outcome.reason}`);
+        }
+      }
+
+      // CP-24 — FINAL settlement / cancellation recheck immediately before the
+      // provider call (after login-link preparation). The outside-payment RPC
+      // cancels pending/sending suppressible rows and the INSERT trigger
+      // blocks new ones, but a worker may hold a pre-cancel claim in memory.
+      //
+      // Unavoidable race: if an external email/SMS provider already accepted
+      // the message before this recheck (or before the RPC cancelled the row),
+      // we cannot retract that provider-side acceptance — only local ledger
+      // state and subsequent dispatches are suppressed.
+      if (notification.serviceVisitId) {
+        const freshNotification = await repo.findServiceVisitNotificationById(notification.id);
+        if (!freshNotification || freshNotification.state === "cancelled") {
+          result.failedTerminal += 1;
+          continue;
+        }
+
+        if (OUTSIDE_SETTLEMENT_SUPPRESSIBLE_NOTIFICATION_TYPES.has(notification.notificationType)) {
+          const [payment, pricing] = await Promise.all([
+            repo.findServiceVisitPaymentByVisitId(notification.serviceVisitId),
+            repo.findServiceVisitPricingByVisitId(notification.serviceVisitId),
+          ]);
+          const outsideSettled = payment?.status === "paid" && payment.taxSource === "manual";
+          const pricingPaid = pricing?.paymentStatus === "paid" && payment?.taxSource === "manual";
+          if (outsideSettled || pricingPaid) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "suppressed_after_outside_payment");
+            result.failedTerminal += 1;
+            continue;
+          }
+          if (notification.notificationType === "review_request" && visit?.reviewRequestSuppressed) {
+            await repo.markServiceVisitNotificationFailedTerminal(notification.id, "review_request_suppressed");
+            result.failedTerminal += 1;
+            continue;
+          }
         }
       }
 

@@ -258,6 +258,11 @@ function toServiceVisitPaymentRow(row: Record<string, unknown>): ServiceVisitPay
     refundedAmount: Number(row.refunded_amount),
     refundedAt: row.refunded_at ? new Date(row.refunded_at as string) : null,
     paidAt: row.paid_at ? new Date(row.paid_at as string) : null,
+    paymentReceivedOn: (row.payment_received_on as string | null | undefined) ?? null,
+    taxSource: (row.tax_source as ServiceVisitPaymentRow["taxSource"] | null | undefined) ?? null,
+    taxManualReason: (row.tax_manual_reason as string | null | undefined) ?? null,
+    recordedByAdminUserId: (row.recorded_by_admin_user_id as string | null | undefined) ?? null,
+    outsidePaymentPrivateNote: (row.outside_payment_private_note as string | null | undefined) ?? null,
     createdAt: new Date(row.created_at as string),
     updatedAt: new Date(row.updated_at as string),
   };
@@ -587,8 +592,9 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
     },
 
     async completeServiceVisitRpc(serviceVisitId) {
-      const { error } = await supabase.rpc("complete_service_visit", { p_service_visit_id: serviceVisitId });
+      const { data, error } = await supabase.rpc("complete_service_visit", { p_service_visit_id: serviceVisitId });
       if (error) throw new Error(`[scheduling] complete_service_visit failed: ${error.message}`);
+      return Boolean(data);
     },
 
     async markServiceVisitWorkFinishedRpc(serviceVisitId) {
@@ -751,14 +757,19 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
         p_rate_limit_max: params.rateLimitMax,
       });
       if (error) {
-        // The function raises a plain 'duplicate_request'/'rate_limited'
-        // exception for the two expected block reasons — matched by
-        // message, same convention as every other business-rule rejection
-        // RPC in this schema. Anything else is a genuine unexpected error.
+        // Expected block reasons — matched by message, same convention as
+        // every other business-rule rejection RPC in this schema.
+        // outside_payment_settled: CP-24 settlement won under the shared
+        // visit_payment_claim lock (or the suppress trigger dropped the
+        // insert). Map to not_payable so callers never dereference a null row.
         if (error.message.includes("duplicate_request")) return { ok: false, reason: "duplicate_request" };
         if (error.message.includes("rate_limited")) return { ok: false, reason: "rate_limited" };
+        if (error.message.includes("outside_payment_settled")) return { ok: false, reason: "not_payable" };
         throw new Error(`[scheduling] claim_payment_link_resend failed: ${error.message}`);
       }
+      // Belt-and-suspenders: a null RETURNING must never become a null-row
+      // success (older deployments would throw on ledgerRow.id).
+      if (data == null) return { ok: false, reason: "not_payable" };
       return { ok: true, row: toServiceVisitNotificationRow(data as Record<string, unknown>) };
     },
 
@@ -1434,6 +1445,17 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
       return data ? toServiceVisitPaymentRow(data) : null;
     },
 
+    async hasUnresolvedReferralRedemptionForVisit(serviceVisitId) {
+      const { data, error } = await supabase
+        .from("referral_redemptions")
+        .select("id")
+        .eq("service_visit_id", serviceVisitId)
+        .in("status", ["reserved", "consumed"])
+        .limit(1);
+      if (error) throw new Error(`[scheduling] referral_redemptions lookup failed: ${error.message}`);
+      return (data ?? []).length > 0;
+    },
+
     async findServiceVisitPaymentById(id) {
       const { data, error } = await supabase.from("service_visit_payments").select().eq("id", id).maybeSingle();
       if (error) throw new Error(`[scheduling] service_visit_payments lookup by id failed: ${error.message}`);
@@ -1624,6 +1646,41 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
         throw new Error(`[scheduling] record_external_visit_payment_with_audit failed: ${error.message}`);
       }
       return { ok: true, record: toServiceVisitPaymentRow(data) };
+    },
+
+    async recordOutsideVisitPaymentWithAudit(input) {
+      const { data: priorRow } = await supabase
+        .from("service_visit_payments")
+        .select("id,status,tax_source,total_amount")
+        .eq("service_visit_id", input.serviceVisitId)
+        .maybeSingle();
+      const { data, error } = await supabase.rpc("record_outside_visit_payment_with_audit", {
+        p_service_visit_id: input.serviceVisitId,
+        p_actor_admin_user_id: input.actorAdminUserId,
+        p_payment_method_type: input.paymentMethodType,
+        p_service_amount: input.serviceAmount,
+        p_tax_amount: input.taxAmount,
+        p_tip_amount: input.tipAmount,
+        p_total_received: input.totalReceived,
+        p_payment_received_on: input.paymentReceivedOn,
+        p_external_payment_reference: input.externalPaymentReference,
+        p_private_note: input.privateNote,
+        p_tax_manual_reason: input.taxManualReason,
+        p_confirm_completed: input.confirmCompleted,
+        p_idempotency_key: input.idempotencyKey,
+      });
+      if (error) {
+        throw new InvalidVisitStateError(mapOutsidePaymentRpcError(error.message));
+      }
+      const record = toServiceVisitPaymentRow(data);
+      const alreadyRecorded = Boolean(
+        priorRow &&
+          priorRow.status === "paid" &&
+          priorRow.tax_source === "manual" &&
+          priorRow.id === record.id &&
+          Number(priorRow.total_amount) === record.totalAmount
+      );
+      return { record, alreadyRecorded };
     },
 
     async updateServiceVisitPaymentTaxSync(id: string, patch: ServiceVisitPaymentTaxSyncPatch) {
@@ -1889,4 +1946,67 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
       return toInvoiceRow(data);
     },
   };
+}
+
+/** Maps CP-24 RPC exception tokens to admin-facing copy — never leaks raw Postgres detail. */
+function mapOutsidePaymentRpcError(message: string): string {
+  if (
+    message.includes("outside_payment_owner_required") ||
+    message.includes("outside_payment_actor_not_found") ||
+    message.includes("outside_payment_actor_inactive")
+  ) {
+    return "Only an owner admin can record an outside payment.";
+  }
+  if (message.includes("outside_payment_total_mismatch")) {
+    return "Service + tax + tip must equal the total received.";
+  }
+  if (message.includes("outside_payment_future_date")) {
+    return "Date received cannot be in the future (America/Chicago).";
+  }
+  if (message.includes("outside_payment_visit_cancelled")) {
+    return "Cancelled visits cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_booking_cancelled")) {
+    return "Cancelled bookings cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_visit_unconfirmed")) {
+    return "Unconfirmed visit requests cannot receive an outside payment.";
+  }
+  if (message.includes("outside_payment_prepaid_blocked") || message.includes("outside_payment_recurring_blocked") || message.includes("outside_payment_booking_type_blocked")) {
+    return "Outside payment is not available for prepaid or recurring visits.";
+  }
+  if (message.includes("outside_payment_pending_customer_approval")) {
+    return "Resolve the pending customer pricing approval before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_revision_in_progress")) {
+    return "A pricing revision is in progress — finish or cancel it before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_ambiguous_adjustments")) {
+    return "Unresolved pricing adjustments/credits must be cleared before recording an outside payment.";
+  }
+  if (message.includes("outside_payment_already_settled")) {
+    return "This visit is already paid or refunded.";
+  }
+  if (message.includes("outside_payment_tip_confirmed")) {
+    return "A tip has already been confirmed for this visit. Review the existing payment before continuing.";
+  }
+  if (message.includes("outside_payment_referral_credit_present")) {
+    return "This visit has an applied or unresolved referral credit — outside payment is not available.";
+  }
+  if (message.includes("outside_payment_payment_ineligible")) {
+    return "The existing payment record is not eligible for an outside payment.";
+  }
+  if (message.includes("outside_payment_stripe_in_flight") || message.includes("outside_payment_concurrent_conflict")) {
+    return "A Stripe payment is in progress — outside payment is blocked until that attempt finishes or fails.";
+  }
+  if (message.includes("outside_payment_service_amount_mismatch")) {
+    return "Service amount must match the confirmed pricing or verified booking total.";
+  }
+  if (message.includes("outside_payment_tax_reason_required")) {
+    return "Enter a reason when the tax collected differs from the previously saved tax calculation.";
+  }
+  if (message.includes("outside_payment_completion_confirmation_required")) {
+    return "Confirm that this cleaning was completed.";
+  }
+  return `Outside payment could not be recorded (${message})`;
 }
