@@ -31,6 +31,10 @@ import { formatInstant, formatMoney, localDateOf, localTimeOf } from "@/lib/admi
 import { hasCapability, isOwnerEquivalent } from "@/lib/admin/rbac/capabilities";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { computeVisitProgressStatus, formatVisitProgressStatusLabel } from "@/lib/admin/visit-progress-status";
+import {
+  isSettledVisitPaymentStatus,
+  resolveVisitPaymentDocuments,
+} from "@/lib/admin/visit-payment-documents";
 import { computeVisitTaxReversalStatus } from "@/lib/admin/visit-tax-reversal-status";
 import { ADD_ON_CATALOG, QUANTIFIED_ADD_ON_CATALOG, SOFA_CLEANING_STEPPER_LABEL } from "@/lib/pricing/add-ons";
 import type { QuantifiedAddOnId } from "@/lib/pricing/types";
@@ -202,7 +206,7 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
   // Feature 2 — "Revise & Resend Final Total": reopens a completed visit's
   // pricing/payment for correction. Never available once genuinely paid —
   // that's Issue Refund's job instead.
-  const isPaymentSettled = visitPayment?.status === "paid" || visitPayment?.status === "partially_refunded" || visitPayment?.status === "refunded";
+  const isPaymentSettled = isSettledVisitPaymentStatus(visitPayment?.status);
   const canReviseFinalTotal = visit.status === "completed" && visitPricing?.priceStatus === "confirmed" && !isPaymentSettled;
   const isRevisionInProgress = visitPricing?.priceStatus === "revision_in_progress";
 
@@ -257,17 +261,21 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
       : null;
   const showOutsidePaymentForm = Boolean(outsideEligibility?.eligible && outsideEligibility.serviceAmount != null);
   const outsideSettlement = visitPayment?.status === "paid" && visitPayment.taxSource === "manual" ? visitPayment : null;
-  const outsideDocuments =
-    outsideSettlement != null
+  // Invoice/receipt links for any settled visit payment (card, cash, Zelle, outside).
+  // Matching is visit-scoped only — never prepaid-package docs, never creates docs on load.
+  const paymentDocuments =
+    visitPayment != null && isSettledVisitPaymentStatus(visitPayment.status)
       ? await (async () => {
           const [invoices, receipts] = await Promise.all([
             schedulingRepo.listInvoicesForCustomer(visit.customerId),
             schedulingRepo.listReceiptsForCustomer(visit.customerId),
           ]);
-          const invoice = invoices.find((row) => row.serviceVisitId === visitId) ?? null;
-          const receipt =
-            receipts.find((row) => row.serviceVisitPaymentId === outsideSettlement.id) ?? null;
-          return { invoice, receipt };
+          return resolveVisitPaymentDocuments({
+            serviceVisitId: visitId,
+            serviceVisitPaymentId: visitPayment.id,
+            invoices,
+            receipts,
+          });
         })()
       : null;
   const taxReversalReconciliations = visitPayment
@@ -880,17 +888,33 @@ export default async function AdminVisitDetailPage({ params, searchParams }: Vis
               {outsideSettlement?.paidAt && <div>Recorded at: {formatInstant(outsideSettlement.paidAt.toISOString())}</div>}
               {outsideSettlement?.recordedByAdminUserId && <div>Recorded by: owner admin</div>}
               {outsideSettlement && <div>Customer notifications: Suppressed</div>}
-              {outsideSettlement && outsideDocuments && (
+              {paymentDocuments && (
                 <>
-                  <div>
-                    Invoice:{" "}
-                    {outsideDocuments.invoice
-                      ? `${outsideDocuments.invoice.invoiceNumber} (${outsideDocuments.invoice.paymentStatus})`
-                      : "Not issued"}
+                  <div className="flex min-h-[44px] flex-wrap items-center gap-x-1 break-words">
+                    <span>Invoice:</span>
+                    {paymentDocuments.invoice ? (
+                      <Link
+                        href={`/admin/invoices/${paymentDocuments.invoice.id}`}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center text-secondary underline underline-offset-2 hover:opacity-90"
+                      >
+                        {paymentDocuments.invoice.invoiceNumber} ({paymentDocuments.invoice.paymentStatus})
+                      </Link>
+                    ) : (
+                      <span>Not issued</span>
+                    )}
                   </div>
-                  <div>
-                    Receipt:{" "}
-                    {outsideDocuments.receipt ? outsideDocuments.receipt.receiptNumber : "Not issued"}
+                  <div className="flex min-h-[44px] flex-wrap items-center gap-x-1 break-words">
+                    <span>Receipt:</span>
+                    {paymentDocuments.receipt ? (
+                      <Link
+                        href={`/admin/receipts/${paymentDocuments.receipt.id}`}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center text-secondary underline underline-offset-2 hover:opacity-90"
+                      >
+                        {paymentDocuments.receipt.receiptNumber}
+                      </Link>
+                    ) : (
+                      <span>Not issued</span>
+                    )}
                   </div>
                 </>
               )}
