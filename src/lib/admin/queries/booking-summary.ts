@@ -563,13 +563,17 @@ export async function resolveBookingSummaryForVisit(
     const thisVisitExtras = visitPricingRow
       ? visitPricingRow.addOnAmount + visitPricingRow.customChargeAmount
       : 0;
+    const isScheduleLinked =
+      input.recurringScheduleId != null && input.recurringScheduleId !== "";
     recurringSummary = resolveRecurringPlanSummary({
       frequency: displayFrequency,
       visitNumber: input.visitNumber,
+      isScheduleLinked,
       firstVisitPrice: bookingOrder?.calculatedTotal ?? null,
       firstVisitDiscount: firstCleaningDiscount,
       regularVisitPrice: recurringApprovedBaseAmount,
       thisVisitExtras,
+      // Existing service_visit_pricing total wins over booking/scope fallbacks.
       currentVisitTotal: visitPricingRow?.totalAmount ?? null,
       collection,
     });
