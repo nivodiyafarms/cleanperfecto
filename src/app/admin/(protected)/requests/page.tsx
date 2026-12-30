@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { listRequestedServiceVisits } from "@/lib/admin/queries/service-visits";
 import { batchResolveBookingSummaryForVisits, getCleaningTypeLabel } from "@/lib/admin/queries/booking-summary";
-import { formatInstant, formatMoney } from "@/lib/admin/format";
+import { formatInstant } from "@/lib/admin/format";
 
 export default async function AdminRequestsPage() {
   const requests = await listRequestedServiceVisits();
@@ -35,8 +35,7 @@ export default async function AdminRequestsPage() {
         <ul className="mt-6 divide-y divide-border rounded-2xl border border-border bg-surface">
           {requests.map((visit) => {
             const summary = summaryMap.get(visit.id);
-            const hasPrice = summary?.bookedTotal != null;
-            const hasQuotedRange = summary?.quotedRangeLower != null && summary?.quotedRangeUpper != null;
+            const listPrice = summary?.listPriceDisplay;
             const cleaningTypeLabel = summary?.cleaningTypeLabel ?? getCleaningTypeLabel(visit.cleaningType);
 
             // Location parts (may be empty)
@@ -49,16 +48,20 @@ export default async function AdminRequestsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <span className="font-medium text-foreground">{visit.customerName}</span>
-                      {hasPrice && (
-                        <span className="font-semibold text-foreground">{formatMoney(summary!.bookedTotal!)}</span>
+                      {listPrice && (listPrice.kind === "booked_price" || listPrice.kind === "final_total") && (
+                        <span className="font-semibold text-foreground">{listPrice.label}</span>
                       )}
-                      {!hasPrice && hasQuotedRange && (
-                        <span className="text-muted">
-                          Quoted: {formatMoney(summary!.quotedRangeLower!)}–{formatMoney(summary!.quotedRangeUpper!)}
-                        </span>
+                      {listPrice && listPrice.kind === "scheduled_visit_price" && (
+                        <span className="font-semibold text-foreground">{listPrice.label}</span>
                       )}
-                      {!hasPrice && !hasQuotedRange && (
-                        <span className="text-muted">Price unavailable</span>
+                      {listPrice && listPrice.kind === "covered_by_prepaid" && (
+                        <span className="text-muted">{listPrice.label}</span>
+                      )}
+                      {listPrice && listPrice.kind === "quoted_range" && (
+                        <span className="text-muted">{listPrice.label}</span>
+                      )}
+                      {(!listPrice || listPrice.kind === "price_not_yet_available") && (
+                        <span className="text-muted">{listPrice?.label ?? "Price not yet available"}</span>
                       )}
                     </div>
                     <p className="text-muted">
