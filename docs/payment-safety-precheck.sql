@@ -16,6 +16,9 @@ checks(severity, check_name, conflicts) as (
   select 'blocking', 'PR #40 migration 20261229230000 is the latest applied',
     case when (select max(version) from supabase_migrations.schema_migrations) = '20261229230000' then 0 else 1 end::bigint
   union all
+  select 'advisory', 'Preview migration count is 105 before applying #39',
+    case when (select count(*) from supabase_migrations.schema_migrations) = 105 then 0 else 1 end::bigint
+  union all
   select 'blocking', 'new columns do not exist yet', count(*)
   from information_schema.columns
   where table_schema = 'public' and table_name = 'payment_attempts'
