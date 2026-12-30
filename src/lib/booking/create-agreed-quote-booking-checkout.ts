@@ -215,6 +215,7 @@ export async function createAgreedQuoteBookingCheckout(
       cancellationPolicyTextSnapshot: formatCancellationPolicySnapshot(isPrepaidPackage),
       referralCodeId: referral.referralCodeId,
       referralId: referral.referralId,
+      attribution: quote.attribution ?? null,
     });
     await linkReferralAfterBooking(referral.referralId, bookingOrder.id);
 

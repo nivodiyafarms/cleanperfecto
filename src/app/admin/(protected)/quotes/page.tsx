@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MarketingChannelBadge } from "@/components/admin/MarketingSourceSection";
 import { listAdminQuotes } from "@/lib/admin/queries/quotes";
 import { parsePage, type AdminQuoteStatus } from "@/lib/admin/quotes/quote-status";
 import { formatInstant, formatMoney } from "@/lib/admin/format";
@@ -91,6 +92,9 @@ export default async function AdminQuotesPage({
                     <span>{serviceLabel(quote.cleaningType, quote.serviceId)}</span>
                     <span className="font-medium text-foreground">{quote.amount !== null ? formatMoney(quote.amount) : "—"}</span>
                   </div>
+                  <div className="mt-2">
+                    <MarketingChannelBadge attribution={quote.attribution} />
+                  </div>
                   <p className="mt-1 text-xs text-muted">{formatInstant(quote.createdAt)}</p>
                 </Link>
               </li>
@@ -104,6 +108,7 @@ export default async function AdminQuotesPage({
                 <tr>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Service</th>
+                  <th className="px-4 py-3">Channel</th>
                   <th className="px-4 py-3">Quote date</th>
                   <th className="px-4 py-3">Amount</th>
                   <th className="px-4 py-3">Status</th>
@@ -121,6 +126,9 @@ export default async function AdminQuotesPage({
                     <td className="px-4 py-3">
                       {serviceLabel(quote.cleaningType, quote.serviceId)}
                       {quote.entryChannel === "admin" && <span className="ml-1 text-xs text-muted">(admin)</span>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <MarketingChannelBadge attribution={quote.attribution} />
                     </td>
                     <td className="px-4 py-3">{formatInstant(quote.createdAt)}</td>
                     <td className="px-4 py-3">{quote.amount !== null ? formatMoney(quote.amount) : "—"}</td>

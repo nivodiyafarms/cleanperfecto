@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import type { AttributionRecord } from "@/lib/attribution/types";
 import type { CalculationInput, CalculationResult, EstimateRange, MovePackageLevel, QuantifiedAddOnResult } from "@/lib/pricing/types";
 import { buildCalculationInput } from "./build-calculation-input";
 import { calculateEstimateWithComparison } from "./estimate-with-comparison";
@@ -31,6 +32,12 @@ export interface SubmitInstantQuoteInternalDependencies {
   repo: InstantQuoteRepository;
   /** Deterministic clock override — test-only. Production omits this. */
   asOf?: Date;
+  /**
+   * First-touch marketing attribution already read+verified from the signed
+   * cookie by the server-action wrapper. Never taken from rawPublicInput.
+   * Null/omitted when capture failed, cookies blocked, or admin path.
+   */
+  attribution?: AttributionRecord | null;
 }
 
 export type SubmitInstantQuoteResult =
@@ -114,7 +121,7 @@ export async function submitInstantQuote(
   rawPublicInput: InstantQuoteRawInput,
   internalDependencies: SubmitInstantQuoteInternalDependencies
 ): Promise<SubmitInstantQuoteResult> {
-  const { repo, asOf = new Date() } = internalDependencies;
+  const { repo, asOf = new Date(), attribution = null } = internalDependencies;
 
   try {
     const validation = validateInstantQuoteInput(rawPublicInput);
@@ -198,6 +205,7 @@ export async function submitInstantQuote(
       calculationResult,
       additionalManualReviewReasons,
       forceManualReview: identityConflict,
+      attribution,
     });
 
     const insertResult = await repo.insertQuoteRequest(row);

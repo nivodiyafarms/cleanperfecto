@@ -1,7 +1,7 @@
 import Link from "next/link";
+import MarketingSourceSection from "@/components/admin/MarketingSourceSection";
 import type { BookingSummaryData, BookingTypeKind } from "@/lib/admin/queries/booking-summary";
 import { formatMoney } from "@/lib/admin/format";
-import { formatLeadSourceDisplay } from "@/lib/quote/lead-source-label";
 import { formatAdminCompleteMoveLevelLine } from "@/lib/quote/move-service-label";
 import { AdminPricingBreakdownPanel } from "@/components/admin/AdminPricingBreakdown";
 
@@ -68,12 +68,12 @@ export function BookingSummary({
   const filteredExtras = hasBookingSnapshot ? filteredBookedExtras : filteredQuoteExtras;
   const isQuoteExtrasFallback = !hasBookingSnapshot && filteredQuoteExtras.length > 0;
   const hasExtras = filteredExtras.length > 0;
-  const leadSourceDisplay = formatLeadSourceDisplay(data.leadSource, data.leadSourceDetail);
 
   // Build package/booking type label
   const bookingTypeLabel = formatBookingType(data.bookingTypeKind, data.isRecurring, data.visitNumber);
 
   return (
+    <div className="space-y-4">
     <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
       <h2 className="text-base font-semibold text-foreground">Booking Summary</h2>
 
@@ -385,10 +385,6 @@ export function BookingSummary({
                 <dd className="text-muted">{data.serviceAddress}</dd>
               </div>
             )}
-            <div>
-              <dt className="text-xs text-muted">How they heard about us</dt>
-              <dd className="text-foreground">{leadSourceDisplay}</dd>
-            </div>
             {data.customerMessage && (
               <div className="mt-2 rounded-lg bg-background-alt p-2">
                 <dt className="text-xs text-muted">Customer message</dt>
@@ -413,6 +409,14 @@ export function BookingSummary({
           </Link>
         </div>
       )}
+    </div>
+
+    <MarketingSourceSection
+      attribution={data.attribution}
+      leadSource={data.leadSource}
+      leadSourceDetail={data.leadSourceDetail}
+      className=""
+    />
     </div>
   );
 }

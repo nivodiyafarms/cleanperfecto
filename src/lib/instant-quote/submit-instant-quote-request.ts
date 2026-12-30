@@ -1,5 +1,6 @@
 "use server";
 
+import { readAttributionFromCookie } from "@/lib/attribution/read-attribution";
 import { SITE_CONTACT } from "@/lib/site-contact";
 import { buildInstantQuoteEmailDetails } from "./email/build-email-details";
 import { createResendInstantQuoteEmailSender } from "./email/resend-instant-quote-email-sender";
@@ -45,9 +46,12 @@ export async function submitInstantQuoteRequest(
     return { success: false, stage: "failed", message: GENERIC_ERROR_MESSAGE };
   }
 
-  // internalDependencies.asOf is intentionally omitted here — production
-  // always uses the real server clock, per the core's own contract.
-  const result = await submitInstantQuote(rawInput, { repo });
+  // Attribution is read here (server action) from the signed first-touch
+  // cookie — never from rawInput. Failure returns null and must not block
+  // the quote. internalDependencies.asOf is intentionally omitted —
+  // production always uses the real server clock.
+  const attribution = await readAttributionFromCookie();
+  const result = await submitInstantQuote(rawInput, { repo, attribution });
 
   if (!result.ok) {
     if (result.stage === "validation") {
