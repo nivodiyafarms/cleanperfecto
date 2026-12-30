@@ -53,6 +53,7 @@ const db = vi.hoisted(() => ({
   calls: [] as { table: string; op: string; args: unknown[] }[],
 }));
 
+vi.mock("@/lib/admin/queries/payment-reviews", () => ({ listAdminPaymentReviews: async () => [] }));
 vi.mock("@/lib/supabase/admin", () => {
   function builder(table: string) {
     const state: { filters: ((row: Record<string, unknown>) => boolean)[]; from?: number; to?: number } = { filters: [] };

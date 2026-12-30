@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   emails: [] as string[],
   emailShouldFail: false,
   redirects: [] as string[],
+  lastSession: {} as Record<string, unknown>,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -47,11 +48,16 @@ vi.mock("./stripe/client", () => ({
     return {
       checkout: {
         sessions: {
-          create: async () => {
+          create: async (p: Stripe.Checkout.SessionCreateParams) => {
             h.stripeCalls.push("sessions.create");
-            return { id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1", status: "open" };
+            h.lastSession = {
+              id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1", status: "open",
+              mode: p.mode, customer: p.customer, metadata: p.metadata, currency: "usd",
+              payment_method_types: p.payment_method_types, amount_subtotal: p.line_items?.[0]?.price_data?.unit_amount ?? null,
+            };
+            return h.lastSession;
           },
-          retrieve: async () => ({ id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1", status: "open" }),
+          retrieve: async () => h.lastSession,
         },
       },
       customers: { create: async () => ({ id: "cus_test_1" }), update: async () => ({}) },

@@ -6,6 +6,10 @@ import {
   parseCustomizationSelectionParams,
   type CustomizationSelectionSearchParams,
 } from "@/lib/booking/customization-selection-params";
+import { findResumableCheckoutUrl } from "@/lib/booking/create-checkout-attempt";
+import { customerReviewMessage } from "@/lib/booking/payment-review";
+import type { BookingRepository } from "@/lib/booking/repository";
+import { getStripeClient } from "@/lib/booking/stripe/client";
 import { getQuoteForBooking } from "@/lib/booking/get-quote-for-booking";
 import { isUnchangedNormalBookingSelection } from "@/lib/booking/resolve-booking-checkout-pricing";
 import { resolveQuoteOfferAsOf } from "@/lib/booking/resolve-quote-offer-as-of";
@@ -24,7 +28,40 @@ export const metadata: Metadata = {
   description: "Secure your CleanPerfecto booking or purchase a 6+ cleaning prepaid package.",
 };
 
-function NotBookableMessage({ reason }: { reason: string }) {
+/** An already-authorized checkout for this quote that is still open, if any. */
+async function findOpenCheckout(repo: BookingRepository, quoteId: string): Promise<string | null> {
+  try {
+    for (const attempt of await repo.listOpenPaymentAttemptsForQuote(quoteId)) {
+      if (!(attempt.mode === "payment" ? canCreateStripeCharge() : canCreateStripeSetup())) continue;
+      const order = await repo.findBookingOrderById(attempt.bookingOrderId);
+      const url = order && (await findResumableCheckoutUrl(repo, getStripeClient(), order, [attempt]));
+      if (url) return url;
+    }
+  } catch (error) {
+    console.error("[booking] could not look up an open checkout:", error);
+  }
+  return null;
+}
+
+function ReviewMessage({ message }: { message: string }) {
+  return (
+    <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
+      <GlassPanel className="p-8 text-center">
+        <h1 className="text-xl font-semibold text-foreground">We&apos;re reviewing your booking</h1>
+        <p className="mt-3 text-muted">{message}</p>
+        <p className="mt-3 text-muted">
+          Questions? Contact CleanPerfecto at{" "}
+          <a href={SITE_CONTACT.phoneHref} className="font-medium text-secondary underline underline-offset-2">
+            {SITE_CONTACT.phoneDisplay}
+          </a>
+          .
+        </p>
+      </GlassPanel>
+    </div>
+  );
+}
+
+function NotBookableMessage({ reason, resumeUrl }: { reason: string; resumeUrl?: string | null }) {
   const isOfferRefresh =
     reason === "offer_refresh_required" || reason === "invalid_offer_clock";
   const heading = isOfferRefresh ? "Please request a refreshed quote" : "Booking not available yet";
@@ -43,7 +80,21 @@ function NotBookableMessage({ reason }: { reason: string }) {
     <div className="mx-auto max-w-2xl px-6 py-16 sm:py-20 lg:px-8">
       <GlassPanel className="p-8 text-center">
         <h1 className="text-xl font-semibold text-foreground">{heading}</h1>
-        <p className="mt-3 text-muted">{message}</p>
+        {resumeUrl ? (
+          <>
+            <p className="mt-3 text-muted">
+              This promotional offer has ended for new bookings, but the checkout you already started is still open. You can finish it before it expires.
+            </p>
+            <a
+              href={resumeUrl}
+              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+            >
+              Continue your checkout
+            </a>
+          </>
+        ) : (
+          <p className="mt-3 text-muted">{message}</p>
+        )}
         <p className="mt-3 text-muted">
           Please contact CleanPerfecto at{" "}
           <a href={SITE_CONTACT.phoneHref} className="font-medium text-secondary underline underline-offset-2">
@@ -121,6 +172,11 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
   }
   const quote = quoteResult.quote;
 
+  const reviews = await repo.listPaymentReviewsForQuote(quote.quoteId);
+  if (reviews.length > 0) {
+    return <ReviewMessage message={customerReviewMessage(reviews.some((r) => r.mode === "payment") ? "payment" : "setup")} />;
+  }
+
   const explicitCustomization = hasExplicitCustomizationParams(
     resolvedSearchParams as Record<string, string | string[] | undefined>
   );
@@ -148,6 +204,7 @@ export default async function QuoteBookingPage({ params, searchParams }: Booking
   if (!offerResolved.ok) {
     return (
       <NotBookableMessage
+        resumeUrl={offerResolved.reason === "invalid_offer_clock" ? null : await findOpenCheckout(repo, quote.quoteId)}
         reason={
           offerResolved.reason === "invalid_offer_clock"
             ? "invalid_offer_clock"

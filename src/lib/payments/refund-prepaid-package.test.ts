@@ -40,7 +40,7 @@ async function seedCompletedPaymentAttempt(bookingRepo: ReturnType<typeof create
     packageSubtotalBeforeAchIncentive: null,
     achSavingsAmount: null,
   });
-  await bookingRepo.updatePaymentAttemptBySessionId(attempt.stripeCheckoutSessionId, { status: "completed", stripePaymentIntentId });
+  await bookingRepo.updatePaymentAttemptBySessionId(attempt.stripeCheckoutSessionId!, { status: "completed", stripePaymentIntentId });
 }
 
 describe("refundPrepaidPackage — finalized cancellation policy", () => {

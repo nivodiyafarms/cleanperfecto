@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import FirstCleaningOfferBadge from "@/components/hero/FirstCleaningOfferBadge";
 import HeroOfferBadge from "@/components/hero/HeroOfferBadge";
 import RewardsOngoingOffer from "@/components/offers/RewardsOngoingOffer";
+import type Stripe from "stripe";
+import { getOrCreateCheckoutSessionUrl } from "@/lib/booking/create-checkout-attempt";
+import { createFakeBookingRepository } from "@/lib/booking/test-support/fake-booking-repository";
+import type { NewBookingOrderRow } from "@/lib/booking/types";
 import { resolveNormalBookingCheckoutPricing } from "@/lib/booking/resolve-booking-checkout-pricing";
 import {
+  checkoutOfferRefusalMessage,
   decemberOfferCheckoutExpiresAtUnix,
   firstCleaningOfferCheckoutExpiresAtUnix,
   resolveLockedOfferPercent,
@@ -198,12 +203,56 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(checkout.ok).toBe(false);
   });
 
-  it("keeps the December Stripe grace (31-minute technical TTL) and extends it to New Year 15%", () => {
+  async function checkoutHarness(quotedAt: Date) {
+    const input = baseInput({ asOf: quotedAt });
+    const snap = snapshotFor(input);
+    const resolved = resolveQuoteOfferAsOf(input, { snapshotResult: snap, bookingNow: quotedAt });
+    if (!resolved.ok) throw new Error("expected an active offer");
+    const { repo } = createFakeBookingRepository();
+    const order = await repo.insertBookingOrder({ quoteRequestId: "q1", clientRequestId: "r1" } as NewBookingOrderRow);
+    const created: Stripe.Checkout.SessionCreateParams[] = [];
+    let session: Record<string, unknown> = {};
+    const stripe = {
+      checkout: {
+        sessions: {
+          create: async (params: Stripe.Checkout.SessionCreateParams) => {
+            created.push(params);
+            session = { ...params, id: "cs_1", url: "https://checkout.stripe.test/cs_1", status: "open", created: Math.floor(Date.now() / 1000) };
+            return session;
+          },
+          retrieve: async () => session,
+        },
+      },
+    } as unknown as Stripe;
+    const promo = shouldApplyFirstCleaningOfferCheckoutExpiry(resolved.lockedOfferPercent, resolved.offerType);
+    const open = () =>
+      getOrCreateCheckoutSessionUrl({
+        repo, stripe, bookingOrderId: order.id, mode: "setup", stripeCustomerId: "cus_1", amount: null,
+        successUrl: "https://x.test/ok", cancelUrl: "https://x.test/cancel", requirePromoCheckoutTtl: promo,
+        resolveExpiresAtUnix: (now) => (promo ? firstCleaningOfferCheckoutExpiresAtUnix(now) : null),
+        assertStillBookable: (now) => {
+          const refusal = checkoutOfferRefusalMessage(input, { snapshotResult: snap, bookingNow: now });
+          if (refusal) throw new Error(refusal);
+        },
+      });
+    return { open, created };
+  }
+
+  it("reuses an open December session after the cutoff without re-running the gate", async () => {
     const created = new Date("2026-12-31T23:50:00-06:00");
     expect(decemberOfferCheckoutExpiresAtUnix(created)).toBe(Math.floor(created.getTime() / 1000) + 1860);
     expect(decemberOfferCheckoutExpiresAtUnix(MIDNIGHT)).toBeNull();
-    expect(shouldApplyFirstCleaningOfferCheckoutExpiry(15, "newyear")).toBe(true);
-    expect(firstCleaningOfferCheckoutExpiresAtUnix(FEBRUARY)).toBe(Math.floor(FEBRUARY.getTime() / 1000) + 1860);
+    vi.useFakeTimers({ toFake: ["Date"], now: created });
+    try {
+      const harness = await checkoutHarness(DECEMBER);
+      const url = await harness.open();
+      vi.setSystemTime(MIDNIGHT);
+      expect(await harness.open()).toBe(url);
+      expect(harness.created).toHaveLength(1);
+      await expect((await checkoutHarness(DECEMBER)).open()).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves explicit no-offer snapshots in January", () => {
@@ -240,15 +289,14 @@ describe("New Year 15% saved quotes and booking", () => {
     expect(resolved.lockedOfferPercent).toBe(25);
   });
 
-  it("applies the shared 30-minute first-cleaning checkout expiry to 15% and 20% bookings", () => {
-    for (const file of [
-      "src/lib/booking/create-normal-booking-checkout.ts",
-      "src/lib/booking/create-prepaid-package-checkout.ts",
-    ]) {
-      const source = readFileSync(file, "utf8");
-      expect(source).toContain("shouldApplyFirstCleaningOfferCheckoutExpiry");
-      expect(source).toContain("firstCleaningOfferCheckoutExpiresAtUnix");
-      expect(source).not.toContain("offerResolved.lockedOfferPercent === 20");
+  it.each([["December 20%", DECEMBER], ["New Year 15%", FEBRUARY]])("gives a %s checkout the 31-minute expiry", async (_label, when) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: when });
+    try {
+      const harness = await checkoutHarness(when);
+      await harness.open();
+      expect(harness.created[0].expires_at).toBe(Math.floor(when.getTime() / 1000) + 1860);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

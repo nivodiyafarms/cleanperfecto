@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
-import { getOrCreateCheckoutSessionUrl } from "./create-checkout-attempt";
+import { getOrCreateCheckoutSessionUrl } from "./test-support/checkout-attempt-adapter";
 import {
   CHECKOUT_EXPIRED_REFRESH_MESSAGE,
   CheckoutAlreadySettlingError,
@@ -313,6 +313,7 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
             status: "open",
             url: "https://checkout.stripe.com/cs_mismatch",
             amount_subtotal: 50000,
+            payment_method_types: ["card"],
             created: Math.floor(Date.now() / 1000) - 60,
             expires_at: Math.floor(Date.now() / 1000) + 1800,
           })),
@@ -414,8 +415,9 @@ describe("getOrCreateCheckoutSessionUrl — offer checkout protection", () => {
 
     expect(callOrder[0]).toBe("assert");
     expect(callOrder[1]).toBe("expires");
-    expect(callOrder[2]?.startsWith("create:")).toBe(true);
-    const expiresAt = Number(callOrder[2]!.slice("create:".length));
+    expect(callOrder[2]).toBe("assert");
+    expect(callOrder[3]?.startsWith("create:")).toBe(true);
+    const expiresAt = Number(callOrder[3]!.slice("create:".length));
     expect(expiresAt).toBeGreaterThanOrEqual(before + FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS);
     expect(expiresAt).toBeLessThanOrEqual(after + FIRST_CLEANING_OFFER_CHECKOUT_TTL_SECONDS);
   });

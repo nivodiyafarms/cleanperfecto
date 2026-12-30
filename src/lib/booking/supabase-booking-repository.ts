@@ -3,6 +3,7 @@ import "server-only";
 import { createSupabaseInstantQuoteRepository } from "@/lib/instant-quote/supabase-repository";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { CustomerDefaultPaymentMethodPatch, CustomerStripeInfo, BookingRepository } from "./repository";
+import type { PaymentReviewReasonCode } from "./payment-review";
 import type {
   BookingOrderRow,
   BookingOrderStatus,
@@ -67,12 +68,14 @@ function toBookingOrderRow(row: Record<string, unknown>): BookingOrderRow {
   };
 }
 
+const optionalNumber = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
 function toPaymentAttemptRow(row: Record<string, unknown>): PaymentAttemptRow {
   return {
     id: row.id as string,
     bookingOrderId: row.booking_order_id as string,
     mode: row.mode as PaymentAttemptRow["mode"],
-    stripeCheckoutSessionId: row.stripe_checkout_session_id as string,
+    stripeCheckoutSessionId: (row.stripe_checkout_session_id as string | null) ?? null,
     stripeCustomerId: (row.stripe_customer_id as string | null) ?? null,
     stripeSetupIntentId: (row.stripe_setup_intent_id as string | null) ?? null,
     stripePaymentIntentId: (row.stripe_payment_intent_id as string | null) ?? null,
@@ -264,6 +267,13 @@ export function createSupabaseBookingRepository(): BookingRepository {
       return data ? toBookingOrderRow(data) : null;
     },
 
+    async findBookingOrderByClientRequestId(clientRequestId: string) {
+      if (typeof clientRequestId !== "string" || !clientRequestId) return null;
+      const { data, error } = await supabase.from("booking_orders").select().eq("client_request_id", clientRequestId).maybeSingle();
+      if (error) throw new Error(`[booking] booking_orders lookup by client request failed: ${error.message}`);
+      return data ? toBookingOrderRow(data) : null;
+    },
+
     async updateBookingOrderStatus(
       id: string,
       expectedStatus: BookingOrderStatus,
@@ -323,6 +333,117 @@ export function createSupabaseBookingRepository(): BookingRepository {
       return (data ?? []).map(toPaymentAttemptRow);
     },
 
+    async listPaymentReviewsForQuote(quoteRequestId: string) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .select("*, booking_orders!inner(quote_request_id)")
+        .eq("booking_orders.quote_request_id", quoteRequestId)
+        .not("review_required_at", "is", null)
+        .order("review_required_at", { ascending: false });
+      if (error) throw new Error(`[booking] payment review lookup failed: ${error.message}`);
+      return (data ?? []).map(toPaymentAttemptRow);
+    },
+
+    async listOpenPaymentAttemptsForQuote(quoteRequestId: string) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .select("*, booking_orders!inner(quote_request_id)")
+        .eq("booking_orders.quote_request_id", quoteRequestId)
+        .eq("status", "created")
+        .not("stripe_checkout_session_id", "is", null)
+        .gte("created_at", new Date(Date.now() - 60 * 60_000).toISOString())
+        .order("created_at", { ascending: false })
+        .limit(5);
+      if (error) throw new Error(`[booking] open checkout lookup failed: ${error.message}`);
+      return (data ?? []).map(toPaymentAttemptRow);
+    },
+
+    async reservePaymentAttempt(row) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .insert({
+          booking_order_id: row.bookingOrderId,
+          mode: row.mode,
+          stripe_checkout_session_id: null,
+          stripe_customer_id: row.stripeCustomerId,
+          amount: row.amount,
+          payment_method_type: row.paymentMethodType,
+          package_subtotal_before_ach_incentive: row.packageSubtotalBeforeAchIncentive,
+          ach_savings_amount: row.achSavingsAmount,
+          checkout_idempotency_key: row.reservation.idempotencyKey,
+          checkout_request_params: row.reservation.params,
+        })
+        .select()
+        .single();
+      if (error?.message.includes("PAYMENT_REVIEW_REQUIRED")) return { reserved: false, reason: "review_required" };
+      if (error?.message.includes("CHECKOUT_ATTEMPT_ACTIVE") || error?.message.includes("payment_attempts_one_live_per_booking_idx")) {
+        return { reserved: false, reason: "active_attempt" };
+      }
+      if (error || !data) throw new Error(`[booking] payment_attempts reservation failed: ${error?.message ?? "no row returned"}`);
+      return { reserved: true, attempt: toPaymentAttemptRow(data) };
+    },
+
+    async findPaymentAttemptByIdempotencyKey(idempotencyKey: string) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .select()
+        .eq("checkout_idempotency_key", idempotencyKey)
+        .maybeSingle();
+      if (error) throw new Error(`[booking] payment_attempts lookup by key failed: ${error.message}`);
+      return data ? toPaymentAttemptRow(data) : null;
+    },
+
+    async attachCheckoutSession(attemptId: string, sessionId: string) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .update({ stripe_checkout_session_id: sessionId })
+        .eq("id", attemptId)
+        .is("stripe_checkout_session_id", null)
+        .select()
+        .maybeSingle();
+      if (error) throw new Error(`[booking] payment_attempts session attach failed: ${error.message}`);
+      if (data) return toPaymentAttemptRow(data);
+      const current = await supabase.from("payment_attempts").select().eq("id", attemptId).single();
+      if (current.error || !current.data) {
+        throw new Error(`[booking] payment_attempts reload failed: ${current.error?.message ?? "no row returned"}`);
+      }
+      return toPaymentAttemptRow(current.data);
+    },
+
+    async cancelCheckoutReservation(attemptId: string) {
+      const { data, error } = await supabase
+        .from("payment_attempts")
+        .update({ status: "canceled" })
+        .eq("id", attemptId)
+        .eq("status", "created")
+        .is("stripe_checkout_session_id", null)
+        .select("id");
+      if (error) throw new Error(`[booking] payment_attempts reservation cancel failed: ${error.message}`);
+      return (data ?? []).length > 0;
+    },
+
+    async holdPaymentAttemptForReview(attemptId, review, evidence) {
+      const { error } = await supabase
+        .from("payment_attempts")
+        .update({
+          status: "processing",
+          review_required_at: review.requiredAt,
+          review_reason_code: review.reasonCode,
+          received_amount: review.receivedAmount,
+          received_subtotal: review.receivedSubtotal,
+          received_tax: review.receivedTax,
+          received_currency: review.receivedCurrency,
+          received_at: review.receivedAt,
+          received_stripe_customer_id: review.receivedStripeCustomerId,
+          ...(evidence.stripeSetupIntentId ? { stripe_setup_intent_id: evidence.stripeSetupIntentId } : {}),
+          ...(evidence.stripePaymentIntentId ? { stripe_payment_intent_id: evidence.stripePaymentIntentId } : {}),
+        })
+        .eq("id", attemptId)
+        .is("review_required_at", null)
+        .neq("status", "completed");
+      if (error) throw new Error(`[booking] payment_attempts review hold failed: ${error.message}`);
+    },
+
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {
       const { data, error } = await supabase
         .from("payment_attempts")
@@ -361,10 +482,15 @@ export function createSupabaseBookingRepository(): BookingRepository {
       if (patch.stripeSetupIntentId !== undefined) dbPatch.stripe_setup_intent_id = patch.stripeSetupIntentId;
       if (patch.stripePaymentIntentId !== undefined) dbPatch.stripe_payment_intent_id = patch.stripePaymentIntentId;
 
-      const { error } = await supabase
+      let query = supabase
         .from("payment_attempts")
         .update(dbPatch)
-        .eq("stripe_checkout_session_id", sessionId);
+        .eq("stripe_checkout_session_id", sessionId)
+        .is("review_required_at", null);
+      // Late or duplicate events never regress a settled attempt.
+      if (patch.status === "processing" || patch.status === "expired") query = query.eq("status", "created");
+      if (patch.status === "failed") query = query.in("status", ["created", "processing"]);
+      const { error } = await query;
       if (error) {
         throw new Error(`[booking] payment_attempts status update failed: ${error.message}`);
       }

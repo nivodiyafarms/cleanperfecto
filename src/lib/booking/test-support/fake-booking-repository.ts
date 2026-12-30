@@ -56,6 +56,10 @@ export function createFakeBookingRepository(
   const paymentAttemptsById = new Map<string, PaymentAttemptRow>();
   const paymentAttemptsBySessionId = new Map<string, string>();
 
+  const LIVE = ["created", "processing", "completed"];
+  const attemptsForQuote = (quoteId: string) =>
+    [...paymentAttemptsById.values()].filter((a) => bookingOrdersById.get(a.bookingOrderId)?.quoteRequestId === quoteId);
+
   const prepaidPackagesByBookingOrderId = new Map<string, NewPrepaidPackageRow & { id: string }>();
 
   const webhookEventsByStripeId = new Map<string, FakeWebhookEventRow>();
@@ -114,6 +118,11 @@ export function createFakeBookingRepository(
       return created;
     },
 
+    async findBookingOrderByClientRequestId(clientRequestId: string) {
+      const id = bookingOrdersByClientRequestId.get(clientRequestId);
+      return id ? (bookingOrdersById.get(id) ?? null) : null;
+    },
+
     async findBookingOrderById(id: string) {
       return bookingOrdersById.get(id) ?? null;
     },
@@ -145,6 +154,63 @@ export function createFakeBookingRepository(
 
     async listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]> {
       return [...paymentAttemptsById.values()].filter((attempt) => attempt.bookingOrderId === bookingOrderId);
+    },
+
+    async listPaymentReviewsForQuote(quoteRequestId: string) {
+      return attemptsForQuote(quoteRequestId).filter((a) => a.review);
+    },
+
+    async listOpenPaymentAttemptsForQuote(quoteRequestId: string) {
+      return attemptsForQuote(quoteRequestId).filter((a) => a.status === "created" && a.stripeCheckoutSessionId);
+    },
+
+    // Mirrors the payment_attempts_guard trigger: check and insert are synchronous, hence atomic.
+    async reservePaymentAttempt(row) {
+      const quoteId = bookingOrdersById.get(row.bookingOrderId)?.quoteRequestId;
+      if (quoteId && attemptsForQuote(quoteId).some((a) => a.review)) return { reserved: false, reason: "review_required" };
+      if ([...paymentAttemptsById.values()].some((a) => a.bookingOrderId === row.bookingOrderId && LIVE.includes(a.status))) {
+        return { reserved: false, reason: "active_attempt" };
+      }
+      const attempt: PaymentAttemptRow = {
+        ...row,
+        reservation: JSON.parse(JSON.stringify(row.reservation)),
+        id: randomUUID(),
+        stripeCheckoutSessionId: null,
+        stripeSetupIntentId: null,
+        stripePaymentIntentId: null,
+        currency: "usd",
+        status: "created",
+        createdAt: new Date().toISOString(),
+        review: null,
+      };
+      paymentAttemptsById.set(attempt.id, attempt);
+      return { reserved: true, attempt };
+    },
+
+    async findPaymentAttemptByIdempotencyKey(key: string) {
+      return [...paymentAttemptsById.values()].find((a) => a.reservation?.idempotencyKey === key) ?? null;
+    },
+
+    async attachCheckoutSession(attemptId: string, sessionId: string) {
+      const existing = paymentAttemptsById.get(attemptId)!;
+      if (existing.stripeCheckoutSessionId) return existing;
+      const next = { ...existing, stripeCheckoutSessionId: sessionId };
+      paymentAttemptsById.set(attemptId, next);
+      paymentAttemptsBySessionId.set(sessionId, attemptId);
+      return next;
+    },
+
+    async cancelCheckoutReservation(attemptId: string) {
+      const existing = paymentAttemptsById.get(attemptId);
+      if (!existing || existing.status !== "created" || existing.stripeCheckoutSessionId) return false;
+      paymentAttemptsById.set(attemptId, { ...existing, status: "canceled" });
+      return true;
+    },
+
+    async holdPaymentAttemptForReview(attemptId, review, evidence) {
+      const existing = paymentAttemptsById.get(attemptId);
+      if (!existing || existing.review || existing.status === "completed") return;
+      paymentAttemptsById.set(attemptId, { ...existing, ...evidence, status: "processing", review });
     },
 
     async insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow> {
@@ -183,7 +249,9 @@ export function createFakeBookingRepository(
       const id = paymentAttemptsBySessionId.get(sessionId);
       if (!id) return;
       const existing = paymentAttemptsById.get(id);
-      if (!existing) return;
+      if (!existing || existing.review) return;
+      if ((patch.status === "processing" || patch.status === "expired") && existing.status !== "created") return;
+      if (patch.status === "failed" && existing.status !== "created" && existing.status !== "processing") return;
       paymentAttemptsById.set(id, {
         ...existing,
         status: patch.status,

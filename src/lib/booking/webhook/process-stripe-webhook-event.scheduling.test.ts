@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import { createFakeSchedulingRepository } from "@/lib/scheduling/test-support/fake-scheduling-repository";
-import { createFakeBookingRepository } from "../test-support/fake-booking-repository";
+import { createFakeBookingRepository } from "../test-support/webhook-fixture-repository";
 import type { NewBookingOrderRow } from "../types";
 import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 
@@ -12,7 +12,7 @@ import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 
 function fakeStripe(): Stripe {
   return {
-    setupIntents: { retrieve: vi.fn(async () => ({ status: "succeeded" })) },
+    setupIntents: { retrieve: vi.fn(async (id: string) => ({ id, status: "succeeded", customer: "cus_1" })) },
     paymentIntents: { retrieve: vi.fn(async () => ({ status: "succeeded" })) },
   } as unknown as Stripe;
 }

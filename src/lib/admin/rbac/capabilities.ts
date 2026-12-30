@@ -40,6 +40,7 @@ export type AdminCapability =
   | "schedule_visit_operations" // confirm / reschedule / reassign / cancel a service visit
   | "complete_service_visit"
   | "record_external_payment" // ONLY through the existing frozen/system-derived amount flow — see record-external-payment.ts
+  | "view_payment_reviews" // read-only view of held checkout payments on the Quotes pages
   | "customer_portal_operations" // availability, cleaners, consent, notifications — routine admin-side operational actions
   | "create_agreed_quote" // create/revise/resend/renew/cancel an admin-entered agreed-quote onboarding invitation — see create-agreed-quote.ts. The reference-price discount check (an agreed total below what calculateEstimate would produce) additionally requires financial_correction, asserted separately at the call site — never folded into this capability.
   // Owner-only — privileged financial/administrative actions.
@@ -56,6 +57,7 @@ const OPERATIONS_CAPABILITIES: ReadonlySet<AdminCapability> = new Set<AdminCapab
   "schedule_visit_operations",
   "complete_service_visit",
   "record_external_payment",
+  "view_payment_reviews",
   "customer_portal_operations",
   "create_agreed_quote",
 ]);

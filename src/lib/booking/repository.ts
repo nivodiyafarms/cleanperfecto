@@ -1,5 +1,8 @@
 import type { CompletedServiceHistoryRepository } from "@/lib/instant-quote/eligibility-repository";
+import type { PaymentReview } from "./payment-review";
 import type {
+  NewPaymentAttemptReservation,
+  ReservePaymentAttemptResult,
   BookingOrderRow,
   BookingOrderStatus,
   NewBookingOrderRow,
@@ -72,9 +75,25 @@ export interface BookingRepository extends CompletedServiceHistoryRepository {
   findActivePaymentAttempt(bookingOrderId: string): Promise<PaymentAttemptRow | null>;
   /** The (status='completed') attempt that actually settled this booking order, if any — the original PaymentIntent a prepaid-package cancellation refund is issued against. See refund-prepaid-package.ts. Distinct from findActivePaymentAttempt, which only ever finds a still-open one. */
   findCompletedPaymentAttemptForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow | null>;
-  /** Every attempt for this booking, oldest first. One read gives both the duplicate-checkout checks and the index for the next idempotency key. */
+  findBookingOrderByClientRequestId(clientRequestId: string): Promise<BookingOrderRow | null>;
+
+  /** Every attempt for this booking, oldest first. */
   listPaymentAttemptsForBookingOrder(bookingOrderId: string): Promise<PaymentAttemptRow[]>;
+  /** Attempts under review on any booking made from this quote. */
+  listPaymentReviewsForQuote(quoteRequestId: string): Promise<PaymentAttemptRow[]>;
+  /** Open ('created') attempts with a recorded session on any booking made from this quote. */
+  listOpenPaymentAttemptsForQuote(quoteRequestId: string): Promise<PaymentAttemptRow[]>;
+  /** Atomic database reservation, enforced by the payment_attempts guard trigger and unique index. */
+  reservePaymentAttempt(row: NewPaymentAttemptReservation): Promise<ReservePaymentAttemptResult>;
+  findPaymentAttemptByIdempotencyKey(idempotencyKey: string): Promise<PaymentAttemptRow | null>;
+  /** Records the session once. Returns the current row, which may already carry a session. */
+  attachCheckoutSession(attemptId: string, sessionId: string): Promise<PaymentAttemptRow>;
+  /** Releases a reservation that never produced a session. False when a session was attached meanwhile. */
+  cancelCheckoutReservation(attemptId: string): Promise<boolean>;
+  /** Write-once hold (status stays 'processing'). Never touches a completed or already-held attempt. */
+  holdPaymentAttemptForReview(attemptId: string, review: PaymentReview, evidence: Omit<PaymentAttemptStatusPatch, "status">): Promise<void>;
   insertPaymentAttempt(row: NewPaymentAttemptRow): Promise<PaymentAttemptRow>;
+  /** No-op on an attempt held for review. */
   updatePaymentAttemptBySessionId(sessionId: string, patch: PaymentAttemptStatusPatch): Promise<void>;
   findPaymentAttemptBySessionId(sessionId: string): Promise<PaymentAttemptRow | null>;
 

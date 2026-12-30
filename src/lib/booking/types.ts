@@ -1,3 +1,4 @@
+import type { PaymentReview } from "./payment-review";
 import type {
   AddOnId,
   CalculationInput,
@@ -248,7 +249,8 @@ export interface PaymentAttemptRow {
   id: string;
   bookingOrderId: string;
   mode: PaymentAttemptMode;
-  stripeCheckoutSessionId: string;
+  /** Null only while a reserved attempt has no recorded Stripe session. */
+  stripeCheckoutSessionId: string | null;
   stripeCustomerId: string | null;
   stripeSetupIntentId: string | null;
   stripePaymentIntentId: string | null;
@@ -258,7 +260,25 @@ export interface PaymentAttemptRow {
   paymentMethodType: PaymentMethodType | null;
   packageSubtotalBeforeAchIncentive: number | null;
   achSavingsAmount: number | null;
+  createdAt?: string | null;
+  /** Absent on attempts created before database reservations existed. */
+  reservation?: CheckoutReservation | null;
+  review?: PaymentReview | null;
 }
+
+/** The exact Stripe create request for one attempt, replayed unchanged on retry. */
+export interface CheckoutReservation {
+  idempotencyKey: string;
+  params: Record<string, unknown>;
+}
+
+export type NewPaymentAttemptReservation = Omit<NewPaymentAttemptRow, "stripeCheckoutSessionId"> & {
+  reservation: CheckoutReservation;
+};
+
+export type ReservePaymentAttemptResult =
+  | { reserved: true; attempt: PaymentAttemptRow }
+  | { reserved: false; reason: "active_attempt" | "review_required" };
 
 export interface NewPaymentAttemptRow {
   bookingOrderId: string;

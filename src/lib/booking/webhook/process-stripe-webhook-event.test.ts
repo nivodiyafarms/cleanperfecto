@@ -1,6 +1,6 @@
 ﻿import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
-import { createFakeBookingRepository } from "../test-support/fake-booking-repository";
+import { createFakeBookingRepository } from "../test-support/webhook-fixture-repository";
 import { claimWebhookEvent } from "./claim-webhook-event";
 import { createFakeSchedulingRepository } from "@/lib/scheduling/test-support/fake-scheduling-repository";
 import { createFakeVisitPaymentGateway } from "@/lib/payments/test-support/fake-visit-payment-gateway";
@@ -27,7 +27,8 @@ function fakeStripe(
   const paymentMethodType = overrides.paymentMethodType ?? "card";
   return {
     setupIntents: {
-      retrieve: vi.fn(async () => ({
+      retrieve: vi.fn(async (id: string) => ({
+        id,
         status: overrides.setupIntentStatus ?? "succeeded",
         payment_method: overrides.setupIntentPaymentMethod ?? "pm_new",
         customer: "cus_1",
@@ -167,6 +168,7 @@ function checkoutSessionEvent(
         customer: "cus_1",
         amount_subtotal: 60000,
         amount_total: 60000,
+        total_details: { amount_tax: 0, amount_discount: 0, amount_shipping: 0 },
         created,
         expires_at: created + 31 * 60,
         ...session,
@@ -277,7 +279,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
         payment_intent: "pi_tax_1",
         amount_subtotal: 60000,
         amount_total: 64950,
-        total_details: { amount_tax: 4950 } as Stripe.Checkout.Session.TotalDetails,
+        total_details: { amount_tax: 4950, amount_discount: 0, amount_shipping: 0 } as Stripe.Checkout.Session.TotalDetails,
         metadata: { booking_order_id: bookingOrder.id },
       }),
       undefined,
@@ -310,7 +312,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
         payment_intent: "pi_tax_2",
         amount_subtotal: 60000,
         amount_total: 60000,
-        total_details: { amount_tax: 0 } as Stripe.Checkout.Session.TotalDetails,
+        total_details: { amount_tax: 0, amount_discount: 0, amount_shipping: 0 } as Stripe.Checkout.Session.TotalDetails,
         metadata: { booking_order_id: bookingOrder.id },
       })
     );
@@ -320,7 +322,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
     expect(pkg.totalAmountPaid).toBe(600);
   });
 
-  it("activates with tax left null when the session carries no total_details but its total matches", async () => {
+  it("holds for review when the session carries no total_details, even if its total matches", async () => {
     const { repo, state } = createFakeBookingRepository();
     const bookingOrder = await repo.insertBookingOrder(minimalBookingOrderInput("prepaid_package"));
     await repo.updateBookingOrderStatus(bookingOrder.id, "draft", "awaiting_payment");
@@ -339,11 +341,8 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
       })
     );
 
-    const pkg = state.prepaidPackagesByBookingOrderId.get(bookingOrder.id)!;
-    expect(pkg.packageTotalPaid).toBe(600); // the one value never allowed to go missing
-    expect(pkg.taxAmount).toBeNull();
-    expect(pkg.totalAmountPaid).toBe(600);
-    expect(pkg.stripeTaxTransactionId).toBeNull();
+    expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
+    expect((await repo.findPaymentAttemptBySessionId("cs_tax_3"))?.review?.reasonCode).toBe("missing_payment_details");
   });
 
   it("a redelivered/duplicate webhook never double-activates or double-records tax — exactly one package, first delivery's values win", async () => {
@@ -359,7 +358,7 @@ describe("processStripeWebhookEvent — prepaid package tax accounting", () => {
       payment_intent: "pi_tax_4",
       amount_subtotal: 60000,
       amount_total: 64950,
-      total_details: { amount_tax: 4950 } as Stripe.Checkout.Session.TotalDetails,
+      total_details: { amount_tax: 4950, amount_discount: 0, amount_shipping: 0 } as Stripe.Checkout.Session.TotalDetails,
       metadata: { booking_order_id: bookingOrder.id },
     });
 
@@ -988,5 +987,26 @@ describe("processStripeWebhookEvent — out-of-window setup completion", () => {
     expect((await repo.findPaymentAttemptBySessionId("cs_setup_oob"))?.status).toBe("processing");
     expect(state.prepaidPackagesByBookingOrderId.size).toBe(0);
     errorSpy.mockRestore();
+  });
+});
+
+describe("Final Total exclusion", () => {
+  it("settles a Final Total payment after the December cutoff without checkout validation", async () => {
+    const { schedulingRepo, gateway, visitId, paymentIntentId } = await seedChargedVisitForWebhookTest();
+    const { repo } = createFakeBookingRepository();
+    const order = await repo.insertBookingOrder({
+      ...minimalBookingOrderInput("normal"),
+      pricingSnapshot: { input: { asOf: new Date("2026-12-20T12:00:00-06:00"), lockedFirstCleaningOfferPercent: 20 } as never, result: {} as never },
+    });
+    const lookups = [
+      vi.spyOn(repo, "findPaymentAttemptBySessionId"),
+      vi.spyOn(repo, "findPaymentAttemptByIdempotencyKey"),
+      vi.spyOn(repo, "holdPaymentAttemptForReview"),
+    ];
+    const event = paymentIntentEvent("payment_intent.succeeded", { id: paymentIntentId, metadata: { booking_order_id: order.id } });
+    event.created = Math.floor(new Date("2027-01-10T12:00:00-06:00").getTime() / 1000);
+    await processStripeWebhookEvent(fakeStripe(), repo, event, schedulingRepo, undefined, gateway);
+    expect((await schedulingRepo.findServiceVisitPaymentByVisitId(visitId))!.status).toBe("paid");
+    for (const spy of lookups) expect(spy).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { listAdminPaymentReviews } from "@/lib/admin/queries/payment-reviews";
+import { PaymentReviewBadge, PaymentReviewFilterList, PaymentReviewWarning } from "@/components/admin/PaymentReviewNotice";
 import { listAdminQuotes } from "@/lib/admin/queries/quotes";
 import { parsePage, type AdminQuoteStatus } from "@/lib/admin/quotes/quote-status";
 import { formatInstant, formatMoney } from "@/lib/admin/format";
@@ -34,17 +36,28 @@ function pageHref(search: string, page: number): string {
 export default async function AdminQuotesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[]; page?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; page?: string | string[]; review?: string | string[] }>;
 }) {
   const params = await searchParams;
   const search = (Array.isArray(params.q) ? params.q[0] : params.q) ?? "";
   const page = parsePage(params.page);
+  const reviews = await listAdminPaymentReviews();
+  if (params.review === "1") {
+    return (
+      <div>
+        <h1 className="text-xl font-semibold text-foreground">Quotes</h1>
+        <PaymentReviewFilterList reviews={reviews} />
+      </div>
+    );
+  }
+  const heldQuotes = new Set(reviews.map((review) => review.quoteId));
   const result = await listAdminQuotes({ search, page });
 
   return (
     <div>
       <h1 className="text-xl font-semibold text-foreground">Quotes</h1>
       <p className="mt-1 text-sm text-muted">Every quote request, with its selected extras and booking outcome.</p>
+      <PaymentReviewWarning reviews={reviews} />
 
       <form method="get" action="/admin/quotes" role="search" className="mt-4 flex flex-col gap-2 sm:flex-row">
         <label htmlFor="admin-quotes-search" className="sr-only">
@@ -86,6 +99,7 @@ export default async function AdminQuotesPage({
                     <p className="min-w-0 break-words font-medium text-foreground">{quote.name}</p>
                     <StatusPill status={quote.status} />
                   </div>
+                  {heldQuotes.has(quote.id) && <div className="mt-2"><PaymentReviewBadge /></div>}
                   <p className="mt-1 break-words text-muted">{quote.email ?? quote.phone ?? "No contact on file"}</p>
                   <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-muted">
                     <span>{serviceLabel(quote.cleaningType, quote.serviceId)}</span>
@@ -126,6 +140,7 @@ export default async function AdminQuotesPage({
                     <td className="px-4 py-3">{quote.amount !== null ? formatMoney(quote.amount) : "—"}</td>
                     <td className="px-4 py-3">
                       <StatusPill status={quote.status} />
+                      {heldQuotes.has(quote.id) && <div className="mt-1"><PaymentReviewBadge /></div>}
                     </td>
                   </tr>
                 ))}

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
+import { renderToStaticMarkup } from "react-dom/server";
+import { NextRequest } from "next/server";
 import { calculateEstimate } from "@/lib/pricing/calculate-estimate";
 import type { CalculationInput, CalculationResult } from "@/lib/pricing/types";
 import { createFakeSchedulingRepository } from "@/lib/scheduling/test-support/fake-scheduling-repository";
@@ -35,6 +37,7 @@ vi.mock("@/lib/consent/consent-repository", () => ({ createSupabaseConsentReposi
 vi.mock("@/lib/instant-quote/supabase-agreed-quote-invitation-repository", () => ({
   createSupabaseAgreedQuoteInvitationRepository: () => h.invitation,
 }));
+vi.mock("@/lib/customer-portal/require-customer", () => ({ requireCustomer: async () => ({ customerId: "customer-1" }) }));
 vi.mock("./stripe/client", () => ({ getStripeClient: () => h.stripe }));
 vi.mock("./email/send-normal-booking-confirmation-emails", () => ({ sendNormalBookingConfirmationEmails: async () => {} }));
 vi.mock("./email/send-prepaid-package-success-emails", () => ({ sendPrepaidPackageSuccessEmails: async () => {} }));
@@ -56,6 +59,10 @@ import { processStripeWebhookEvent } from "./webhook/process-stripe-webhook-even
 import { claimAndProcessStripeWebhookEvent } from "./webhook/claim-and-process-stripe-webhook-event";
 import { CHECKOUT_EXPIRED_REFRESH_MESSAGE, OFFER_REFRESH_REQUIRED_MESSAGE } from "./resolve-quote-offer-as-of";
 import { applyAchIncentive } from "./ach-incentive";
+import { PAYMENT_REVIEW_CUSTOMER_MESSAGE, SETUP_REVIEW_CUSTOMER_MESSAGE } from "./payment-review";
+import BookingStatusPage from "@/app/booking/[bookingOrderId]/page";
+import QuoteBookingPage from "@/app/quote/[quoteId]/booking/page";
+import { GET as addCard } from "@/app/booking/[bookingOrderId]/add-card/route";
 import { createPaymentMethodSetupCheckoutSession } from "@/lib/payments/create-payment-method-setup";
 
 type CreateParams = Stripe.Checkout.SessionCreateParams;
@@ -73,6 +80,8 @@ let sessions: Map<string, FakeSession>;
 let createCalls: Array<{ params: CreateParams; key: string | undefined }>;
 let onCustomerLookup: (() => void) | null;
 let intentOverrides: Record<string, unknown>;
+let setupOverrides: Record<string, unknown>;
+let createError: Error | null;
 const expire = vi.fn();
 
 function fakeStripe(): Stripe {
@@ -85,6 +94,7 @@ function fakeStripe(): Stripe {
           const key = opts?.idempotencyKey;
           createCalls.push({ params, key });
           await Promise.resolve();
+          if (createError) throw createError;
           const prior = key ? byKey.get(key) : undefined;
           if (prior) {
             if (prior.body !== JSON.stringify(params)) throw Object.assign(new Error("idempotency"), { type: "StripeIdempotencyError" });
@@ -117,7 +127,7 @@ function fakeStripe(): Stripe {
         return {};
       },
     },
-    setupIntents: { retrieve: async () => ({ status: "succeeded", payment_method: null, customer: "cus_1" }) },
+    setupIntents: { retrieve: async (id: string) => ({ id, status: "succeeded", payment_method: null, customer: "cus_1", ...setupOverrides }) },
     paymentIntents: {
       retrieve: async (id: string) => ({
         status: "succeeded", customer: "cus_1", currency: sessionForIntent(id).currency,
@@ -144,7 +154,7 @@ function seed(input: CalculationInput, result: CalculationResult = calculateEsti
     serviceAddressLine1: "1 Test Ave", serviceAddressLine2: null, serviceCity: "Frisco", serviceState: "TX",
   };
   booking = createFakeBookingRepository({
-    quotes: { "quote-1": quote },
+    quotes: { "quote-1": quote, "quote-2": { ...quote, id: "quote-2" } },
     customers: { "customer-1": { id: "customer-1", name: "Jamie", email: "cust@example.com", phone: "+14695550000", stripeCustomerId: "cus_1", stripeDefaultPaymentMethodId: null, stripePaymentMethodBrand: null, stripePaymentMethodLast4: null } },
   });
   h.booking = booking.repo;
@@ -175,6 +185,9 @@ function completed(id = "cs_1", overrides: Record<string, unknown> = {}, type = 
   Object.assign(s, { status: "complete" }, s.mode === "setup" ? { setup_intent: `seti_${id}` } : { payment_status: "paid", payment_intent: `pi_${id}` }, overrides);
   return { id: `evt_${id}_${type}`, type, livemode: false, created: Math.floor(Date.now() / 1000), data: { object: { ...s } } } as unknown as Stripe.Event;
 }
+const html = async (page: Promise<React.ReactElement>) => renderToStaticMarkup(await page).replace(/&#x27;/g, "'");
+const statusPage = () => html(BookingStatusPage({ params: Promise.resolve({ bookingOrderId: order().id }) }));
+const quotePage = () => html(QuoteBookingPage({ params: Promise.resolve({ quoteId: "quote-1" }), searchParams: Promise.resolve({}) }));
 const deliver = (event: Stripe.Event) => processStripeWebhookEvent(h.stripe as Stripe, booking.repo, event);
 
 /** Accepts consent up front, then releases two requests into checkout creation together. */
@@ -208,6 +221,8 @@ beforeEach(() => {
   createCalls = [];
   onCustomerLookup = null;
   intentOverrides = {};
+  setupOverrides = {};
+  createError = null;
   expire.mockClear();
   h.newYearEndsAt = null;
   h.stripe = fakeStripe();
@@ -222,7 +237,7 @@ afterEach(() => {
 });
 
 describe.each([["normal", bookNormal, "pending_confirmation"], ["prepaid", bookPrepaid, "payment_completed"]] as const)("%s checkout action", (_name, book, done) => {
-  it.each([[DECEMBER, 20], [JANUARY, 15]])("opens a 31-minute session at %s for %i%%", async (when, percent) => {
+  it.each([[DECEMBER, 20], [JANUARY, 15]])("opens a 31-minute session at %s for %i percent", async (when, percent) => {
     at(when);
     seed(calcInput(when));
     expect((await book()).url).toBe(first().url);
@@ -303,24 +318,118 @@ describe.each([["normal", bookNormal, "pending_confirmation"], ["prepaid", bookP
 
   it.each([0, 2000])("creates one session for concurrent requests %ims apart", async (gap) => {
     const results = await concurrently(() => book(), () => book(), gap);
-    expect(createCalls).toHaveLength(2);
-    expect(createCalls[1].key).toBe(createCalls[0].key);
+    for (const call of createCalls) expect(call).toEqual(createCalls[0]);
     expect(sessions.size).toBe(1);
     expect(attempts()).toHaveLength(1);
     expect(results.map((r) => r.url)).toEqual([first().url, first().url]);
   });
 
   it("recovers the original session when recording it failed", async () => {
-    const insert = booking.repo.insertPaymentAttempt;
-    booking.repo.insertPaymentAttempt = async () => { throw new Error("db down"); };
+    const insert = booking.repo.attachCheckoutSession;
+    booking.repo.attachCheckoutSession = async () => { throw new Error("db down"); };
     expect((await book()).stage).toBe("failed");
     const expiry = first().expires_at;
-    booking.repo.insertPaymentAttempt = insert;
+    expect(attempts()[0].reservation?.params.expires_at).toBe(expiry);
+    booking.repo.attachCheckoutSession = insert;
     vi.setSystemTime(Date.now() + 30_000);
     expect((await book()).url).toBe(first().url);
     expect(sessions.size).toBe(1);
     expect(first().expires_at).toBe(expiry);
-    expect(createCalls[1].key).toBe(createCalls[0].key);
+    expect(createCalls[1]).toEqual(createCalls[0]);
+    expect(attempts()[0].stripeCheckoutSessionId).toBe("cs_1");
+  });
+
+  it("adopts the original session on a late retry without replaying a stale expiry", async () => {
+    const attach = booking.repo.attachCheckoutSession;
+    booking.repo.attachCheckoutSession = async () => { throw new Error("db down"); };
+    await book();
+    booking.repo.attachCheckoutSession = attach;
+    vi.setSystemTime(Date.now() + 600_000);
+    expect((await book()).url).toBe(first().url);
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("releases an abandoned reservation only after in-flight requests are over", async () => {
+    createError = Object.assign(new Error("network"), { type: "StripeConnectionError" });
+    await book();
+    createError = null;
+    vi.setSystemTime(Date.now() + 120_000);
+    expect((await book()).stage).toBe("failed");
+    vi.setSystemTime(Date.now() + 300_000);
+    expect((await book()).url).toBe(first().url);
+    expect(attempts().map((a) => a.status)).toEqual(["canceled", "created"]);
+  });
+
+  it("releases the reservation when Stripe definitively rejects it", async () => {
+    createError = Object.assign(new Error("bad"), { type: "StripeInvalidRequestError", statusCode: 400 });
+    await book();
+    expect(attempts()[0].status).toBe("canceled");
+    createError = null;
+    expect((await book()).url).toBe(first().url);
+  });
+
+  it("cancels the reservation when the cutoff passes while reserving", async () => {
+    at(BEFORE_CUTOFF);
+    const reserve = booking.repo.reservePaymentAttempt;
+    booking.repo.reservePaymentAttempt = async (row) => { at(AFTER_CUTOFF); return reserve(row); };
+    expect((await book()).stage).toBe("offer_refresh_required");
+    expect(createCalls).toHaveLength(0);
+    expect(attempts()[0].status).toBe("canceled");
+  });
+
+  it("resumes an authorized session after the cutoff without extending it", async () => {
+    at(BEFORE_CUTOFF);
+    await book();
+    const expiry = first().expires_at;
+    at(AFTER_CUTOFF);
+    expect((await book()).url).toBe(first().url);
+    expect(await quotePage()).toContain(first().url);
+    expect((await book({ clientRequestId: "req-new" })).stage).toBe("offer_refresh_required");
+    expect(first().expires_at).toBe(expiry);
+    vi.setSystemTime((expiry + 1) * 1000);
+    expect((await book()).stage).toBe("offer_refresh_required");
+    expect(await quotePage()).not.toContain(first().url);
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("fulfills a webhook delivered days later", async () => {
+    await book();
+    const event = completed();
+    at("2026-12-23T12:00:00-06:00");
+    await deliver(event);
+    expect(order().status).toBe(done);
+  });
+
+  it("links a reserved attempt when a webhook arrives before its session id is saved", async () => {
+    const attach = booking.repo.attachCheckoutSession;
+    booking.repo.attachCheckoutSession = async () => { throw new Error("db down"); };
+    await book();
+    booking.repo.attachCheckoutSession = attach;
+    await deliver(completed("cs_1", { status: "expired", payment_status: "unpaid" }, "checkout.session.expired"));
+    expect(attempts()[0]).toMatchObject({ stripeCheckoutSessionId: "cs_1", status: "expired" });
+  });
+
+  it("shows review copy and blocks retries from a refreshed page", async () => {
+    await book();
+    expect(await statusPage()).toContain("Please wait about 10 seconds");
+    await deliver(completed("cs_1", { customer: "cus_other" }));
+    const message = _name === "prepaid" ? PAYMENT_REVIEW_CUSTOMER_MESSAGE : SETUP_REVIEW_CUSTOMER_MESSAGE;
+    const page = await statusPage();
+    expect(page).toContain(message);
+    expect(page).not.toContain("Please wait");
+    expect(await quotePage()).toContain(message);
+    expect(await book({ clientRequestId: "refreshed" })).toMatchObject({ stage: "failed", message });
+    expect(await bookNormal({ clientRequestId: "cardless", paymentPath: "pay_after_service" })).toMatchObject({ stage: "failed", message });
+    at(JANUARY);
+    expect(await book({ clientRequestId: "later" })).toMatchObject({ stage: "failed", message });
+    expect(booking.state.bookingOrdersById.size).toBe(1);
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("does not block a later booking from another quote", async () => {
+    await book();
+    await deliver(completed());
+    expect((await book({ quoteId: "quote-2", clientRequestId: "req-2" })).url).toContain("cs_2");
   });
 
   it("never opens another session after completion", async () => {
@@ -374,6 +483,8 @@ describe("prepaid payment validation", () => {
     ["missing currency", () => ({ currency: null })],
     ["other customer", () => ({ customer: "cus_other" })],
     ["missing customer", () => ({ customer: null })],
+    ["missing tax details", () => ({ total_details: null })],
+    ["missing discount", () => ({ total_details: { amount_tax: 0 } })],
     ["missing payment intent", () => ({ payment_intent: null })],
   ])("holds %s", async (_label, overrides) => {
     await bookPrepaid();
@@ -381,6 +492,7 @@ describe("prepaid payment validation", () => {
     expect(packages()).toHaveLength(0);
     expect(order().status).toBe("awaiting_payment");
     expect(attempts()[0].status).toBe("processing");
+    expect(attempts()[0].review?.reasonCode).toBeTruthy();
     expect((await bookPrepaid()).stage).toBe("failed");
     expect(sessions.size).toBe(1);
   });
@@ -391,6 +503,58 @@ describe("prepaid payment validation", () => {
     await deliver(completed());
     expect(packages()).toHaveLength(0);
     expect(attempts()[0].stripePaymentIntentId).toBe("pi_cs_1");
+  });
+
+  it("durably records the received payment and never reclassifies or fulfills it", async () => {
+    await bookPrepaid();
+    const c = cents();
+    await deliver(completed("cs_1", { amount_subtotal: c - 1000, amount_total: c - 500, total_details: { amount_tax: 500, amount_discount: 0, amount_shipping: 0 } }));
+    const held = attempts()[0];
+    const iso = new Date(DECEMBER).toISOString();
+    expect(held).toMatchObject({ status: "processing", stripePaymentIntentId: "pi_cs_1", review: {
+      reasonCode: "amount_mismatch", requiredAt: iso, receivedAt: iso, receivedAmount: (c - 500) / 100,
+      receivedSubtotal: (c - 1000) / 100, receivedTax: 5, receivedCurrency: "usd", receivedStripeCustomerId: "cus_1",
+    } });
+    await deliver(completed("cs_1", {}, "checkout.session.async_payment_failed"));
+    await deliver(completed("cs_1", {}, "checkout.session.expired"));
+    await deliver(completed("cs_1", { amount_subtotal: c, amount_total: c, total_details: { amount_tax: 0, amount_discount: 0 } }));
+    expect(attempts()[0]).toEqual(held);
+    expect(packages()).toHaveLength(0);
+  });
+
+  it("retries the webhook when saving the review fails", async () => {
+    await bookPrepaid();
+    const event = completed("cs_1", { currency: "eur" });
+    const hold = booking.repo.holdPaymentAttemptForReview;
+    booking.repo.holdPaymentAttemptForReview = async () => { throw new Error("db timeout"); };
+    expect((await claimAndProcessStripeWebhookEvent(h.stripe as Stripe, booking.repo, event)).outcome).toBe("failed");
+    booking.repo.holdPaymentAttemptForReview = hold;
+    expect((await claimAndProcessStripeWebhookEvent(h.stripe as Stripe, booking.repo, event)).outcome).toBe("processed");
+    expect(attempts()[0].review?.reasonCode).toBe("currency_mismatch");
+  });
+
+  it("holds an ACH attempt whose savings do not match", async () => {
+    await bookPrepaid({ paymentMethod: "us_bank_account" });
+    attempts()[0].achSavingsAmount = 50;
+    await deliver(completed());
+    expect(attempts()[0].review?.reasonCode).toBe("authorization_mismatch");
+  });
+
+  it("holds a settlement on a released attempt when another attempt is live", async () => {
+    await bookPrepaid();
+    await booking.repo.updatePaymentAttemptBySessionId("cs_1", { status: "expired" });
+    await bookPrepaid();
+    await deliver(completed("cs_1"));
+    expect(attempts()[0].review?.reasonCode).toBe("duplicate_settlement");
+    expect(packages()).toHaveLength(0);
+  });
+
+  it.each([[{ customer: null }, "customer_mismatch"], [{ customer: "cus_other" }, "customer_mismatch"], [{ id: "seti_other" }, "booking_mismatch"]])("holds a setup with %o", async (overrides, code) => {
+    await bookNormal();
+    setupOverrides = overrides;
+    await deliver(completed());
+    expect(order().status).toBe("awaiting_payment_method");
+    expect(attempts()[0]).toMatchObject({ stripeSetupIntentId: "seti_cs_1", review: { reasonCode: code, receivedAmount: null } });
   });
 
   it("holds a session whose attempt belongs to another booking", async () => {
@@ -452,7 +616,7 @@ describe("prepaid payment validation", () => {
 
   it("creates one session when card and ACH are requested concurrently", async () => {
     const results = await concurrently(() => bookPrepaid(), () => bookPrepaid({ paymentMethod: "us_bank_account" }));
-    expect(createCalls).toHaveLength(2);
+    expect(createCalls).toHaveLength(1);
     expect(sessions.size).toBe(1);
     expect(attempts()).toHaveLength(1);
     expect(results.filter((r) => r.url)).toHaveLength(1);
@@ -497,6 +661,17 @@ describe("unaffected paths", () => {
     expect(createCalls[0].params.expires_at).toBeUndefined();
     await deliver(completed());
     expect(order().status).toBe(done);
+  });
+
+  it("excludes optional card saving after a promotional cardless booking", async () => {
+    await bookNormal({ paymentPath: "pay_after_service", paymentMethodSaveAuthorized: false });
+    const response = await addCard(new NextRequest(`https://example.test/booking/${order().id}/add-card`), { params: Promise.resolve({ bookingOrderId: order().id }) });
+    expect(response.headers.get("location")).toBe(first().url);
+    expect(createCalls[0].params.expires_at).toBeUndefined();
+    at(JANUARY);
+    await deliver(completed());
+    expect(attempts()).toHaveLength(0);
+    expect(order().status).toBe("pending_confirmation");
   });
 
   it("leaves portal card updates without promotional expiry", async () => {

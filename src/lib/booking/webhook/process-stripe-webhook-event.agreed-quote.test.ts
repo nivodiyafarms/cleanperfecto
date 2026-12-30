@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import type { AgreedQuoteInvitationRepository, AgreedQuoteInvitationRow } from "@/lib/instant-quote/agreed-quote-invitation-repository";
-import { createFakeBookingRepository } from "../test-support/fake-booking-repository";
+import { createFakeBookingRepository } from "../test-support/webhook-fixture-repository";
 import { processStripeWebhookEvent } from "./process-stripe-webhook-event";
 import type { NewBookingOrderRow } from "../types";
 
 function fakeStripe(): Stripe {
   return {
-    setupIntents: { retrieve: vi.fn(async () => ({ status: "succeeded", payment_method: "pm_new", customer: "cus_1" })) },
-    paymentIntents: { retrieve: vi.fn(async () => ({ status: "succeeded", payment_method: null })) },
+    setupIntents: { retrieve: vi.fn(async (id: string) => ({ id, status: "succeeded", payment_method: "pm_new", customer: "cus_1" })) },
+    paymentIntents: { retrieve: vi.fn(async (id: string) => ({ id, status: "succeeded", payment_method: null })) },
     paymentMethods: { retrieve: vi.fn(async () => ({ type: "card", card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2030 } })) },
     customers: { update: vi.fn(async () => ({})) },
   } as unknown as Stripe;
