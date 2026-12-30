@@ -70,7 +70,7 @@ function toBookingOrderRow(row: Record<string, unknown>): BookingOrderRow {
 
 const optionalNumber = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
-function toPaymentAttemptRow(row: Record<string, unknown>): PaymentAttemptRow {
+function toPaymentAttemptRow(row: Record<string, unknown>): Required<PaymentAttemptRow> {
   return {
     id: row.id as string,
     bookingOrderId: row.booking_order_id as string,
@@ -89,6 +89,22 @@ function toPaymentAttemptRow(row: Record<string, unknown>): PaymentAttemptRow {
         : Number(row.package_subtotal_before_ach_incentive),
     achSavingsAmount:
       row.ach_savings_amount === null || row.ach_savings_amount === undefined ? null : Number(row.ach_savings_amount),
+    createdAt: (row.created_at as string | null) ?? null,
+    reservation: row.checkout_idempotency_key
+      ? { idempotencyKey: row.checkout_idempotency_key as string, params: row.checkout_request_params as Record<string, unknown> }
+      : null,
+    review: row.review_required_at
+      ? {
+          requiredAt: row.review_required_at as string,
+          reasonCode: row.review_reason_code as PaymentReviewReasonCode,
+          receivedAmount: optionalNumber(row.received_amount),
+          receivedSubtotal: optionalNumber(row.received_subtotal),
+          receivedTax: optionalNumber(row.received_tax),
+          receivedCurrency: (row.received_currency as string | null) ?? null,
+          receivedAt: row.received_at as string,
+          receivedStripeCustomerId: (row.received_stripe_customer_id as string | null) ?? null,
+        }
+      : null,
   };
 }
 

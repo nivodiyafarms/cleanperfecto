@@ -13,13 +13,13 @@ vi.mock("@/lib/supabase/admin", () => ({
   createSupabaseAdminClient: () => {
     h.queried++;
     const row = {
-      id: "a1", booking_order_id: "b1", mode: "payment", amount: "600.00", currency: "usd",
+      id: "q1", name: "Jamie", booking_order_id: "b1", mode: "payment", amount: "600.00", currency: "usd",
       review_reason_code: "amount_mismatch", received_amount: "540.00", received_tax: "40.00", received_currency: "usd",
       received_at: "2026-12-20T18:00:00Z", stripe_payment_intent_id: "pi_123", stripe_checkout_session_id: "cs_1",
-      booking_orders: { quote_request_id: "q1", status: "awaiting_payment", quote_requests: { name: "Jamie" } },
+      booking_orders: { quote_request_id: "q1", status: "awaiting_payment" },
     };
     const q: Record<string, unknown> = {};
-    for (const m of ["select", "not", "order", "limit"]) q[m] = () => q;
+    for (const m of ["select", "not", "order", "limit", "in"]) q[m] = () => q;
     q.eq = (...args: unknown[]) => { h.filters.push(args); return q; };
     q.then = (resolve: (v: unknown) => void) => resolve({ data: [row], error: null });
     return { from: () => q };

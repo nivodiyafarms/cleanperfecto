@@ -24,17 +24,18 @@ export interface AdminPaymentReview {
 }
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
+const one = <T,>(v: unknown): T | null => ((Array.isArray(v) ? v[0] : v) ?? null) as T | null;
 
 /** Held checkout attempts, newest first. Independent of booking status, so awaiting_payment bookings appear. */
 export async function listAdminPaymentReviews(quoteId?: string): Promise<AdminPaymentReview[]> {
   const admin = await requireAdmin();
   if (!hasCapability(admin.role, "view_payment_reviews")) return [];
 
-  let query = createSupabaseAdminClient()
+  const supabase = createSupabaseAdminClient();
+  let query = supabase
     .from("payment_attempts")
     .select(
-      "id,booking_order_id,mode,amount,currency,review_reason_code,received_amount,received_tax,received_currency,received_at,stripe_payment_intent_id,stripe_setup_intent_id,stripe_checkout_session_id,booking_orders!inner(quote_request_id,status,quote_requests(name))"
+      "id,booking_order_id,mode,amount,currency,review_reason_code,received_amount,received_tax,received_currency,received_at,stripe_payment_intent_id,stripe_setup_intent_id,stripe_checkout_session_id,booking_orders!inner(quote_request_id,status)"
     )
     .not("review_required_at", "is", null)
     .order("review_required_at", { ascending: false })
@@ -44,13 +45,19 @@ export async function listAdminPaymentReviews(quoteId?: string): Promise<AdminPa
   const { data, error } = await query;
   if (error) throw new Error(`[admin] payment review lookup failed: ${error.message}`);
 
-  return ((data ?? []) as Record<string, unknown>[]).map((row) => {
-    const booking = one(row.booking_orders as Record<string, unknown>)!;
-    const quote = one(booking.quote_requests as { name: string | null } | null);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  if (rows.length === 0) return [];
+  const quoteIds = [...new Set(rows.map((row) => one<Record<string, unknown>>(row.booking_orders)!.quote_request_id as string))];
+  const quotes = await supabase.from("quote_requests").select("id,name").in("id", quoteIds);
+  if (quotes.error) throw new Error(`[admin] payment review quote lookup failed: ${quotes.error.message}`);
+  const names = new Map(((quotes.data ?? []) as { id: string; name: string | null }[]).map((q) => [q.id, q.name]));
+
+  return rows.map((row) => {
+    const booking = one<Record<string, unknown>>(row.booking_orders)!;
     return {
       id: row.id as string,
       quoteId: booking.quote_request_id as string,
-      customerName: quote?.name || "Unnamed customer",
+      customerName: names.get(booking.quote_request_id as string) || "Unnamed customer",
       bookingOrderId: row.booking_order_id as string,
       bookingStatus: booking.status as string,
       mode: row.mode as PaymentAttemptMode,

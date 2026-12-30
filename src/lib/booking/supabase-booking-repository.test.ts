@@ -73,3 +73,49 @@ describe("createSupabaseBookingRepository findBookingOrderById", () => {
     await expect(repo.findBookingOrderById("00000000-0000-0000-0000-000000000000")).rejects.toThrow(/connection terminated unexpectedly/);
   });
 });
+
+describe("createSupabaseBookingRepository payment safety", () => {
+  const row = {
+    id: "a1", booking_order_id: "b1", mode: "payment", stripe_checkout_session_id: null, stripe_customer_id: "cus_1",
+    amount: "600.00", currency: "usd", status: "created", created_at: "2026-12-20T18:00:00Z",
+    checkout_idempotency_key: "key", checkout_request_params: { expires_at: 123 },
+  };
+  const input = {
+    bookingOrderId: "b1", mode: "payment" as const, stripeCustomerId: "cus_1", amount: 600, paymentMethodType: "card" as const,
+    packageSubtotalBeforeAchIncentive: null, achSavingsAmount: null, reservation: { idempotencyKey: "key", params: { expires_at: 123 } },
+  };
+  function builder(result: QueryResult) {
+    const b = makeBuilder(result);
+    for (const m of ["insert", "update", "is", "neq", "in"]) b[m] = vi.fn(() => b);
+    b.single = vi.fn(() => Promise.resolve(result));
+    b.then = (resolve: (v: QueryResult) => void) => resolve(result);
+    fromMock.mockReturnValue(b);
+    return b;
+  }
+
+  it("persists and reads back the reservation", async () => {
+    const b = builder({ data: row, error: null });
+    const result = await createSupabaseBookingRepository().reservePaymentAttempt(input);
+    expect(b.insert).toHaveBeenCalledWith(expect.objectContaining({ checkout_idempotency_key: "key", checkout_request_params: { expires_at: 123 } }));
+    expect(result).toMatchObject({ reserved: true, attempt: { createdAt: row.created_at, reservation: input.reservation, review: null } });
+  });
+
+  it("maps guard rejections and rethrows other errors", async () => {
+    const repo = createSupabaseBookingRepository();
+    builder({ data: null, error: { message: "CHECKOUT_ATTEMPT_ACTIVE" } });
+    expect(await repo.reservePaymentAttempt(input)).toEqual({ reserved: false, reason: "active_attempt" });
+    builder({ data: null, error: { message: "PAYMENT_REVIEW_REQUIRED" } });
+    expect(await repo.reservePaymentAttempt(input)).toEqual({ reserved: false, reason: "review_required" });
+    builder({ data: null, error: { message: "timeout" } });
+    await expect(repo.reservePaymentAttempt(input)).rejects.toThrow("timeout");
+  });
+
+  it("reads review evidence and never overwrites a held attempt", async () => {
+    const repo = createSupabaseBookingRepository();
+    const b = builder({ data: { ...row, status: "processing", review_required_at: "t1", review_reason_code: "amount_mismatch", received_amount: "500.00", received_at: "t0" }, error: null });
+    expect((await repo.findPaymentAttemptBySessionId("cs_1"))?.review).toMatchObject({ reasonCode: "amount_mismatch", receivedAmount: 500, receivedTax: null });
+    await repo.updatePaymentAttemptBySessionId("cs_1", { status: "failed" });
+    expect(b.is).toHaveBeenCalledWith("review_required_at", null);
+    expect(b.in).toHaveBeenCalledWith("status", ["created", "processing"]);
+  });
+});
