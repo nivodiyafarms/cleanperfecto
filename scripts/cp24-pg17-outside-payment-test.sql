@@ -126,7 +126,8 @@ create table public.service_visit_notifications (
   channel text not null default 'email',
   state text not null default 'pending',
   idempotency_key text not null unique,
-  scheduled_send_at timestamptz not null default now()
+  scheduled_send_at timestamptz not null default now(),
+  claimed_at timestamptz
 );
 
 create table public.financial_audit_log (
@@ -751,5 +752,55 @@ insert into public.service_visit_notifications(service_visit_id, customer_id, no
 values
   ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', 'reminder_24h', 'pending', 'c2-reminder'),
   ('c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2', '33333333-3333-3333-3333-333333333333', 'appointment_confirmed', 'pending', 'c2-confirmed');
+
+-- Seeds for round-3 notification-insert-during-open-settlement races (shell).
+-- r3commit: outside settlement commits while insert waits on visit_payment_claim.
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a3000001-0000-4000-8000-000000000001', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
+update public.service_visits set work_finished_at = now() where id = 'a3000001-0000-4000-8000-000000000001';
+
+-- r3rollback: outside settlement rolls back; insert must succeed afterward.
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a3000002-0000-4000-8000-000000000002', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'work_finished');
+update public.service_visits set work_finished_at = now() where id = 'a3000002-0000-4000-8000-000000000002';
+
+-- r3resend: claim_payment_link_resend during open outside settlement.
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a3000003-0000-4000-8000-000000000003', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'completed');
+update public.service_visits set completed_at = now(), work_finished_at = now() where id = 'a3000003-0000-4000-8000-000000000003';
+insert into public.service_visit_pricing (
+  service_visit_id, pricing_version, base_amount, total_amount, amount_due_from_customer,
+  price_status, payment_status, previously_approved_amount, confirmed_at, confirmed_by
+) values (
+  'a3000003-0000-4000-8000-000000000003', 'v1', 435, 435, 435,
+  'confirmed', 'awaiting_payment', 435, now(), 'admin:1'
+);
+
+-- Unrelated visit: must not block while another visit holds visit_payment_claim.
+insert into public.service_visits(id, customer_id, booking_order_id, frequency, status)
+values ('a3000004-0000-4000-8000-000000000004', '33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', 'one_time', 'scheduled');
+
+-- Normal unpaid resend still works (sequential).
+select public.claim_payment_link_resend(
+  'a3000003-0000-4000-8000-000000000003',
+  '33333333-3333-3333-3333-333333333333',
+  '33333333-3333-3333-3333-333333333333:a3000003-0000-4000-8000-000000000003:final_total_ready:email:resend:1',
+  now(), 30, 3600, 3
+);
+
+do $$
+declare
+  v_state text;
+begin
+  select state into v_state from service_visit_notifications
+    where idempotency_key = '33333333-3333-3333-3333-333333333333:a3000003-0000-4000-8000-000000000003:final_total_ready:email:resend:1';
+  if v_state is distinct from 'sending' then
+    raise exception 'normal unpaid resend should insert sending row, got %', v_state;
+  end if;
+end $$;
+
+-- Clean the sequential resend row so concurrent R3c starts clean.
+delete from service_visit_notifications
+  where service_visit_id = 'a3000003-0000-4000-8000-000000000003';
 
 select 'CP-24 PG17 sequential harness passed' as result;

@@ -744,12 +744,26 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Prevent new suppressible notifications from being inserted after an outside
 -- settlement has already paid the visit. Consent/legal types are not blocked.
+--
+-- CRITICAL (round 3): take visit_payment_claim BEFORE reading payment state.
+-- Without the lock, an INSERT that starts while an outside-settlement
+-- transaction is still open cannot see the uncommitted paid row, inserts
+-- 'pending'/'sending', and survives after the settlement's cancel step —
+-- leaving a queued customer notification on older dispatchers that share
+-- the Preview DB. With the lock, the insert waits for settlement to commit
+-- or roll back, then either suppresses (committed) or proceeds (rolled back).
+-- Lock order is always visit_payment_claim first, then row reads — same as
+-- record_outside_visit_payment_with_audit / complete_service_visit /
+-- claim_visit_payment_attempt / claim_payment_link_resend below.
 -- ---------------------------------------------------------------------------
 create or replace function public.suppress_visit_notification_after_outside_settlement()
 returns trigger
 language plpgsql
+volatile
 set search_path = public, pg_temp
 as $$
+declare
+  v_outside_settled boolean := false;
 begin
   if NEW.service_visit_id is null then
     return NEW;
@@ -770,13 +784,24 @@ begin
     return NEW;
   end if;
 
-  if exists (
+  -- Same transaction-level advisory lock as settlement / completion / online
+  -- claim. Released automatically at COMMIT/ROLLBACK of THIS insert's txn.
+  perform pg_advisory_xact_lock(
+    hashtextextended('visit_payment_claim:' || NEW.service_visit_id::text, 0)
+  );
+
+  -- Separate statement after the lock so READ COMMITTED takes a fresh
+  -- snapshot that includes a just-committed outside settlement (or sees
+  -- nothing if that settlement rolled back).
+  select exists (
     select 1
     from public.service_visit_payments p
     where p.service_visit_id = NEW.service_visit_id
       and p.status = 'paid'
       and p.tax_source = 'manual'
-  ) then
+  ) into v_outside_settled;
+
+  if v_outside_settled then
     return null;
   end if;
 
@@ -785,7 +810,7 @@ end;
 $$;
 
 comment on function public.suppress_visit_notification_after_outside_settlement() is
-  'CP-24: BEFORE INSERT guard — skips suppressible visit notifications when an outside (manual-tax) settlement already paid the visit. Consent/legal notification types are never suppressed here.';
+  'CP-24: VOLATILE BEFORE INSERT guard. For suppressible visit notification types, acquires visit_payment_claim then re-reads payment state under READ COMMITTED. Skips the insert when an outside (manual-tax) settlement has committed; allows the insert when settlement rolled back or never occurred. Consent/legal types never take the lock or get suppressed. Lock order: advisory lock first, then payment read — matches settlement/completion/claim paths to avoid deadlocks.';
 
 drop trigger if exists service_visit_notifications_suppress_after_outside_settlement
   on public.service_visit_notifications;
@@ -794,3 +819,113 @@ create trigger service_visit_notifications_suppress_after_outside_settlement
 before insert on public.service_visit_notifications
 for each row
 execute function public.suppress_visit_notification_after_outside_settlement();
+
+-- ---------------------------------------------------------------------------
+-- Harden claim_payment_link_resend: share visit_payment_claim (lock order),
+-- recheck settlement under the lock, and refuse a suppressed/missing insert
+-- with a controlled exception instead of returning a null row that older
+-- callers would dereference.
+-- ---------------------------------------------------------------------------
+create or replace function public.claim_payment_link_resend(
+  p_service_visit_id uuid,
+  p_customer_id uuid,
+  p_idempotency_key text,
+  p_now timestamptz,
+  p_cooldown_seconds integer,
+  p_rate_limit_window_seconds integer,
+  p_rate_limit_max integer
+)
+returns public.service_visit_notifications
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_most_recent timestamptz;
+  v_recent_count integer;
+  v_row public.service_visit_notifications;
+  v_outside_settled boolean := false;
+  v_pricing_paid boolean := false;
+begin
+  -- Shared settlement lock FIRST (before any row reads/writes) — same key
+  -- and order as outside settlement, completion, online claim, and the
+  -- notification suppress trigger. Replaces the prior md5-based lock so
+  -- concurrent settlement and resend cannot deadlock on two different keys.
+  perform pg_advisory_xact_lock(
+    hashtextextended('visit_payment_claim:' || p_service_visit_id::text, 0)
+  );
+
+  -- Fresh settlement recheck under the lock.
+  select exists (
+    select 1
+    from public.service_visit_payments p
+    where p.service_visit_id = p_service_visit_id
+      and p.status = 'paid'
+      and p.tax_source = 'manual'
+  ) into v_outside_settled;
+
+  select exists (
+    select 1
+    from public.service_visit_pricing pr
+    where pr.service_visit_id = p_service_visit_id
+      and pr.payment_status = 'paid'
+  ) into v_pricing_paid;
+
+  if v_outside_settled or v_pricing_paid then
+    raise exception 'outside_payment_settled';
+  end if;
+
+  select max(scheduled_send_at) into v_most_recent
+  from public.service_visit_notifications
+  where service_visit_id = p_service_visit_id
+    and notification_type = 'final_total_ready'
+    and idempotency_key like '%:resend:%';
+
+  if v_most_recent is not null and p_now - v_most_recent < make_interval(secs => p_cooldown_seconds) then
+    raise exception 'duplicate_request';
+  end if;
+
+  select count(*) into v_recent_count
+  from public.service_visit_notifications
+  where service_visit_id = p_service_visit_id
+    and notification_type = 'final_total_ready'
+    and idempotency_key like '%:resend:%'
+    and scheduled_send_at > p_now - make_interval(secs => p_rate_limit_window_seconds);
+
+  if v_recent_count >= p_rate_limit_max then
+    raise exception 'rate_limited';
+  end if;
+
+  insert into public.service_visit_notifications (
+    service_visit_id, customer_id, notification_type, channel, scheduled_send_at, idempotency_key, state, claimed_at
+  ) values (
+    p_service_visit_id, p_customer_id, 'final_total_ready', 'email', p_now, p_idempotency_key, 'sending', p_now
+  )
+  returning * into v_row;
+
+  -- Trigger may drop the row (return NULL) if settlement committed between
+  -- the recheck above and the INSERT's own lock wait — treat as settled,
+  -- never return a null row for callers to dereference.
+  if v_row.id is null then
+    raise exception 'outside_payment_settled';
+  end if;
+
+  return v_row;
+end;
+$$;
+
+comment on function public.claim_payment_link_resend(uuid, uuid, text, timestamptz, integer, integer, integer) is
+  'CP-24-hardened atomic resend claim. Acquires visit_payment_claim first (shared with outside settlement / completion / notification suppress), refuses when the visit is already paid/outside-settled (raises outside_payment_settled), enforces duplicate/rate-limit on prior :resend: attempts, and inserts the ledger row already in ''sending''. A suppressed INSERT (trigger drop) also raises outside_payment_settled — never returns NULL. Raises duplicate_request/rate_limited unchanged. Sole caller: requestFreshPaymentLink.';
+
+do $$
+begin
+  execute 'revoke all on function public.claim_payment_link_resend(uuid, uuid, text, timestamptz, integer, integer, integer) from public';
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on function public.claim_payment_link_resend(uuid, uuid, text, timestamptz, integer, integer, integer) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on function public.claim_payment_link_resend(uuid, uuid, text, timestamptz, integer, integer, integer) from authenticated';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    execute 'grant execute on function public.claim_payment_link_resend(uuid, uuid, text, timestamptz, integer, integer, integer) to service_role';
+  end if;
+end $$;

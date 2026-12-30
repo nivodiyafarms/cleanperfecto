@@ -582,6 +582,15 @@ export function createFakeSchedulingRepository(
 
     async claimPaymentLinkResend(params) {
       return withPaymentLinkResendLock(params.serviceVisitId, async () => {
+        // Mirrors CP-24 claim_payment_link_resend: refuse when outside-settled
+        // or pricing already paid (shared settlement lock is simulated by the
+        // per-visit queue above).
+        const payment = paymentsByVisitId.get(params.serviceVisitId);
+        const pricing = servicePricingByVisitId.get(params.serviceVisitId);
+        if ((payment?.status === "paid" && payment.taxSource === "manual") || pricing?.paymentStatus === "paid") {
+          return { ok: false as const, reason: "not_payable" as const };
+        }
+
         const priorResendAttempts = [...notifications.values()].filter(
           (n) =>
             n.serviceVisitId === params.serviceVisitId &&
@@ -604,23 +613,23 @@ export function createFakeSchedulingRepository(
           return { ok: false as const, reason: "rate_limited" as const };
         }
 
-        const row: FakeNotification = {
-          id: randomUUID(),
+        // Route through insertServiceVisitNotification so the fake's outside-
+        // settlement suppress mirror can drop the row (same as the DB trigger).
+        const insertResult = await this.insertServiceVisitNotification({
           serviceVisitId: params.serviceVisitId,
           customerId: params.customerId,
           notificationType: "final_total_ready",
           channel: "email",
           scheduledSendAt: params.now,
           idempotencyKey: params.idempotencyKey,
-          state: "sending",
-          sentAt: null,
-          failureReason: null,
-          retryCount: 0,
-          providerMessageId: null,
-          claimedAt: params.now,
-        };
-        notifications.set(params.idempotencyKey, row);
-        return { ok: true as const, row };
+        });
+        if (!insertResult.inserted) {
+          return { ok: false as const, reason: "not_payable" as const };
+        }
+        const inserted = notifications.get(params.idempotencyKey)!;
+        inserted.state = "sending";
+        inserted.claimedAt = params.now;
+        return { ok: true as const, row: inserted };
       });
     },
 

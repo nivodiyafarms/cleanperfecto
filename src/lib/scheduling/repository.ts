@@ -211,7 +211,10 @@ export interface SchedulingRepository {
     cooldownSeconds: number;
     rateLimitWindowSeconds: number;
     rateLimitMax: number;
-  }): Promise<{ ok: true; row: ServiceVisitNotificationRow } | { ok: false; reason: "duplicate_request" | "rate_limited" }>;
+  }): Promise<
+    | { ok: true; row: ServiceVisitNotificationRow }
+    | { ok: false; reason: "duplicate_request" | "rate_limited" | "not_payable" }
+  >;
   /**
    * Atomic single-row self-claim for an immediate (non-cron) send: a plain
    * `UPDATE ... WHERE id = $1 AND state = 'pending' RETURNING *`. Needs no

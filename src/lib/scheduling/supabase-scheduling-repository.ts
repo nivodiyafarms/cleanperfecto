@@ -757,14 +757,19 @@ export function createSupabaseSchedulingRepository(): SchedulingRepository {
         p_rate_limit_max: params.rateLimitMax,
       });
       if (error) {
-        // The function raises a plain 'duplicate_request'/'rate_limited'
-        // exception for the two expected block reasons — matched by
-        // message, same convention as every other business-rule rejection
-        // RPC in this schema. Anything else is a genuine unexpected error.
+        // Expected block reasons — matched by message, same convention as
+        // every other business-rule rejection RPC in this schema.
+        // outside_payment_settled: CP-24 settlement won under the shared
+        // visit_payment_claim lock (or the suppress trigger dropped the
+        // insert). Map to not_payable so callers never dereference a null row.
         if (error.message.includes("duplicate_request")) return { ok: false, reason: "duplicate_request" };
         if (error.message.includes("rate_limited")) return { ok: false, reason: "rate_limited" };
+        if (error.message.includes("outside_payment_settled")) return { ok: false, reason: "not_payable" };
         throw new Error(`[scheduling] claim_payment_link_resend failed: ${error.message}`);
       }
+      // Belt-and-suspenders: a null RETURNING must never become a null-row
+      // success (older deployments would throw on ledgerRow.id).
+      if (data == null) return { ok: false, reason: "not_payable" };
       return { ok: true, row: toServiceVisitNotificationRow(data as Record<string, unknown>) };
     },
 
