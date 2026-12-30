@@ -122,8 +122,8 @@ describe("classifyBookingType", () => {
         hasVisitPricing: false,
         isPrepaidPackage: false,
         isRecurring: true,
-      })
-    ).toEqual({ kind: "no_estimate" });
+      }).kind
+    ).toBe("recurring_scheduled");
   });
 });
 
@@ -144,37 +144,55 @@ describe("resolveFinalScopeBaselineDisplay", () => {
     });
   });
 
-  it("existing visit pricing takes precedence (baseline helper yields no_estimate)", () => {
+  it("existing visit pricing takes precedence (baseline helper yields unavailable)", () => {
     const display = resolveFinalScopeBaselineDisplay({
       bookedTotal: 435,
       hasVisitPricing: true,
       isPrepaidPackage: false,
       isRecurring: false,
     });
-    expect(display).toEqual({ kind: "no_estimate" });
+    expect(display.kind).toBe("price_not_yet_available");
   });
 
-  it("prepaid visits never show the one-time money summary", () => {
-    const display = resolveFinalScopeBaselineDisplay({
+  it("prepaid visits show Covered by prepaid only when package payment is verified", () => {
+    const verified = resolveFinalScopeBaselineDisplay({
       bookedTotal: 134,
       hasVisitPricing: false,
       isPrepaidPackage: true,
       isRecurring: false,
+      packagePaidVerified: true,
     });
-    expect(display).toEqual({ kind: "no_estimate" });
+    expect(verified).toEqual({
+      kind: "prepaid_covered",
+      label: "Covered by prepaid package",
+    });
+
+    const unverified = resolveFinalScopeBaselineDisplay({
+      bookedTotal: 134,
+      hasVisitPricing: false,
+      isPrepaidPackage: true,
+      isRecurring: false,
+      packagePaidVerified: false,
+    });
+    expect(unverified.kind).toBe("price_not_yet_available");
   });
 
-  it("recurring visits never show the one-time money summary", () => {
+  it("recurring visits show scheduled visit price instead of No estimate yet", () => {
     const display = resolveFinalScopeBaselineDisplay({
       bookedTotal: 165,
       hasVisitPricing: false,
       isPrepaidPackage: false,
       isRecurring: true,
+      recurringApprovedBaseAmount: 250,
     });
-    expect(display).toEqual({ kind: "no_estimate" });
+    expect(display).toEqual({
+      kind: "recurring_scheduled",
+      amount: 250,
+      label: "Scheduled visit price: $250",
+    });
   });
 
-  it("missing booked total yields no estimate", () => {
+  it("missing booked total yields Price not yet available", () => {
     expect(
       resolveFinalScopeBaselineDisplay({
         bookedTotal: null,
@@ -182,7 +200,25 @@ describe("resolveFinalScopeBaselineDisplay", () => {
         isPrepaidPackage: false,
         isRecurring: false,
       })
-    ).toEqual({ kind: "no_estimate" });
+    ).toEqual({
+      kind: "price_not_yet_available",
+      label: "Price not yet available",
+    });
+  });
+});
+
+describe("visit page removes duplicate booking fetch", () => {
+  it("passes preloadedBookingOrder into resolveBookingSummaryForVisit", () => {
+    const source = readFileSync(
+      join(process.cwd(), "src/app/admin/(protected)/visits/[visitId]/page.tsx"),
+      "utf8"
+    );
+    expect(source).toContain("preloadedBookingOrder: bookingOrder");
+    expect(source).toContain("Do not call findBookingOrderById a second time");
+    // One live call + the comment that forbids a second call.
+    const findCalls = source.match(/findBookingOrderById/g) ?? [];
+    expect(findCalls.length).toBe(2);
+    expect(source).not.toMatch(/bookingSummary\.bookingOrder/);
   });
 });
 
